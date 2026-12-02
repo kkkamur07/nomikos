@@ -1092,6 +1092,23 @@ export interface paths {
     patch: operations["patch_part_block_projects__project_id__documents__document_id__parts__part_id__blocks__block_id__patch"];
     trace?: never;
   };
+  "/projects/{project_id}/documents/{document_id}/parts/{part_id}/blocks/{block_id}/tag": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set Block Tag */
+    put: operations["set_block_tag_projects__project_id__documents__document_id__parts__part_id__blocks__block_id__tag_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{project_id}/documents/{document_id}/parts/{part_id}/docx": {
     parameters: {
       query?: never;
@@ -1278,6 +1295,23 @@ export interface paths {
     head?: never;
     /** Patch Part Line */
     patch: operations["patch_part_line_projects__project_id__documents__document_id__parts__part_id__lines__line_id__patch"];
+    trace?: never;
+  };
+  "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/{line_id}/tag": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Set Line Tag */
+    put: operations["set_line_tag_projects__project_id__documents__document_id__parts__part_id__lines__line_id__tag_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/projects/{project_id}/documents/{document_id}/parts/{part_id}/model-bindings": {
@@ -1768,6 +1802,52 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{project_id}/tags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Project Tags
+     * @description The project's vocabulary, by kind, then age, then key. Seeds the defaults of a
+     *     kind the project has no tag of yet.
+     */
+    get: operations["list_project_tags_projects__project_id__tags_get"];
+    put?: never;
+    /**
+     * Create Project Tag
+     * @description 201 with a new tag, or 200 with the existing tag the name canonicalizes to.
+     */
+    post: operations["create_project_tag_projects__project_id__tags_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{project_id}/tags/{tag_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Delete Project Tag
+     * @description 409 while a region, line or span uses the tag, unless ``cascade=true``.
+     */
+    delete: operations["delete_project_tag_projects__project_id__tags__tag_id__delete"];
+    options?: never;
+    head?: never;
+    /** Patch Project Tag */
+    patch: operations["patch_project_tag_projects__project_id__tags__tag_id__patch"];
+    trace?: never;
+  };
   "/public/media/parts/{part_id}": {
     parameters: {
       query?: never;
@@ -2213,6 +2293,8 @@ export interface components {
        * Format: uuid
        */
       part_id: string;
+      /** Tag Id */
+      tag_id?: string | null;
     };
     /** Body_upload_part_projects__project_id__documents__document_id__parts_post */
     Body_upload_part_projects__project_id__documents__document_id__parts_post: {
@@ -3198,6 +3280,8 @@ export interface components {
       source_metadata: {
         [key: string]: unknown;
       } | null;
+      /** Tag Id */
+      tag_id?: string | null;
     };
     /**
      * LineSource
@@ -3212,6 +3296,8 @@ export interface components {
       seeded_from_transcription_id?: string | null;
       /** Text */
       text: string;
+      /** Text Tags */
+      text_tags?: components["schemas"]["TextTagSpan"][] | null;
     };
     /** LineTranscriptionResponse */
     LineTranscriptionResponse: {
@@ -3227,6 +3313,8 @@ export interface components {
       id: string;
       /** Text */
       text: string;
+      /** Text Tags */
+      text_tags?: components["schemas"]["TextTagSpan"][];
       /**
        * Transcription Id
        * Format: uuid
@@ -3630,6 +3718,49 @@ export interface components {
        */
       updated_at: string;
     };
+    /** ProjectTagCreateRequest */
+    ProjectTagCreateRequest: {
+      /** Color */
+      color?: string | null;
+      kind: components["schemas"]["TagKind"];
+      /** Name */
+      name: string;
+    };
+    /**
+     * ProjectTagPatchRequest
+     * @description Rename or recolour. ``name`` re-derives the key; an explicit null ``color`` clears it.
+     */
+    ProjectTagPatchRequest: {
+      /** Color */
+      color?: string | null;
+      /** Name */
+      name?: string;
+    };
+    /** ProjectTagResponse */
+    ProjectTagResponse: {
+      /** Color */
+      color: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Key */
+      key: string;
+      kind: components["schemas"]["TagKind"];
+      /** Name */
+      name: string;
+      /**
+       * Project Id
+       * Format: uuid
+       */
+      project_id: string;
+    };
     /** ProjectUpdateRequest */
     ProjectUpdateRequest: {
       /** Guidelines */
@@ -3722,7 +3853,7 @@ export interface components {
        */
       id: string;
       /** Line Transcriptions */
-      line_transcriptions?: components["schemas"]["LineTranscriptionResponse"][];
+      line_transcriptions?: components["schemas"]["PublicLineTranscriptionResponse"][];
       /** Order */
       order: number;
       /**
@@ -3732,6 +3863,27 @@ export interface components {
       part_id: string;
       /** Points */
       points: number[][];
+    };
+    /** PublicLineTranscriptionResponse */
+    PublicLineTranscriptionResponse: {
+      /** Character Confidences */
+      character_confidences?:
+        components["schemas"]["CharacterConfidence"][] | null;
+      /** Confidence */
+      confidence: number | null;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Text */
+      text: string;
+      /**
+       * Transcription Id
+       * Format: uuid
+       */
+      transcription_id: string;
+      transcription_kind: components["schemas"]["TranscriptionKind"];
     };
     /**
      * PublicThumbnailWidth
@@ -4151,6 +4303,14 @@ export interface components {
       source: string;
       /** Source Metadata */
       source_metadata: unknown;
+      /** Tag Id */
+      tag_id?: string | null;
+      /** Text Tags */
+      text_tags?:
+        | {
+            [key: string]: unknown;
+          }[]
+        | null;
     };
     /**
      * SnapshotState
@@ -4178,6 +4338,35 @@ export interface components {
       total_bytes: number;
       /** Updates */
       updates: number;
+    };
+    /**
+     * TagAssignRequest
+     * @description Set (a structure tag id) or clear (null) the tag of a region or a line.
+     */
+    TagAssignRequest: {
+      /** Tag Id */
+      tag_id: string | null;
+    };
+    /**
+     * TagKind
+     * @description Where a tag applies: a region or line (``structure``) or characters (``text``).
+     * @enum {string}
+     */
+    TagKind: "structure" | "text";
+    /**
+     * TextTagSpan
+     * @description One inline tag: ``length`` code points of the ground-truth text from ``offset``.
+     */
+    TextTagSpan: {
+      /** Length */
+      length: number;
+      /** Offset */
+      offset: number;
+      /**
+       * Tag Id
+       * Format: uuid
+       */
+      tag_id: string;
     };
     /** TokenResponse */
     TokenResponse: {
@@ -9712,6 +9901,98 @@ export interface operations {
       };
     };
   };
+  set_block_tag_projects__project_id__documents__document_id__parts__part_id__blocks__block_id__tag_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        document_id: string;
+        part_id: string;
+        block_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TagAssignRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BlockResponse"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
   export_part_docx_projects__project_id__documents__document_id__parts__part_id__docx_get: {
     parameters: {
       query?: never;
@@ -10878,6 +11159,98 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["LinePatchRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineResponse"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  set_line_tag_projects__project_id__documents__document_id__parts__part_id__lines__line_id__tag_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        document_id: string;
+        part_id: string;
+        line_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TagAssignRequest"];
       };
     };
     responses: {
@@ -13717,6 +14090,365 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  list_project_tags_projects__project_id__tags_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectTagResponse"][];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  create_project_tag_projects__project_id__tags_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ProjectTagCreateRequest"];
+      };
+    };
+    responses: {
+      /** @description The tag already existed */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectTagResponse"];
+        };
+      };
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectTagResponse"];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  delete_project_tag_projects__project_id__tags__tag_id__delete: {
+    parameters: {
+      query?: {
+        cascade?: boolean;
+      };
+      header?: never;
+      path: {
+        project_id: string;
+        tag_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  patch_project_tag_projects__project_id__tags__tag_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        tag_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ProjectTagPatchRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectTagResponse"];
+        };
       };
       /** @description Not authenticated */
       401: {

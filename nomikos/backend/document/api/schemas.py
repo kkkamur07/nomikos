@@ -22,6 +22,7 @@ from backend.document.infrastructure.orm_models import (
     LineSource,
     TranscriptionKind,
 )
+from backend.project.api.tag_schemas import MAX_TEXT_TAGS_PER_LINE, TextTagSpan
 from nomikos_inference.contracts.transcribe import CharacterConfidence
 
 MAX_PAGE_TRANSCRIPTION_CHARS = 1_000_000
@@ -271,7 +272,7 @@ class TranscriptionLayerResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class LineTranscriptionResponse(BaseModel):
+class PublicLineTranscriptionResponse(BaseModel):
     id: UUID
     transcription_id: UUID
     transcription_kind: TranscriptionKind
@@ -282,6 +283,13 @@ class LineTranscriptionResponse(BaseModel):
     # for human-written rows and for rows written before the column existed.
     # Additive and optional, so readers built before this field keep working.
     character_confidences: list[CharacterConfidence] | None = None
+
+
+class LineTranscriptionResponse(PublicLineTranscriptionResponse):
+    # Inline tags on a ground-truth row (ADR 0015), offsets in code points of
+    # ``text``. Always empty on model rows. Members only: the public shape above
+    # does not carry it.
+    text_tags: list[TextTagSpan] = Field(default_factory=list)
 
 
 class LineResponse(BaseModel):
@@ -299,6 +307,8 @@ class LineResponse(BaseModel):
     manual_geometry: bool
     line_transcriptions: list[LineTranscriptionResponse] = Field(default_factory=list)
     created_at: datetime
+    # The line's structural tag (ADR 0015), set through ``PUT .../lines/{id}/tag``.
+    tag_id: UUID | None = None
 
 
 class LineMergeRequest(BaseModel):
@@ -357,6 +367,8 @@ class BlockResponse(BaseModel):
     manual_geometry: bool
     label: str | None = None
     created_at: datetime
+    # The region's structural tag (ADR 0015), set through ``PUT .../blocks/{id}/tag``.
+    tag_id: UUID | None = None
 
 
 BlockLabel = Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)]
@@ -531,6 +543,10 @@ class LineTranscriptionPatchRequest(BaseModel):
     # reading. Recorded on the Ground truth row only when it has no seed yet.
     # Must be a model layer of the same document, else 422.
     seeded_from_transcription_id: UUID | None = None
+    # Inline tags against the NEW ``text`` (ADR 0015). Sent, they replace the stored
+    # ones and every span must fit the text and name a text tag of the project, else
+    # 422. Omitted (or null), the stored spans follow the edit (``shift_text_tags``).
+    text_tags: list[TextTagSpan] | None = Field(default=None, max_length=MAX_TEXT_TAGS_PER_LINE)
 
 
 class PublicBlockResponse(BaseModel):
@@ -545,7 +561,7 @@ class PublicLineResponse(BaseModel):
     part_id: UUID
     order: int
     points: list[list[float]]
-    line_transcriptions: list[LineTranscriptionResponse] = Field(default_factory=list)
+    line_transcriptions: list[PublicLineTranscriptionResponse] = Field(default_factory=list)
 
 
 class PublicLayoutResponse(BaseModel):

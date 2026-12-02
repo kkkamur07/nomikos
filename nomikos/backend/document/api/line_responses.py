@@ -4,12 +4,14 @@ from backend.document.api.schemas import (
     LineResponse,
     LineTranscriptionResponse,
     PublicLineResponse,
+    PublicLineTranscriptionResponse,
 )
 from backend.document.infrastructure.orm_models import Line
+from backend.project.api.tag_schemas import TextTagSpan
 from nomikos_inference.contracts.transcribe import CharacterConfidence
 
 
-def line_transcription_response(row) -> LineTranscriptionResponse:
+def _public_line_transcription_response(row) -> PublicLineTranscriptionResponse:
     """Build the API view of one stored line transcription.
 
     The stored floats are zipped with the code points of the stored text into
@@ -25,13 +27,21 @@ def line_transcription_response(row) -> LineTranscriptionResponse:
             CharacterConfidence(char=char, confidence=score)
             for char, score in zip(chars, scores, strict=True)
         ]
-    return LineTranscriptionResponse(
+    return PublicLineTranscriptionResponse(
         id=row.id,
         transcription_id=row.transcription_id,
         transcription_kind=row.transcription.kind,
         text=row.text,
         confidence=row.confidence,
         character_confidences=paired,
+    )
+
+
+def line_transcription_response(row) -> LineTranscriptionResponse:
+    """The member view of a row: the public fields plus its inline tags (ADR 0015)."""
+    return LineTranscriptionResponse(
+        **_public_line_transcription_response(row).model_dump(),
+        text_tags=[TextTagSpan(**span) for span in getattr(row, "text_tags", None) or []],
     )
 
 
@@ -55,6 +65,7 @@ def line_response(line: Line) -> LineResponse:
         manual_geometry=line.manual_geometry,
         line_transcriptions=line_transcription_responses(line),
         created_at=line.created_at,
+        tag_id=line.tag_id,
     )
 
 
@@ -65,5 +76,7 @@ def public_line_response(line: Line) -> PublicLineResponse:
         part_id=line.part_id,
         order=line.order,
         points=line.points,
-        line_transcriptions=line_transcription_responses(line),
+        line_transcriptions=[
+            _public_line_transcription_response(row) for row in line.transcriptions
+        ],
     )

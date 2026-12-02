@@ -54,6 +54,9 @@ import {
 import { useEditorDrawState } from "../components/page-editor/hooks/useEditorDrawState";
 import { useEditorSelection } from "../components/page-editor/hooks/useEditorSelection";
 import { useEditorShortcuts } from "../components/page-editor/hooks/useEditorShortcuts";
+import { useLineTag } from "../components/page-editor/hooks/useLineTag";
+import { useTags } from "../components/page-editor/hooks/useTags";
+import { TagsContext } from "../components/page-editor/tagsContext";
 import { segmentIdsWithGroundTruth } from "../components/page-editor/hooks/utils";
 import { scriptFontAttributes } from "../components/document/scriptFonts";
 
@@ -287,6 +290,15 @@ export function PageEditorPlaceholderPage() {
     onRecordEdit: layoutMutations.recordRegionEdit,
   });
   const { selectedRegionId, setSelectedRegionId } = regions;
+  const projectTags = useTags(projectId);
+  const setLineTag = useLineTag({
+    projectId,
+    documentId,
+    partId,
+    lines,
+    setLines,
+    setLineError,
+  });
 
   const { selectedLineId, segmenting, replaceWithManualLine } = layoutMutations;
   const {
@@ -543,6 +555,10 @@ export function PageEditorPlaceholderPage() {
         onAssign={(segmentId, regionId) =>
           void regions.assignSegmentToRegion(segmentId, regionId)
         }
+        onTagRegion={(regionId, tagId) =>
+          void regions.setRegionTag(regionId, tagId)
+        }
+        onTagSegment={(segmentId, tagId) => void setLineTag(segmentId, tagId)}
         onClose={() => setSelectedRegionId(null)}
         error={regions.regionError}
       />
@@ -553,7 +569,7 @@ export function PageEditorPlaceholderPage() {
     </>
   );
 
-  return (
+  const shell = (
     <PageEditorShell
       loading={loading}
       backHref={documentHrefFor(projectId, documentId)}
@@ -662,7 +678,15 @@ export function PageEditorPlaceholderPage() {
                       onFocusSegment={(id) =>
                         setFocusRequest({ segmentId: id, nonce: Date.now() })
                       }
-                      onCommitText={pairing.commitLineText}
+                      onCommitText={(lineId, text, previousText, textTags) =>
+                        pairing.commitLineText(
+                          lineId,
+                          text,
+                          previousText,
+                          undefined,
+                          textTags,
+                        )
+                      }
                       onReloadLine={pairing.reloadLineText}
                       onReturnToCanvas={() =>
                         window.document
@@ -744,5 +768,10 @@ export function PageEditorPlaceholderPage() {
         </div>
       )}
     </PageEditorShell>
+  );
+
+  // One tag vocabulary for the canvas, the region panel and both text boxes.
+  return (
+    <TagsContext.Provider value={projectTags}>{shell}</TagsContext.Provider>
   );
 }

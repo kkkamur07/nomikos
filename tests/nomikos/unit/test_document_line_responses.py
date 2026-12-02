@@ -39,6 +39,7 @@ def _line() -> Line:
         manual_geometry=True,
         transcriptions=[transcription],
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        tag_id=None,
     )
     return cast(Line, fake)
 
@@ -70,6 +71,11 @@ def test_member_and_public_responses_share_the_transcription_projection() -> Non
     member = line_response(line)
     public = public_line_response(line)
 
-    assert member.line_transcriptions == public.line_transcriptions
+    # The same projection, plus the inline tags only members see (ADR 0015).
+    assert [row.model_dump(exclude={"text_tags"}) for row in member.line_transcriptions] == [
+        row.model_dump() for row in public.line_transcriptions
+    ]
+    assert member.line_transcriptions[0].text_tags == []
+    assert "text_tags" not in public.line_transcriptions[0].model_dump()
     assert member.source_metadata == {"engine": "kraken"}
     assert member.manual_geometry is True

@@ -17,8 +17,11 @@ from backend.document.infrastructure.orm_models import (
     Line,
     LineGeometryKind,
     LineSource,
+    LineTranscription,
     TranscriptionKind,
 )
+from backend.project.application.tags import TagKind
+from backend.project.infrastructure.orm_models import ProjectTag
 from backend.users.infrastructure.orm_models import User
 
 HISTORY_RETENTION_LIMIT = 5
@@ -124,7 +127,7 @@ class AnnotationHistoryService:
             }
             for line in snapshot.state["lines"]
         ]
-        return await self._document_service.replace_part_lines(
+        restored = await self._document_service.replace_part_lines(
             session,
             user,
             project_id,
@@ -134,6 +137,53 @@ class AnnotationHistoryService:
             allow_new_ids=True,
             restore_origin=True,
         )
+        return await self._restore_tags(
+            session, project_id, part_id, restored, snapshot.state["lines"]
+        )
+
+    async def _restore_tags(
+        self,
+        session: AsyncSession,
+        project_id: UUID,
+        part_id: UUID,
+        restored: list[Line],
+        states: list[SnapshotLineState],
+    ) -> list[Line]:
+        """Put back each line's tag and its ground-truth spans (ADR 0015).
+
+        A tag deleted since the snapshot is dropped rather than failing the restore,
+        and so is a span that no longer fits its text.
+        """
+        if not restored:
+            return restored
+        by_id = {state["id"]: state for state in states}
+        kinds = dict(
+            (
+                await session.execute(
+                    select(ProjectTag.id, ProjectTag.kind).where(
+                        ProjectTag.project_id == project_id
+                    )
+                )
+            ).all()
+        )
+        structure = {str(tag_id) for tag_id, kind in kinds.items() if kind == TagKind.structure}
+        text = {str(tag_id) for tag_id, kind in kinds.items() if kind == TagKind.text}
+        await self._documents.lock_part(session, part_id)
+        for line in restored:
+            state = by_id.get(str(line.id), {})
+            tag_id = state.get("tag_id")
+            line.tag_id = UUID(tag_id) if tag_id in structure else None
+            ground_truth = self._ground_truth_row(line)
+            if ground_truth is not None:
+                spans = [
+                    span
+                    for span in state.get("text_tags") or []
+                    if span["tag_id"] in text
+                    and span["offset"] + span["length"] <= len(ground_truth.text)
+                ]
+                ground_truth.text_tags = spans or None
+        await session.commit()
+        return await self._documents.list_part_lines(session, part_id)
 
     async def _require_part(
         self,
@@ -173,8 +223,9 @@ class AnnotationHistoryService:
                 )
             )
 
-    def _line_state(self, line: Line) -> SnapshotLineState:
-        ground_truth = next(
+    @staticmethod
+    def _ground_truth_row(line: Line) -> LineTranscription | None:
+        return next(
             (
                 transcription
                 for transcription in line.transcriptions
@@ -182,7 +233,10 @@ class AnnotationHistoryService:
             ),
             None,
         )
-        return {
+
+    def _line_state(self, line: Line) -> SnapshotLineState:
+        ground_truth = self._ground_truth_row(line)
+        state: SnapshotLineState = {
             "id": str(line.id),
             "block_id": str(line.block_id) if line.block_id is not None else None,
             "order": line.order,
@@ -202,3 +256,9 @@ class AnnotationHistoryService:
             ),
             "run_external_id": line.run_external_id,
         }
+        # Only when set, so a page without tags snapshots exactly as before (ADR 0015).
+        if line.tag_id is not None:
+            state["tag_id"] = str(line.tag_id)
+        if ground_truth is not None and ground_truth.text_tags:
+            state["text_tags"] = ground_truth.text_tags
+        return state

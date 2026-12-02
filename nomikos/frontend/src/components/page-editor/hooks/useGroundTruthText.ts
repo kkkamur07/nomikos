@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import {
   api,
   type LineResponse,
+  type TextTagSpan,
   type TranscriptionLayerResponse,
 } from "../../../api/client";
 import { statusMessage, type StatusMessage } from "../statusMessage";
@@ -66,7 +67,11 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
     return selectedSegmentIdRef.current === segmentId;
   }
 
-  function foldGroundTruth(segmentId: string, text: string) {
+  function foldGroundTruth(
+    segmentId: string,
+    text: string,
+    textTags?: TextTagSpan[],
+  ) {
     // Read-modify-write after an await: fold into the current segments, not
     // into the render-time snapshot, or a concurrent edit is reverted.
     setLines((current) =>
@@ -75,6 +80,7 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
         groundTruthTranscriptionId,
         segmentId,
         text,
+        textTags,
       ),
     );
   }
@@ -110,13 +116,16 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
    * ``previousText`` is the text the edit started from; the server answers
    * 409 when it no longer holds it. ``seededFromTranscriptionId`` names the
    * model layer a corrected reading came from; the server records it on a
-   * Ground truth row that has no seed yet, in the same write.
+   * Ground truth row that has no seed yet, in the same write. ``textTags``,
+   * when given, replaces the row's inline tags; omitted, the server shifts
+   * the stored ones to the new text.
    */
   async function commitLineText(
     lineId: string,
     text: string,
     previousText?: string,
     seededFromTranscriptionId?: string,
+    textTags?: TextTagSpan[],
   ): Promise<void> {
     if (!projectId || !documentId || !partId) {
       throw new Error("Page context is missing. Reload and try again.");
@@ -135,9 +144,10 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
         ...(seededFromTranscriptionId === undefined
           ? {}
           : { seeded_from_transcription_id: seededFromTranscriptionId }),
+        ...(textTags === undefined ? {} : { text_tags: textTags }),
       },
     );
-    foldGroundTruth(lineId, updated.text);
+    foldGroundTruth(lineId, updated.text, updated.text_tags);
     const pairing = await api.getPagePairing(projectId, documentId, partId);
     showPairing(pairing, input.setTextLines, input.setPairingProgress);
     notePartContentChanged();
@@ -163,9 +173,12 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
    * text records the model output it came from. A failed write leaves no
    * Ground truth behind, and text another browser wrote meanwhile is a 409,
    * not an overwrite. Resolves true when the text was saved, false when the
-   * save failed.
+   * save failed. ``textTags`` are the open Segment's inline tags; a save that
+   * carries them is checked against the stored text too.
    */
-  async function saveSelectedSegmentText(): Promise<boolean> {
+  async function saveSelectedSegmentText(
+    textTags?: TextTagSpan[],
+  ): Promise<boolean> {
     const segment = input.selectedSegment;
     if (!projectId || !documentId || !partId || !segment) return false;
     if (!groundTruthTranscriptionId) {
@@ -185,6 +198,15 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
           input.approvedTextDraft,
           approvedText(segment) ?? "",
           reading.transcription_id,
+          textTags,
+        );
+      } else if (textTags !== undefined) {
+        await commitLineText(
+          segment.id,
+          input.approvedTextDraft,
+          approvedText(segment) ?? "",
+          undefined,
+          textTags,
         );
       } else {
         await commitLineText(segment.id, input.approvedTextDraft);

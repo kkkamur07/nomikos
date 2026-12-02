@@ -45,6 +45,15 @@ export type PartsPublishedUpdateRequest =
   components["schemas"]["PartsPublishedUpdateRequest"];
 export type DocumentWorkflow = components["schemas"]["DocumentWorkflow"];
 export type ReorderPartsRequest = components["schemas"]["ReorderPartsRequest"];
+export type TagKind = components["schemas"]["TagKind"];
+export type ProjectTagResponse = components["schemas"]["ProjectTagResponse"];
+export type ProjectTagCreateRequest =
+  components["schemas"]["ProjectTagCreateRequest"];
+export type ProjectTagPatchRequest =
+  components["schemas"]["ProjectTagPatchRequest"];
+export type TagAssignRequest = components["schemas"]["TagAssignRequest"];
+/** One inline tag: `length` code points of the Ground truth text from `offset`. */
+export type TextTagSpan = components["schemas"]["TextTagSpan"];
 
 export type PartUploadBeginRequest =
   components["schemas"]["PartUploadBeginRequest"];
@@ -190,7 +199,12 @@ export type ResetPartLayoutRequest =
  * names and types are the generated ones; the optionality is the editor's own.
  */
 export type LayoutBlockResponse = Pick<BlockResponse, "id"> &
-  Partial<Pick<BlockResponse, "box" | "manual_geometry" | "order" | "label">>;
+  Partial<
+    Pick<
+      BlockResponse,
+      "box" | "manual_geometry" | "order" | "label" | "tag_id"
+    >
+  >;
 export type SegmentHealthResponse =
   components["schemas"]["SegmentHealthResponse"];
 export type SegmentSuspectResponse =

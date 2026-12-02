@@ -192,15 +192,23 @@ def test_a_region_custom_without_braces_is_reported() -> None:
 
 
 def test_claiming_a_tag_kraken_acts_on_is_reported() -> None:
-    """``structure`` and ``readingOrder`` change what kraken thinks a line is."""
-    for tag in ("structure {type:default;}", "readingOrder {index:0;}"):
+    """``readingOrder`` and a malformed ``structure`` change what kraken thinks a line is.
+
+    A bare ``structure {type:<key>;}`` is allowed since ADR 0015 (a human tagged the
+    element), so the case that used to be refused here is now a pass; see
+    ``test_page_xml_tags.py``.
+    """
+    for tag in ("structure {foo:bar;}", "readingOrder {index:0;}"):
         line = _GOOD_LINE.replace(
             'custom="nomikos {source:kraken; kind:polygon;}"', f'custom="{tag}"'
         )
 
         result = validate_page_xml(_page(line))
 
-        assert any("custom claims the kraken tag" in problem for problem in result.problems)
+        assert any(
+            "custom claims the kraken tag" in problem or "structure chunk must be" in problem
+            for problem in result.problems
+        )
 
 
 def test_a_fractional_coordinate_in_coords_is_reported() -> None:

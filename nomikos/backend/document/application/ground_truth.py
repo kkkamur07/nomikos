@@ -29,6 +29,7 @@ from backend.document.infrastructure.orm_models import (
     Transcription,
     TranscriptionKind,
 )
+from backend.project.application.tags import shift_text_tags
 
 
 class GroundTruthText:
@@ -95,6 +96,9 @@ class GroundTruthText:
                 )
             )
             return
+        if existing.text_tags and existing.text != text:
+            # Inline tags index this text by code point (ADR 0015): they follow the edit.
+            existing.text_tags = shift_text_tags(existing.text, text, existing.text_tags) or None
         existing.text = text
         existing.confidence = None
         existing.character_confidences = None

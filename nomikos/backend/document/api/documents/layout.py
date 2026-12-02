@@ -45,7 +45,7 @@ _enqueue = DocumentJobEnqueueService()
 _capacity = InferenceCapacityService()
 
 
-def _block_response(block: Block) -> BlockResponse:
+def block_response(block: Block) -> BlockResponse:
     return BlockResponse(
         id=block.id,
         part_id=block.part_id,
@@ -53,6 +53,7 @@ def _block_response(block: Block) -> BlockResponse:
         box=block.box,
         manual_geometry=block.manual_geometry,
         label=block.label,
+        tag_id=block.tag_id,
         created_at=block.created_at,
     )
 
@@ -69,7 +70,7 @@ async def list_part_layout(
         db, current_user, project_id, document_id, part_id
     )
     return LayoutResponse(
-        blocks=[_block_response(block) for block in blocks],
+        blocks=[block_response(block) for block in blocks],
         lines=[line_response(line) for line in lines],
     )
 
@@ -98,7 +99,7 @@ async def create_part_block(
         label=body.label or None,
         assign_contained=body.assign_contained,
     )
-    return _block_response(block)
+    return block_response(block)
 
 
 @router.patch("/{document_id}/parts/{part_id}/blocks/{block_id}", response_model=BlockResponse)
@@ -120,7 +121,7 @@ async def patch_part_block(
         block_id,
         **body.model_dump(exclude_unset=True),
     )
-    return _block_response(block)
+    return block_response(block)
 
 
 @router.delete(
@@ -316,7 +317,7 @@ async def reset_part_layout(
         line_ids=body.line_ids,
     )
     return LayoutResponse(
-        blocks=[_block_response(block) for block in blocks],
+        blocks=[block_response(block) for block in blocks],
         lines=[line_response(line) for line in lines],
     )
 
