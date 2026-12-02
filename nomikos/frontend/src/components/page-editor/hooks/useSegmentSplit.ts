@@ -74,12 +74,21 @@ export function useSegmentSplit({
       try {
         const undoPointId = takeUndoPoint ? await takeUndoPoint() : null;
         if (takeUndoPoint && undoPointId === null) return false;
+        // The caret is a UTF-16 index; the server, like inline tags (ADR 0015),
+        // counts code points, so a character outside the BMP is one, not two.
+        const sent =
+          cut.kind === "text_offset" && typeof cut.text === "string"
+            ? {
+                ...cut,
+                offset: Array.from(cut.text.slice(0, cut.offset)).length,
+              }
+            : cut;
         const lines = await api.splitPartLine(
           projectId,
           documentId,
           partId,
           lineId,
-          cut,
+          sent,
         );
         return await replaceLinesAndRefreshPairing({
           projectId,

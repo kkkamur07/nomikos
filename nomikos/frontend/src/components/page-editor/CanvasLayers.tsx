@@ -11,6 +11,8 @@ import type {
 } from "../../api/client";
 import { normalizeGeometryPoints, points } from "./canvasGeometry";
 import { regionName } from "./regions";
+import { tagColour } from "./PageEditorTagPicker";
+import { useTagsContext } from "./tagsContext";
 
 /** Enter or Space on a focused shape does what a click does. */
 function activateWithKeyboard(
@@ -110,7 +112,10 @@ type RegionLayerProps = {
   onSelectRegion?: (regionId: string) => void;
 };
 
-/** The regions (blocks), each with its name in the top-left corner. */
+/**
+ * The regions (blocks), each with its name in the top-left corner and, when
+ * tagged, its structure tag under the name in the tag's colour.
+ */
 export const RegionLayer = memo(function RegionLayer({
   blocks,
   selectedRegionId,
@@ -121,7 +126,9 @@ export const RegionLayer = memo(function RegionLayer({
   onSelectRegion,
 }: RegionLayerProps) {
   const labelSize = Math.max(14, canvasMax / 70);
+  const { byId: tagsById } = useTagsContext();
   return blocks.map((block) => {
+    const tag = block.tag_id ? tagsById.get(block.tag_id) : undefined;
     const regionPoints = normalizeGeometryPoints(block.box);
     const selected = block.id === selectedRegionId;
     const name = regionName(block, blocks);
@@ -169,6 +176,23 @@ export const RegionLayer = memo(function RegionLayer({
         >
           {name}
         </text>
+        {tag ? (
+          <text
+            aria-hidden="true"
+            data-testid="region-tag-label"
+            x={labelX + labelSize * 0.4}
+            y={labelY + labelSize * 2.15}
+            fontSize={labelSize * 0.75}
+            fontWeight={600}
+            fill={tagColour(tag)}
+            stroke="rgba(255, 255, 255, 0.9)"
+            strokeWidth={labelSize / 6}
+            paintOrder="stroke"
+            style={{ pointerEvents: "none", userSelect: "none" }}
+          >
+            {tag.name}
+          </text>
+        ) : null}
       </g>
     );
   });

@@ -7,11 +7,17 @@ import {
   characterConfidencesForTranscription,
 } from "./characterConfidence";
 import {
+  TagUnderlines,
+  textareaSelection,
+  type CodePointSelection,
+} from "./PageEditorTextTags";
+import {
   caretSplitsText,
   isSplitChord,
   PAGE_EDITOR_SHORTCUTS,
   SPLIT_ARIA_KEYSHORTCUTS,
 } from "./pageEditorShortcuts";
+import type { TextSpan } from "./textSpans";
 
 type StripEditBoxProps = {
   segmentId: string | null;
@@ -23,6 +29,10 @@ type StripEditBoxProps = {
   disabled: boolean;
   onChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** Inline tags of the draft, underlined in the mirror (code points). */
+  spans?: TextSpan[];
+  /** The textarea's selection, in code points, whenever it changes. */
+  onSelectionChange?: (selection: CodePointSelection) => void;
   /** Cmd/Ctrl+Shift+Enter: split the line at the caret, with the box's text. */
   onSplitAtCaret?: (offset: number, text: string) => void;
 };
@@ -35,6 +45,8 @@ type StripEditBoxProps = {
  * once the text is the researcher's. Both layers take the bundled script font
  * the same way (``script-text`` plus ``data-script``, see
  * styles/script-fonts.css), so a font choice on the page moves them together.
+ * Once the text is the researcher's, the same mirror underlines its inline
+ * tags in their colours.
  */
 export function StripEditBox({
   segmentId,
@@ -45,6 +57,8 @@ export function StripEditBox({
   disabled,
   onChange,
   onKeyDown,
+  spans,
+  onSelectionChange,
   onSplitAtCaret,
 }: StripEditBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -105,6 +119,9 @@ export function StripEditBox({
             ariaLabel=""
           />
         )}
+        {!coloured && spans && spans.length > 0 ? (
+          <TagUnderlines text={draft} spans={spans} />
+        ) : null}
         {/* Keeps a trailing newline's line box, as the textarea has one. */}{" "}
       </div>
       <textarea
@@ -124,6 +141,12 @@ export function StripEditBox({
           syncScroll();
         }}
         onScroll={syncScroll}
+        onSelect={
+          onSelectionChange
+            ? (event) =>
+                onSelectionChange(textareaSelection(event.currentTarget))
+            : undefined
+        }
         aria-keyshortcuts={onSplitAtCaret ? SPLIT_ARIA_KEYSHORTCUTS : undefined}
         title={
           onSplitAtCaret

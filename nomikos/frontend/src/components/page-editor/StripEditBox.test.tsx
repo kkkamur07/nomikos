@@ -254,3 +254,35 @@ describe("StripEditBox split chord", () => {
     expect(onSplitAtCaret).not.toHaveBeenCalled();
   });
 });
+
+describe("StripEditBox tags beside the split chord", () => {
+  it("underlines spans, reports the selection, and still splits", () => {
+    const onSplitAtCaret = vi.fn();
+    const onSelectionChange = vi.fn();
+    const onKeyDown = vi.fn();
+    const { textarea } = setup({
+      draft: "abc def",
+      showsModelReading: false,
+      spans: [{ tag_id: "t-person", offset: 4, length: 3 }],
+      onSelectionChange,
+      onSplitAtCaret,
+      onKeyDown,
+    });
+    expect(document.querySelector(".pe-tag-run")?.textContent).toBe("def");
+
+    textarea().setSelectionRange(4, 7);
+    fireEvent.select(textarea());
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ start: 4, end: 7 });
+    fireEvent.keyDown(textarea(), { key: "k", metaKey: true });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+
+    textarea().setSelectionRange(3, 3);
+    fireEvent.keyDown(textarea(), {
+      key: "Enter",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(onSplitAtCaret).toHaveBeenCalledWith(3, "abc def");
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,6 +1,8 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { PageEditorTagPicker } from "./PageEditorTagPicker";
 import { regionName, regionsInOrder, type Region } from "./regions";
+import { useTagsContext } from "./tagsContext";
 
 /**
  * The region controls over the canvas (ADR 0011).
@@ -9,18 +11,27 @@ import { regionName, regionsInOrder, type Region } from "./regions";
  * Page that has regions gets the region it belongs to. One small panel in a
  * fixed corner rather than a menu per shape, so it reads the same in the
  * side-by-side layout, where the Segment strip is hidden, as in the strip
- * layout.
+ * layout. With project tags loaded, the region and the Segment each get a
+ * compact structure tag picker too.
  */
 
 type PageEditorRegionPanelProps = {
   regions: Region[];
   selectedRegionId: string | null;
   /** The selected Segment, when no region is selected. */
-  selectedSegment: { id: string; block_id?: string | null } | null;
+  selectedSegment: {
+    id: string;
+    block_id?: string | null;
+    tag_id?: string | null;
+  } | null;
   selectedSegmentNumber: number | null;
   onRename: (regionId: string, label: string) => void;
   onDelete: (regionId: string) => void;
   onAssign: (segmentId: string, regionId: string | null) => void;
+  /** Sets or clears (null) a region's structure tag. */
+  onTagRegion?: (regionId: string, tagId: string | null) => void;
+  /** Sets or clears (null) a Segment's structure tag. */
+  onTagSegment?: (segmentId: string, tagId: string | null) => void;
   onClose: () => void;
   error: string | null;
 };
@@ -61,9 +72,12 @@ const INPUT_STYLE: CSSProperties = {
 function RegionLabelInput({
   region,
   onRename,
+  onDone,
 }: {
   region: Region;
   onRename: (regionId: string, label: string) => void;
+  /** Enter after the label moves on (to the tag picker). */
+  onDone?: () => void;
 }) {
   const [draft, setDraft] = useState(region.label ?? "");
   useEffect(() => setDraft(region.label ?? ""), [region.id, region.label]);
@@ -83,6 +97,7 @@ function RegionLabelInput({
         if (event.key === "Enter") {
           event.preventDefault();
           commit();
+          onDone?.();
         }
         // Esc belongs to the editor (deselect); keep typing keys local.
         if (event.key !== "Escape") event.stopPropagation();
@@ -99,11 +114,17 @@ export function PageEditorRegionPanel({
   onRename,
   onDelete,
   onAssign,
+  onTagRegion,
+  onTagSegment,
   onClose,
   error,
 }: PageEditorRegionPanelProps) {
   const region = regions.find((candidate) => candidate.id === selectedRegionId);
   const ordered = regionsInOrder(regions);
+  const tags = useTagsContext();
+  const regionTagRef = useRef<HTMLInputElement>(null);
+  const tagRegion = tags.enabled ? onTagRegion : undefined;
+  const tagSegment = tags.enabled ? onTagSegment : undefined;
 
   if (region) {
     return (
@@ -123,7 +144,27 @@ export function PageEditorRegionPanel({
             ×
           </button>
         </div>
-        <RegionLabelInput region={region} onRename={onRename} />
+        <div style={ROW_STYLE}>
+          <RegionLabelInput
+            region={region}
+            onRename={onRename}
+            onDone={tagRegion ? () => regionTagRef.current?.focus() : undefined}
+          />
+          {tagRegion ? (
+            <PageEditorTagPicker
+              kind="structure"
+              tags={tags.structure}
+              value={region.tag_id ?? null}
+              onSelect={(tagId) => tagRegion(region.id, tagId)}
+              onCreate={tags.ensureTag}
+              onRename={tags.renameTag}
+              onDelete={tags.deleteTag}
+              ariaLabel="Region tag"
+              inputRef={regionTagRef}
+              style={{ width: "7rem", flexShrink: 0 }}
+            />
+          ) : null}
+        </div>
         <button
           type="button"
           className="btn btn--danger-ghost btn--sm"
@@ -131,6 +172,41 @@ export function PageEditorRegionPanel({
         >
           Delete region
         </button>
+        {error ? <p role="alert">{error}</p> : null}
+      </section>
+    );
+  }
+
+  const segmentTagRow =
+    selectedSegment && tagSegment ? (
+      <div style={ROW_STYLE}>
+        <span>
+          {regions.length > 0
+            ? "Tag"
+            : `Segment${selectedSegmentNumber !== null ? ` ${selectedSegmentNumber}` : ""}`}
+        </span>
+        <PageEditorTagPicker
+          kind="structure"
+          tags={tags.structure}
+          value={selectedSegment.tag_id ?? null}
+          onSelect={(tagId) => tagSegment(selectedSegment.id, tagId)}
+          onCreate={tags.ensureTag}
+          onRename={tags.renameTag}
+          onDelete={tags.deleteTag}
+          ariaLabel="Segment tag"
+          style={{ width: "9rem" }}
+        />
+      </div>
+    ) : null;
+
+  if (selectedSegment && regions.length === 0 && segmentTagRow) {
+    return (
+      <section
+        style={PANEL_STYLE}
+        aria-label="Segment tag"
+        className="pe-region-panel"
+      >
+        {segmentTagRow}
         {error ? <p role="alert">{error}</p> : null}
       </section>
     );
@@ -172,6 +248,7 @@ export function PageEditorRegionPanel({
             <option value="">No region</option>
           </select>
         </label>
+        {segmentTagRow}
         {error ? <p role="alert">{error}</p> : null}
       </section>
     );

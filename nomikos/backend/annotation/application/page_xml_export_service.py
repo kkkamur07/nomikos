@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import NamedTuple
@@ -25,6 +26,7 @@ from uuid import UUID
 from xml.etree.ElementTree import Element, QName, SubElement, register_namespace, tostring
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.annotation.application.line_geometry import geometry_points
@@ -45,6 +47,8 @@ from backend.document.infrastructure.orm_models import (
     LineSource,
     TranscriptionKind,
 )
+from backend.project.application.tags import page_region_type
+from backend.project.infrastructure.orm_models import ProjectTag
 from backend.users.infrastructure.orm_models import User
 
 PAGE_XML_NAMESPACE = "http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15"
@@ -199,8 +203,14 @@ class PageXmlExportService:
         stem = await self._stem(session, document, part)
         blocks = await self._documents.list_part_blocks(session, part.id)
         lines = await self._documents.list_part_lines(session, part.id)
+        tag_keys = await _load_tag_keys(session, blocks, lines)
         xml, _ = self._export_part_lines(
-            part, blocks, lines, image_filename=_image_filename(stem, part), image_size=None
+            part,
+            blocks,
+            lines,
+            image_filename=_image_filename(stem, part),
+            image_size=None,
+            tag_keys=tag_keys,
         )
         return xml
 
@@ -221,8 +231,14 @@ class PageXmlExportService:
             # dimensions already has its bytes in hand here, so read the header rather
             # than ship an XML that schema validators reject.
             image_size = await asyncio.to_thread(read_image_size, image)
+        tag_keys = await _load_tag_keys(session, blocks, lines)
         xml, counts = self._export_part_lines(
-            part, blocks, lines, image_filename=image_filename, image_size=image_size
+            part,
+            blocks,
+            lines,
+            image_filename=image_filename,
+            image_size=image_size,
+            tag_keys=tag_keys,
         )
         return PageXmlBundle(
             stem=stem,
@@ -244,7 +260,9 @@ class PageXmlExportService:
         *,
         image_filename: str,
         image_size: tuple[int, int] | None,
+        tag_keys: Mapping[UUID, str] | None = None,
     ) -> tuple[bytes, PageLineCounts]:
+        tag_keys = tag_keys or {}
         root = Element(
             _page_tag("PcGts"),
             {
@@ -273,14 +291,21 @@ class PageXmlExportService:
 
         bounds = (width, height) if width is not None and height is not None else None
         counts = PageLineCounts()
-        for (region_id, region_lines), block in zip(
-            grouped, _blocks_for(grouped, blocks), strict=True
+        for (region_id, region_lines), block, tag_block in zip(
+            grouped, _blocks_for(grouped, blocks), _tag_blocks_for(grouped, blocks), strict=True
         ):
-            region = SubElement(
-                page,
-                _page_tag("TextRegion"),
-                {"id": region_id, "type": "paragraph"},
-            )
+            region_attrs = {"id": region_id, "type": "paragraph"}
+            region_key = _tag_key(tag_block, tag_keys)
+            if region_key is not None:
+                page_type = page_region_type(region_key)
+                if page_type is None:
+                    # No PAGE vocabulary word for it: leave ``type`` out so a reader
+                    # falls back to the ``structure`` custom written below.
+                    del region_attrs["type"]
+                else:
+                    region_attrs["type"] = page_type
+                region_attrs["custom"] = _structure_custom(region_key)
+            region = SubElement(page, _page_tag("TextRegion"), region_attrs)
             geometries = [resolve_line_geometry(line, bounds=bounds) for line in region_lines]
             # ``Coords`` first: PAGE fixes the order of a TextRegion's children, and
             # kraken drops a region that has none at all, which would make a
@@ -291,7 +316,7 @@ class PageXmlExportService:
                 {"points": _points(_region_polygon(block, geometries, bounds))},
             )
             for line, geometry in zip(region_lines, geometries, strict=True):
-                counts = self._append_text_line(region, line, geometry, counts)
+                counts = self._append_text_line(region, line, geometry, counts, tag_keys)
 
         return tostring(root, encoding="utf-8", xml_declaration=True), counts
 
@@ -301,7 +326,9 @@ class PageXmlExportService:
         line: Line,
         geometry: LineExportGeometry,
         counts: PageLineCounts,
+        tag_keys: Mapping[UUID, str] | None = None,
     ) -> PageLineCounts:
+        tag_keys = tag_keys or {}
         values = [f"source:{line.source.value}", f"kind:{line.kind.value}"]
         if geometry.baseline_derived:
             # The one claim in this file a trainer must be able to distrust. A
@@ -311,7 +338,7 @@ class PageXmlExportService:
         text_line = SubElement(
             region,
             _page_tag("TextLine"),
-            {"id": f"line_{line.id}", "custom": _custom(values)},
+            {"id": f"line_{line.id}", "custom": _line_custom(values, line, tag_keys)},
         )
         SubElement(text_line, _page_tag("Coords"), {"points": _points(geometry.coords)})
         if geometry.baseline:
@@ -398,23 +425,118 @@ _CUSTOM_TAG = "nomikos"
 def _custom(values: list[str]) -> str:
     """``nomikos {source:manual; kind:polygon;}`` - the grammar kraken can parse.
 
-    Deliberately *only* this tag. kraken reads ``structure {type:...;}`` as the
-    line or region class and ``readingOrder {index:N;}`` as an explicit order, and
-    we emit neither:
+    The base chunk every line carries. Two more chunk kinds are appended, and only
+    when a human tagged the element (ADR 0015):
 
-    * ``structure`` on a line would set the segmenter's class for that line.
-      Nothing in this data model records a line typology, and with no
-      ``structure`` kraken's ``_get_type`` already returns ``default``, so
-      emitting ``structure {type:default;}`` would add a claim without adding
-      information. On a region kraken only consults it when the region carries no
-      ``type`` attribute, and ours always carries ``type="paragraph"``.
-    * ``readingOrder`` duplicates the PAGE ``ReadingOrder`` element we already
-      write, which kraken parses. At line level kraken 7.1.1 cannot act on it
-      anyway: it tests ``'index' not in reg_cus['readingOrder']`` against a list
-      of dicts, which is always true, so the branch only logs.
+    * ``structure {type:<key>;}``: kraken reads this as the line or region class,
+      so it is emitted exactly when somebody tagged the element with a structure
+      tag, never as a default. An untagged element writes no ``structure`` at all
+      (kraken's ``_get_type`` then returns ``default`` by itself).
+    * ``<key> {offset:N; length:M;}``: one per inline text span, the Transkribus
+      convention for a tagged stretch of characters.
+
+    ``readingOrder {index:N;}`` stays unwritten: it duplicates the PAGE
+    ``ReadingOrder`` element we already write, and at line level kraken 7.1.1
+    cannot act on it anyway (it tests ``'index' not in reg_cus['readingOrder']``
+    against a list of dicts, which is always true, so the branch only logs).
     """
     body = "".join(f"{value}; " for value in values).rstrip()
     return f"{_CUSTOM_TAG} {{{body}}}"
+
+
+def _structure_custom(key: str) -> str:
+    return f"structure {{type:{key};}}"
+
+
+def _tag_key(element: object, tag_keys: Mapping[UUID, str]) -> str | None:
+    tag_id = getattr(element, "tag_id", None)
+    return tag_keys.get(tag_id) if tag_id is not None else None
+
+
+def _tag_blocks_for(
+    grouped: list[tuple[str, list[Line]]], blocks: list[Block]
+) -> list[Block | None]:
+    """Like ``_blocks_for``, but a one-block page keeps its block for tagging.
+
+    The single region of a one-block page is named after the part, so the lookup
+    by region id misses its block; its tag still belongs on that region.
+    """
+    if len(blocks) == 1 and len(grouped) == 1:
+        return [blocks[0]]
+    return _blocks_for(grouped, blocks)
+
+
+def _ground_truth_row(line: Line) -> object | None:
+    for transcription in line.transcriptions:
+        if transcription.transcription.kind == TranscriptionKind.ground_truth:
+            return transcription
+    return None
+
+
+def _span_chunks(line: Line, tag_keys: Mapping[UUID, str]) -> list[str]:
+    """``<key> {offset:N; length:M;}`` per valid inline span, in a stable order.
+
+    Span offsets are code points of the stored ground-truth text, but the exporter
+    writes ``text.strip()``, so every offset is shifted by the leading whitespace
+    removed and a span reaching into the stripped edge is clipped to the written
+    string. Spans with an unknown tag, a malformed range, or no characters left
+    inside the written text are skipped.
+    """
+    row = _ground_truth_row(line)
+    raw_spans = getattr(row, "text_tags", None) if row is not None else None
+    if not raw_spans:
+        return []
+    raw = row.text  # type: ignore[union-attr]
+    written_length = len(raw.strip())
+    lead = len(raw) - len(raw.lstrip())
+    spans: list[tuple[int, int, str]] = []
+    for span in raw_spans:
+        try:
+            key = tag_keys.get(UUID(str(span["tag_id"])))
+            offset, length = int(span["offset"]), int(span["length"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if key is None or offset < 0 or length < 1 or offset + length > len(raw):
+            continue
+        start = max(offset - lead, 0)
+        end = min(offset + length - lead, written_length)
+        if end > start:
+            spans.append((start, end - start, key))
+    spans.sort()
+    return [f"{key} {{offset:{start}; length:{length};}}" for start, length, key in spans]
+
+
+def _line_custom(values: list[str], line: Line, tag_keys: Mapping[UUID, str]) -> str:
+    chunks = [_custom(values)]
+    key = _tag_key(line, tag_keys)
+    if key is not None:
+        chunks.append(_structure_custom(key))
+    chunks.extend(_span_chunks(line, tag_keys))
+    return " ".join(chunks)
+
+
+async def _load_tag_keys(
+    session: AsyncSession, blocks: list[Block], lines: list[Line]
+) -> dict[UUID, str]:
+    """``{tag_id: key}`` for every tag this page references, in one query."""
+    ids: set[UUID] = set()
+    for element in (*blocks, *lines):
+        tag_id = getattr(element, "tag_id", None)
+        if tag_id is not None:
+            ids.add(tag_id)
+    for line in lines:
+        row = _ground_truth_row(line)
+        for span in (getattr(row, "text_tags", None) or []) if row is not None else []:
+            try:
+                ids.add(UUID(str(span["tag_id"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+    if not ids:
+        return {}
+    result = await session.execute(
+        select(ProjectTag.id, ProjectTag.key).where(ProjectTag.id.in_(ids))
+    )
+    return {tag_id: key for tag_id, key in result.all()}
 
 
 def _blocks_for(grouped: list[tuple[str, list[Line]]], blocks: list[Block]) -> list[Block | None]:

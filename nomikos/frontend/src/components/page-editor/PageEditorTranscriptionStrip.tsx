@@ -9,6 +9,14 @@ import { PageEditorModelSelect } from "./PageEditorModelSelect";
 import { PageEditorSegmentNav } from "./PageEditorSegmentNav";
 import { StripEditBox } from "./StripEditBox";
 import { useStripResize } from "./hooks/useStripResize";
+import { useStripTextTags } from "./hooks/useStripTextTags";
+import {
+  isTagShortcut,
+  textareaSelection,
+  TextTagBar,
+} from "./PageEditorTextTags";
+import { useTagsContext } from "./tagsContext";
+import type { TextSpan } from "./textSpans";
 import {
   transcriptionStripView,
   type StripAccept,
@@ -24,8 +32,11 @@ type PageEditorTranscriptionStripProps = {
   selectedTranscriptionLayer: TranscriptionLayerResponse | null;
   approvedTextDraft: string;
   onApprovedTextDraftChange: (value: string) => void;
-  /** Writes the draft as Ground truth; resolves true when it was saved. */
-  onSaveText: () => Promise<boolean>;
+  /**
+   * Writes the draft as Ground truth, with its inline tags when given;
+   * resolves true when it was saved.
+   */
+  onSaveText: (textTags?: TextSpan[]) => Promise<boolean>;
   /** Copies the model's reading into Ground truth; true when it landed. */
   onApproveModelReading: () => Promise<boolean>;
   onRunSegmentOcr: () => void;
@@ -178,12 +189,13 @@ function ConfidenceLegend() {
 function runAccept(
   accept: StripAccept,
   props: PageEditorTranscriptionStripProps,
+  saveText: () => Promise<boolean>,
 ): Promise<boolean> {
   switch (accept.action) {
     case "approve":
       return props.onApproveModelReading();
     case "save":
-      return props.onSaveText();
+      return saveText();
     case "approved":
       return Promise.resolve(false);
   }
@@ -210,6 +222,13 @@ export function PageEditorTranscriptionStrip(
   useEffect(() => {
     currentSegmentIdRef.current = selectedSegmentId;
   }, [selectedSegmentId]);
+  const tagsEnabled = useTagsContext().enabled;
+  const textTags = useStripTextTags({
+    segment: props.selectedSegment,
+    segmentId: selectedSegmentId,
+    draft: approvedTextDraft,
+    onSave: props.onSaveText,
+  });
 
   if (!props.visible) {
     return null;
@@ -230,6 +249,9 @@ export function PageEditorTranscriptionStrip(
       )?.name ?? "HTR model")
     : null;
   const accept = view.accept;
+  // Inline tags belong to the researcher's text, not to a model reading.
+  const tagging =
+    tagsEnabled && !view.showsModelReading && Boolean(selectedSegmentNumber);
   const acceptEnabled =
     accept !== null && !accept.disabled && Boolean(selectedSegmentNumber);
 
@@ -237,13 +259,20 @@ export function PageEditorTranscriptionStrip(
   // when the saved Segment is still the open one: a researcher who moved on
   // while the save was in flight keeps the Segment (and draft) they chose.
   function onEditKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (tagging && isTagShortcut(event)) {
+      event.preventDefault();
+      const range = textareaSelection(event.currentTarget);
+      textTags.setSelection(range);
+      if (range.end > range.start) textTags.setPickerOpen(true);
+      return;
+    }
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
     // Shift is the split chord, handled by the box.
     if (event.shiftKey) return;
     event.preventDefault();
     if (!accept || !acceptEnabled) return;
     const savedSegmentId = selectedSegmentId;
-    void runAccept(accept, props).then((done) => {
+    void runAccept(accept, props, textTags.save).then((done) => {
       if (done && currentSegmentIdRef.current === savedSegmentId) {
         props.onNavigateSegment(1);
       }
@@ -295,6 +324,8 @@ export function PageEditorTranscriptionStrip(
             disabled={!selectedSegmentNumber}
             onChange={props.onApprovedTextDraftChange}
             onKeyDown={onEditKeyDown}
+            spans={tagging ? textTags.spans : undefined}
+            onSelectionChange={tagging ? textTags.setSelection : undefined}
             onSplitAtCaret={
               props.onSplitAtCaret && selectedSegmentId
                 ? (offset, text) =>
@@ -305,7 +336,24 @@ export function PageEditorTranscriptionStrip(
         </div>
 
         <footer className="pe-strip__footer">
-          <ConfidenceLegend />
+          <div className="pe-strip__footer-start">
+            <ConfidenceLegend />
+            {tagging ? (
+              <TextTagBar
+                spans={textTags.spans}
+                selection={textTags.selection}
+                pickerOpen={textTags.pickerOpen}
+                onPickerOpenChange={(open) => {
+                  textTags.setPickerOpen(open);
+                  if (!open)
+                    window.document.getElementById("strip-edit")?.focus();
+                }}
+                onApply={textTags.apply}
+                onRemove={textTags.remove}
+                openUpward
+              />
+            ) : null}
+          </div>
           <div className="pe-strip__footer-actions">
             <RerunOcrButton
               segmentNumber={selectedSegmentNumber}
@@ -324,7 +372,7 @@ export function PageEditorTranscriptionStrip(
                 title={
                   accept.disabled ? undefined : `${accept.label} (⌘/Ctrl+Enter)`
                 }
-                onClick={() => void runAccept(accept, props)}
+                onClick={() => void runAccept(accept, props, textTags.save)}
               >
                 {accept.label}
               </button>

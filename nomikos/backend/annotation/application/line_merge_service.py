@@ -92,6 +92,12 @@ class LineMergeService:
         removed = [line for line in selected if line.id != survivor.id]
 
         await line_text.join_onto(session, self._ground_truth, survivor, selected)
+        # The survivor keeps its own line tag, else takes the first one in reading
+        # order (ADR 0015), so a merge never drops the only type the pieces had.
+        if survivor.tag_id is None:
+            survivor.tag_id = next(
+                (line.tag_id for line in selected if line.tag_id is not None), None
+            )
         survivor.points = union_polygon_group(
             [[list(point) for point in (line.points or [])] for line in selected]
         )

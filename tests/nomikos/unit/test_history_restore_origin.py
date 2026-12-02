@@ -58,6 +58,7 @@ def _line(run_id: uuid.UUID | None, external_id: str | None):
         transcriptions=[],
         segmentation_run_id=run_id,
         run_external_id=external_id,
+        tag_id=None,
     )
 
 

@@ -43,6 +43,8 @@ export type RegionEdit =
         id: string;
         box: RegionBox;
         label: string | null;
+        /** Its structure tag (ADR 0015), put back with it when still in use. */
+        tagId?: string | null;
       };
       /** The Segments it held, moved back into it when the delete is undone. */
       lineIds: string[];
@@ -96,7 +98,20 @@ type CanvasUndoInput = {
   subscribeToJobCompletion?: (
     listener: (event: JobCompletionEvent) => void,
   ) => () => void;
+  /**
+   * Whether a tag id is still in the project's vocabulary. A restore leaves
+   * out a tag deleted since the entry was recorded instead of sending it.
+   */
+  isLiveTag?: (tagId: string) => boolean;
 };
+
+/** The tag a replay may send back: recorded, and still in the vocabulary. */
+function liveTag(
+  tagId: string | null | undefined,
+  isLiveTag: ((tagId: string) => boolean) | undefined,
+): string | null {
+  return tagId && (isLiveTag?.(tagId) ?? true) ? tagId : null;
+}
 
 type ReplayContext = {
   projectId: string;
@@ -105,6 +120,7 @@ type ReplayContext = {
   previous: LineResponse[];
   applyLocalLines: (lines: LineResponse[]) => void;
   blocks: LayoutBlockResponse[];
+  isLiveTag?: (tagId: string) => boolean;
 };
 
 /**
@@ -134,12 +150,17 @@ async function replayEdit(
     await api.deletePartLine(projectId, documentId, partId, edit.line.id);
     return edit;
   }
-  const saved = await api.createPartLine(projectId, documentId, partId, {
+  const created = await api.createPartLine(projectId, documentId, partId, {
     order: edit.line.order,
     kind: edit.line.kind,
     points: edit.line.points,
     ...regionOf(edit.line, blocks),
   });
+  const tagId = liveTag(edit.line.tag_id, context.isLiveTag);
+  if (tagId) {
+    await api.setLineTag(projectId, documentId, partId, created.id, tagId);
+  }
+  const saved = tagId ? { ...created, tag_id: tagId } : created;
   const restored: CanvasEdit = { kind: edit.kind, line: saved };
   applyLocalLines(apply(previous, restored));
   return restored;
@@ -168,6 +189,10 @@ async function replayRegionEdit(
   });
   const region = { ...edit.region, id: created.id };
   if (edit.kind === "region-create") return { ...edit, region };
+  const tagId = liveTag(edit.region.tagId, context.isLiveTag);
+  if (tagId) {
+    await api.setBlockTag(projectId, documentId, partId, created.id, tagId);
+  }
   const present = new Set(previous.map((line) => line.id));
   for (const lineId of edit.lineIds) {
     if (!present.has(lineId)) continue;
@@ -175,7 +200,7 @@ async function replayRegionEdit(
       block_id: created.id,
     });
   }
-  return { ...edit, region };
+  return { ...edit, region: { ...region, tagId } };
 }
 
 /**
@@ -198,6 +223,7 @@ export function useCanvasUndo({
   selectedSegmentId,
   setSelectedSegmentId,
   subscribeToJobCompletion,
+  isLiveTag,
 }: CanvasUndoInput) {
   const undoStackRef = useRef<UndoEntry[]>([]);
   const redoStackRef = useRef<UndoEntry[]>([]);
@@ -258,6 +284,7 @@ export function useCanvasUndo({
       previous,
       applyLocalLines,
       blocks,
+      isLiveTag,
     };
     try {
       if (isRegionEdit(edit)) {

@@ -27,6 +27,22 @@ import { displayText, maskStripHeight } from "./textPanelGeometry";
 import type { TextSource } from "./textPanelGeometry";
 import { CloseIcon } from "./EditorIcons";
 import {
+  groundTruthSpans,
+  isTagShortcut,
+  sameSpans,
+  TagUnderlines,
+  textareaSelection,
+  TextTagBar,
+  type CodePointSelection,
+} from "./PageEditorTextTags";
+import { useTagsContext } from "./tagsContext";
+import {
+  addSpan,
+  removeSpan,
+  shiftTextSpans,
+  type TextSpan,
+} from "./textSpans";
+import {
   caretSplitsText,
   isSplitChord,
   SPLIT_ARIA_KEYSHORTCUTS,
@@ -64,11 +80,14 @@ export type PageEditorTranscriptEditorProps = {
   /**
    * Saves a row. ``previousText`` is the Ground truth text the edit started
    * from, so the server can refuse (409) when someone else changed it since.
+   * ``textTags``, when given, replaces the row's inline tags (code points of
+   * ``text``); omitted, the server shifts the stored ones itself.
    */
   onCommitText: (
     lineId: string,
     text: string,
     previousText: string,
+    textTags?: TextSpan[],
   ) => Promise<void>;
   /** Fetches one line again; null when it no longer exists on the server. */
   onReloadLine?: (lineId: string) => Promise<LineResponse | null>;
@@ -332,10 +351,11 @@ type TranscriptRowProps = {
     lineId: string,
     text: string,
     previousText: string,
+    textTags?: TextSpan[],
   ) => Promise<void>;
   onReloadRow: (
     lineId: string,
-  ) => Promise<{ seed: string; base: string } | null>;
+  ) => Promise<{ seed: string; base: string; spans: TextSpan[] } | null>;
   onReturnToCanvas?: (lineId: string) => void;
   onSplitAtCaret?: (
     lineId: string,
@@ -410,6 +430,38 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
   // a save now would write the whole text back over the first piece.
   const splittingRef = useRef(false);
 
+  // Inline tags: the stored spans, shifted locally as the text is typed and
+  // sent with the next save. ``spansVersion`` counts tag edits, so a save
+  // knows whether one landed while it was out.
+  const tagging = useTagsContext().enabled;
+  const storedSpans = groundTruthSpans(line);
+  const [spans, setSpans] = useState<TextSpan[]>(storedSpans);
+  const spansRef = useRef(spans);
+  const storedSpansRef = useRef(storedSpans);
+  const spansVersionRef = useRef(0);
+  const savedSpansVersionRef = useRef(0);
+  const [selection, setSelection] = useState<CodePointSelection | null>(null);
+  const [tagPickerOpen, setTagPickerOpen] = useState(false);
+
+  const replaceSpans = useCallback((next: TextSpan[]) => {
+    spansRef.current = next;
+    setSpans(next);
+  }, []);
+
+  const spansDirty = useCallback(
+    () => spansVersionRef.current !== savedSpansVersionRef.current,
+    [],
+  );
+
+  // Spans stored from outside (another save, a reload) replace the local
+  // ones while the row holds no unsaved tag or text edit.
+  useEffect(() => {
+    if (sameSpans(storedSpans, storedSpansRef.current)) return;
+    storedSpansRef.current = storedSpans;
+    if (editedRef.current || spansDirty()) return;
+    replaceSpans(storedSpans);
+  }, [storedSpans, spansDirty, replaceSpans]);
+
   const effectiveSource: TextSource =
     committed !== null ? "ground_truth" : seedSource;
 
@@ -429,6 +481,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     baseRef.current = baseText;
     draftRef.current = seedText;
     setDraft(seedText);
+    if (!spansDirty()) replaceSpans(storedSpansRef.current);
     // Our own save coming back as the page's text keeps its "Saved" mark.
     if (seedText !== committedRef.current) {
       committedRef.current = null;
@@ -436,7 +489,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     }
     setEdited(false);
     setError(null);
-  }, [seedText, baseText]);
+  }, [seedText, baseText, spansDirty, replaceSpans]);
 
   const saveLoop = useCallback(async (): Promise<boolean> => {
     setSaving(true);
@@ -445,14 +498,38 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     do {
       pendingRef.current = false;
       const sent = draftRef.current;
-      if (sent === (committedRef.current ?? seedRef.current)) break;
+      const spansVersion = spansVersionRef.current;
+      if (
+        sent === (committedRef.current ?? seedRef.current) &&
+        spansVersion === savedSpansVersionRef.current
+      ) {
+        break;
+      }
       const trimmed = sent.trim();
+      const sentSpans = shiftTextSpans(sent, trimmed, spansRef.current);
+      // Tags go with the text whenever the row has or had any, so the server
+      // stores exactly the spans shown here.
+      const withTags =
+        spansVersion !== savedSpansVersionRef.current ||
+        sentSpans.length > 0 ||
+        storedSpansRef.current.length > 0;
       try {
-        await onCommitText(line.id, trimmed, baseRef.current);
+        if (withTags) {
+          await onCommitText(line.id, trimmed, baseRef.current, sentSpans);
+        } else {
+          await onCommitText(line.id, trimmed, baseRef.current);
+        }
       } catch (unknownError) {
         setError(rowError(unknownError));
         failed = true;
         break;
+      }
+      savedSpansVersionRef.current = spansVersion;
+      if (
+        draftRef.current === sent &&
+        spansVersionRef.current === spansVersion
+      ) {
+        replaceSpans(sentSpans);
       }
       baseRef.current = trimmed;
       committedRef.current = trimmed;
@@ -473,9 +550,11 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     setSaving(false);
     inFlightRef.current = null;
     return (
-      !failed && draftRef.current === (committedRef.current ?? seedRef.current)
+      !failed &&
+      draftRef.current === (committedRef.current ?? seedRef.current) &&
+      !spansDirty()
     );
-  }, [line.id, onCommitText]);
+  }, [line.id, onCommitText, spansDirty, replaceSpans]);
 
   // A commit asked for while a save is out is queued: it runs once with the
   // latest draft when that save returns, and only then reports its result.
@@ -492,11 +571,35 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       return inFlightRef.current;
     }
     const seed = committedRef.current ?? seedRef.current;
-    if (draftRef.current === seed) return Promise.resolve(true);
+    if (draftRef.current === seed && !spansDirty()) {
+      return Promise.resolve(true);
+    }
     const run = saveLoop();
     inFlightRef.current = run;
     return run;
-  }, [saveLoop]);
+  }, [saveLoop, spansDirty]);
+
+  /** A tag edit saves at once, with the text the row holds now. */
+  function editSpans(next: TextSpan[]) {
+    spansVersionRef.current += 1;
+    replaceSpans(next);
+    void commitNow();
+  }
+
+  function applyTag(tagId: string) {
+    const range = selection;
+    const element = textareaRef.current;
+    if (range && range.end > range.start) {
+      editSpans(
+        addSpan(spansRef.current, {
+          tag_id: tagId,
+          offset: range.start,
+          length: range.end - range.start,
+        }),
+      );
+    }
+    element?.focus({ preventScroll: true });
+  }
 
   async function reloadRow(): Promise<void> {
     const fresh = await onReloadRow(line.id);
@@ -508,6 +611,9 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     baseRef.current = fresh.base;
     draftRef.current = fresh.seed;
     setDraft(fresh.seed);
+    storedSpansRef.current = fresh.spans;
+    savedSpansVersionRef.current = spansVersionRef.current;
+    replaceSpans(fresh.spans);
     committedRef.current = null;
     setCommitted(null);
     setEdited(false);
@@ -550,104 +656,140 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       onMouseLeave={() => onHoverSegment(null)}
     >
       <span className="pe-transcript-num">{number}</span>
-      <textarea
-        ref={(element) => {
-          textareaRef.current = element;
-          registerTextarea(line.id, element);
-        }}
-        className="pe-transcript-input"
-        rows={1}
-        spellCheck={false}
-        dir={direction}
-        data-script={script ?? undefined}
-        style={{
-          textAlign:
-            direction === "rtl"
-              ? "right"
-              : direction === "ltr"
-                ? "left"
-                : "start",
-        }}
-        aria-label={`Segment ${number} text`}
-        aria-keyshortcuts={onSplitAtCaret ? SPLIT_ARIA_KEYSHORTCUTS : undefined}
-        value={draft}
-        onChange={(event) => {
-          const value = event.target.value;
-          draftRef.current = value;
-          setDraft(value);
-          setEdited(true);
-          setError(null);
-          if (value === (committedRef.current ?? seedRef.current)) {
-            clearStoredDraft(line.id);
-          } else {
-            writeStoredDraft(line.id, { text: value, base: baseRef.current });
+      <div className="pe-transcript-field">
+        <textarea
+          ref={(element) => {
+            textareaRef.current = element;
+            registerTextarea(line.id, element);
+          }}
+          className="pe-transcript-input"
+          rows={1}
+          spellCheck={false}
+          dir={direction}
+          data-script={script ?? undefined}
+          style={{
+            textAlign:
+              direction === "rtl"
+                ? "right"
+                : direction === "ltr"
+                  ? "left"
+                  : "start",
+          }}
+          aria-label={`Segment ${number} text`}
+          aria-keyshortcuts={
+            onSplitAtCaret ? SPLIT_ARIA_KEYSHORTCUTS : undefined
           }
-        }}
-        onFocus={() => {
-          focusedRef.current = true;
-          setFocusDirection(rowDirection(draftRef.current, pageDirection));
-          onSelectSegment(line.id);
-          onFocusSegment(line.id);
-        }}
-        onBlur={() => {
-          focusedRef.current = false;
-          setFocusDirection(null);
-          void commitNow();
-        }}
-        onKeyDown={(event) => {
-          if (isSplitChord(event)) {
-            event.preventDefault();
-            const { selectionStart, selectionEnd } = event.currentTarget;
-            const text = draftRef.current;
-            if (
-              !onSplitAtCaret ||
-              splittingRef.current ||
-              !caretSplitsText(text, selectionStart, selectionEnd)
-            ) {
-              return;
+          value={draft}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (spansRef.current.length > 0) {
+              replaceSpans(
+                shiftTextSpans(draftRef.current, value, spansRef.current),
+              );
             }
-            splittingRef.current = true;
-            void onSplitAtCaret(line.id, selectionStart, text).finally(() => {
-              splittingRef.current = false;
-            });
-          } else if (
-            event.key === "Enter" &&
-            (event.ctrlKey || event.metaKey)
-          ) {
-            event.preventDefault();
-            void commitNow();
-          } else if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            void commitNow().then((ok) => {
-              if (ok && nextId !== null) onFocusId(nextId);
-            });
-          } else if (event.key === "Escape") {
-            const seed = committedRef.current ?? seedRef.current;
-            if (draftRef.current === seed && error === null) {
-              onReturnToCanvas?.(line.id);
-              return;
-            }
-            draftRef.current = seed;
-            setDraft(seed);
-            setEdited(false);
+            draftRef.current = value;
+            setDraft(value);
+            setEdited(true);
             setError(null);
-            clearStoredDraft(line.id);
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            if (nextId !== null) onFocusId(nextId);
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            if (prevId !== null) onFocusId(prevId);
-          } else if (event.key === "Tab") {
-            // Past the first or last row Tab leaves the list as usual.
-            const targetId = event.shiftKey ? prevId : nextId;
-            if (targetId !== null) {
-              event.preventDefault();
-              onFocusId(targetId);
+            if (value === (committedRef.current ?? seedRef.current)) {
+              clearStoredDraft(line.id);
+            } else {
+              writeStoredDraft(line.id, { text: value, base: baseRef.current });
             }
+          }}
+          onSelect={(event) =>
+            setSelection(textareaSelection(event.currentTarget))
           }
-        }}
-      />
+          onFocus={() => {
+            focusedRef.current = true;
+            setFocusDirection(rowDirection(draftRef.current, pageDirection));
+            onSelectSegment(line.id);
+            onFocusSegment(line.id);
+          }}
+          onBlur={() => {
+            focusedRef.current = false;
+            setFocusDirection(null);
+            void commitNow();
+          }}
+          onKeyDown={(event) => {
+            if (tagging && isTagShortcut(event)) {
+              event.preventDefault();
+              const range = textareaSelection(event.currentTarget);
+              setSelection(range);
+              if (range.end > range.start) setTagPickerOpen(true);
+            } else if (isSplitChord(event)) {
+              event.preventDefault();
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              const text = draftRef.current;
+              if (
+                !onSplitAtCaret ||
+                splittingRef.current ||
+                !caretSplitsText(text, selectionStart, selectionEnd)
+              ) {
+                return;
+              }
+              splittingRef.current = true;
+              void onSplitAtCaret(line.id, selectionStart, text).finally(() => {
+                splittingRef.current = false;
+              });
+            } else if (
+              event.key === "Enter" &&
+              (event.ctrlKey || event.metaKey)
+            ) {
+              event.preventDefault();
+              void commitNow();
+            } else if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              void commitNow().then((ok) => {
+                if (ok && nextId !== null) onFocusId(nextId);
+              });
+            } else if (event.key === "Escape") {
+              const seed = committedRef.current ?? seedRef.current;
+              if (draftRef.current === seed && error === null) {
+                onReturnToCanvas?.(line.id);
+                return;
+              }
+              draftRef.current = seed;
+              setDraft(seed);
+              setEdited(false);
+              setError(null);
+              clearStoredDraft(line.id);
+              if (!spansDirty()) replaceSpans(storedSpansRef.current);
+            } else if (event.key === "ArrowDown") {
+              event.preventDefault();
+              if (nextId !== null) onFocusId(nextId);
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              if (prevId !== null) onFocusId(prevId);
+            } else if (event.key === "Tab") {
+              // Past the first or last row Tab leaves the list as usual.
+              const targetId = event.shiftKey ? prevId : nextId;
+              if (targetId !== null) {
+                event.preventDefault();
+                onFocusId(targetId);
+              }
+            }
+          }}
+        />
+        {spans.length > 0 ? (
+          <div
+            className="pe-transcript-input pe-tag-mirror"
+            aria-hidden="true"
+            dir={direction}
+            data-script={script ?? undefined}
+            style={{
+              textAlign:
+                direction === "rtl"
+                  ? "right"
+                  : direction === "ltr"
+                    ? "left"
+                    : "start",
+            }}
+          >
+            <TagUnderlines text={draft} spans={spans} />{" "}
+          </div>
+        ) : null}
+      </div>
       <span
         className="pe-transcript-status"
         aria-label={status === null ? undefined : STATUS_LABELS[status]}
@@ -655,6 +797,19 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       >
         {status === null ? "" : STATUS_MARKS[status]}
       </span>
+      {tagging && selected ? (
+        <TextTagBar
+          spans={spans}
+          selection={selection}
+          pickerOpen={tagPickerOpen}
+          onPickerOpenChange={(open) => {
+            setTagPickerOpen(open);
+            if (!open) textareaRef.current?.focus({ preventScroll: true });
+          }}
+          onApply={applyTag}
+          onRemove={(span) => editSpans(removeSpan(spansRef.current, span))}
+        />
+      ) : null}
       {error !== null ? (
         <p className="pe-transcript-error" role="alert">
           {error.message}
@@ -781,13 +936,16 @@ export function PageEditorTranscriptEditor(
 
   // A reloaded row reads its text the same way the seeds above do.
   const reloadRow = useCallback(
-    async (id: string): Promise<{ seed: string; base: string } | null> => {
+    async (
+      id: string,
+    ): Promise<{ seed: string; base: string; spans: TextSpan[] } | null> => {
       if (!onReloadLine) return null;
       const fresh = await onReloadLine(id);
       if (fresh === null) return null;
       return {
         seed: displayText(fresh, preferredLayerId).text,
         base: approvedText(fresh) ?? "",
+        spans: groundTruthSpans(fresh),
       };
     },
     [onReloadLine, preferredLayerId],

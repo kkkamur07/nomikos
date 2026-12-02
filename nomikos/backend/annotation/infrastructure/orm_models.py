@@ -39,6 +39,10 @@ class SnapshotLineState(TypedDict):
     # recorded, like the geometry keys above.
     segmentation_run_id: NotRequired[str | None]
     run_external_id: NotRequired[str | None]
+    # The line's structural tag and its ground-truth inline tags (ADR 0015). Written
+    # only when set, and absent from snapshots taken before tags existed.
+    tag_id: NotRequired[str | None]
+    text_tags: NotRequired[list[dict] | None]
     # Model-layer rows and the page-text lines paired here (ADR 0014). Absent from
     # older snapshots, which then restore ground truth only, as before.
     model_rows: NotRequired[list[SnapshotModelRow]]

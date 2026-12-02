@@ -156,6 +156,7 @@ export function useRegions({
               id: region.id,
               box: region.box,
               label: region.label ?? null,
+              tagId: region.tag_id ?? null,
             },
             lineIds,
           });
@@ -164,6 +165,38 @@ export function useRegions({
       if (ok) setSelectedRegionId(null);
     },
     [projectId, documentId, partId, layout.blocks, lines, run, onRecordEdit],
+  );
+
+  /**
+   * Put a structure tag on a region, or clear it with null. Shown at once;
+   * the old tag comes back when the server refuses. No reload: a tag does
+   * not renumber the Page.
+   */
+  const setRegionTag = useCallback(
+    async (regionId: string, tagId: string | null) => {
+      if (!projectId || !documentId || !partId) return;
+      const previous =
+        layout.blocks.find((block) => block.id === regionId)?.tag_id ?? null;
+      if (previous === tagId) return;
+      const withTag = (value: string | null) =>
+        setLayout((current) => ({
+          ...current,
+          blocks: current.blocks.map((block) =>
+            block.id === regionId ? { ...block, tag_id: value } : block,
+          ),
+        }));
+      setRegionError(null);
+      withTag(tagId);
+      try {
+        await api.setBlockTag(projectId, documentId, partId, regionId, tagId);
+      } catch (error) {
+        withTag(previous);
+        const message = regionErrorMessage(error);
+        setRegionError(message);
+        toast.error(message);
+      }
+    },
+    [projectId, documentId, partId, layout.blocks, setLayout],
   );
 
   /** Move one Segment into a region, or out of every region with null. */
@@ -187,5 +220,6 @@ export function useRegions({
     renameRegion,
     deleteRegion,
     assignSegmentToRegion,
+    setRegionTag,
   };
 }

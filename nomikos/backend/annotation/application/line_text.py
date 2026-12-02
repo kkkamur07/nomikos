@@ -21,6 +21,7 @@ from backend.document.infrastructure.orm_models import (
     Transcription,
     TranscriptionKind,
 )
+from backend.project.application.tags import join_text_tags
 
 
 def _rows(line: Line, kind: TranscriptionKind) -> list[LineTranscription]:
@@ -104,7 +105,9 @@ async def join_onto(
     truth = [row for line in selected if (row := ground_truth_row(line)) and _has_text(row)]
     if truth and not (len(truth) == 1 and truth[0] in (survivor.transcriptions or [])):
         text = " ".join(row.text.strip() for row in truth)
-        await ground_truth.write(session, survivor, truth[0].transcription, text)
+        # Each piece's inline tags move to where its text lands (ADR 0015).
+        spans = join_text_tags((row.text, row.text_tags or []) for row in truth)
+        await ground_truth.write(session, survivor, truth[0].transcription, text, spans)
 
     layers: dict[UUID, Transcription] = {}
     for line in selected:

@@ -171,6 +171,13 @@ class Block(Base):
     # What the researcher calls this region, typically a folio ("4v"). Exports print it
     # as the region's heading (ADR 0011).
     label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The region's structural type from the project's vocabulary (ADR 0015).
+    tag_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("project_tags.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     part: Mapped[DocumentPart] = relationship("DocumentPart", back_populates="blocks")
@@ -288,6 +295,14 @@ class Line(Base):
     kraken_ceiling: Mapped[list[list[float]] | None] = mapped_column(JSONB, nullable=True)
     manual_geometry: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     order: Mapped[int] = mapped_column(Integer, default=0)
+    # The line's structural type (heading, marginalia), independent of its region's
+    # (ADR 0015). Not in ``LinePatchRequest``: set through the tag routes only.
+    tag_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("project_tags.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # ``onupdate`` rather than a write in each service: the mutation paths are spread
     # over three modules and a fourth would be added without anybody remembering this.
@@ -386,6 +401,10 @@ class LineTranscription(Base):
     seeded_from_transcription_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("transcriptions.id", ondelete="SET NULL"), nullable=True
     )
+    #: Inline span tags on a ground-truth row, as ``[{tag_id, offset, length}]`` with
+    #: offsets in code points of ``text`` (ADR 0015). Null or empty means none. Always
+    #: null on model rows. Reassign, never mutate.
+    text_tags: Mapped[list[dict] | None] = mapped_column(JSONB, nullable=True)
 
     line: Mapped[Line] = relationship("Line", back_populates="transcriptions")
     # ``foreign_keys`` is required now that two columns point at ``transcriptions``:

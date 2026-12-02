@@ -27,6 +27,7 @@ from backend.document.application.ground_truth import GroundTruthText
 from backend.document.application.reading_order import block_ranks, renumber
 from backend.document.infrastructure.document_repository import DocumentRepository
 from backend.document.infrastructure.orm_models import Line, LineGeometryKind
+from backend.project.application.tags import shift_text_tags, split_text_tags
 from backend.users.infrastructure.orm_models import User
 
 #: One request may clear a page of noise, not a document.
@@ -86,6 +87,7 @@ class LineEditService:
         baseline = geometry_points(line.baseline)
 
         texts: tuple[str, str] | None = None
+        spans: tuple[list[dict], list[dict]] = ([], [])
         if isinstance(cut, TextOffsetCut):
             base, writes_truth = self._base_text(line, cut.text)
             if not 1 <= cut.offset <= len(base) - 1:
@@ -95,6 +97,7 @@ class LineEditService:
             first, second = line_shapes.split_at_x(points, x, rtl=rtl)
             if writes_truth:
                 texts = (base[: cut.offset].rstrip(), base[cut.offset :].lstrip())
+                spans = split_text_tags(base, cut.offset, self._spans_on(line, base))
         else:
             direction = line_text.ground_truth_text(line) or line_text.first_model_text(line)
             rtl = line_shapes.reads_rtl(direction) if direction else False
@@ -125,14 +128,16 @@ class LineEditService:
             manual_geometry=True,
             order=line.order,
             updated_by=user.id,
+            # The new piece is still part of the line the person typed (ADR 0015).
+            tag_id=line.tag_id,
         )
         fresh.transcriptions = []
         session.add(fresh)
 
         if texts is not None:
             layer = await self._ground_truth.layer_for(session, context.document)
-            await self._ground_truth.write(session, line, layer, texts[0] or None)
-            await self._ground_truth.write(session, fresh, layer, texts[1] or None)
+            await self._ground_truth.write(session, line, layer, texts[0] or None, spans[0])
+            await self._ground_truth.write(session, fresh, layer, texts[1] or None, spans[1])
 
         sequence: list[Line] = []
         for candidate in lines:
@@ -186,6 +191,20 @@ class LineEditService:
         if model:
             return model, False
         raise ValidationError("This line has no text to place the cut in")
+
+    @staticmethod
+    def _spans_on(line: Line, base: str) -> list[dict]:
+        """The line's stored inline tags, placed against ``base`` (ADR 0015).
+
+        ``base`` is the stored ground truth, or the box's unsaved text, onto which
+        the stored spans follow the edit the way a text save would move them.
+        """
+        row = line_text.ground_truth_row(line)
+        if row is None or not row.text_tags:
+            return []
+        if row.text == base:
+            return list(row.text_tags)
+        return shift_text_tags(row.text, base, row.text_tags)
 
     async def _renumber(self, session: AsyncSession, part_id: UUID, sequence: list[Line]) -> None:
         """Contiguous orders over ``sequence``, region first, as the merge does."""

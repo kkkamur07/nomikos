@@ -1,8 +1,9 @@
 """A history snapshot undoes a bulk delete, a merge and a split completely (ADR 0014).
 
-Ground truth, model text and the page-text pairing all come back, not only the
-outlines, because the editor's Undo after those edits is a snapshot restore. Its
-undo points are pruned apart from the history panel's manual snapshots.
+Ground truth, model text, the page-text pairing, and the line and region tags with
+the inline spans (ADR 0015) all come back, not only the outlines, because the
+editor's Undo after those edits is a snapshot restore. Its undo points are pruned
+apart from the history panel's manual snapshots.
 """
 
 from __future__ import annotations
@@ -46,6 +47,72 @@ def _texts(lines: list[dict]) -> list[tuple[str, list[tuple[str, str]]]]:
         )
         for line in lines
     ]
+
+
+def _tagged(lines: list[dict]) -> list[tuple[str, str | None, list | None]]:
+    return [
+        (
+            line["id"],
+            line["tag_id"],
+            next(
+                row["text_tags"]
+                for row in line["line_transcriptions"]
+                if row["transcription_kind"] == "ground_truth"
+            ),
+        )
+        for line in lines
+    ]
+
+
+def _block_tags(client: TestClient, headers: dict[str, str], base: str) -> list:
+    layout = client.get(f"{base}/layout", headers=headers)
+    assert layout.status_code == 200, layout.text
+    return [(block["id"], block["tag_id"]) for block in layout.json()["blocks"]]
+
+
+def _tag(client: TestClient, headers: dict[str, str], project: dict, base: str, ids: list[str]):
+    """Region and line tags on the page, and spans on the first two lines' truth."""
+    listed = client.get(f"/projects/{project['id']}/tags", headers=headers)
+    assert listed.status_code == 200, listed.text
+    tags = {f"{tag['kind']}:{tag['key']}": tag["id"] for tag in listed.json()}
+    block = client.post(
+        f"{base}/blocks",
+        headers=headers,
+        json={"box": {"points": [[0, 0], [200, 0], [200, 400], [0, 400]]}},
+    )
+    assert block.status_code == 201, block.text
+    tagged = client.put(
+        f"{base}/blocks/{block.json()['id']}/tag",
+        headers=headers,
+        json={"tag_id": tags["structure:paragraph"]},
+    )
+    assert tagged.status_code == 200, tagged.text
+    for line_id, key in zip(ids[:2], ("heading", "marginalia"), strict=True):
+        tagged = client.put(
+            f"{base}/lines/{line_id}/tag",
+            headers=headers,
+            json={"tag_id": tags[f"structure:{key}"]},
+        )
+        assert tagged.status_code == 200, tagged.text
+    lines = client.get(f"{base}/lines", headers=headers).json()
+    document_url = base.rsplit("/parts/", 1)[0]
+    for line in lines[:2]:
+        row = next(
+            row
+            for row in line["line_transcriptions"]
+            if row["transcription_kind"] == "ground_truth"
+        )
+        spans = [
+            # Pairing wrote the page text ("one", "two") as these lines' truth.
+            {"tag_id": tags["text:person"], "offset": 0, "length": 2},
+            {"tag_id": tags["text:place"], "offset": 1, "length": 2},
+        ]
+        saved = client.patch(
+            f"{document_url}/transcriptions/{row['transcription_id']}/lines/{line['id']}",
+            headers=headers,
+            json={"text": row["text"], "text_tags": spans},
+        )
+        assert saved.status_code == 200, saved.text
 
 
 def _width(line: dict) -> float:
@@ -101,7 +168,10 @@ def test_a_snapshot_taken_before_the_edit_restores_text_and_pairing(
     client: TestClient, owner_headers: dict[str, str], owner_project: dict, edit: str
 ) -> None:
     base, ids = _page(client, owner_headers, owner_project)
+    _tag(client, owner_headers, owner_project, base, ids)
     before = client.get(f"{base}/lines", headers=owner_headers).json()
+    blocks_before = _block_tags(client, owner_headers, base)
+    assert all(tag_id for _, tag_id, spans in _tagged(before)[:2])
     pairs_before = _pairs(client, owner_headers, base)
     assert pairs_before[:2] == ids[:2]
 
@@ -124,6 +194,7 @@ def test_a_snapshot_taken_before_the_edit_restores_text_and_pairing(
         )
     assert response.status_code == 200, response.text
     assert _texts(response.json()) != _texts(before)
+    assert _tagged(response.json()) != _tagged(before)
 
     restored = client.post(f"{base}/history/{snapshot.json()['id']}/restore", headers=owner_headers)
 
@@ -131,6 +202,8 @@ def test_a_snapshot_taken_before_the_edit_restores_text_and_pairing(
     assert _texts(restored.json()) == _texts(before)
     assert [line["points"] for line in restored.json()] == [line["points"] for line in before]
     assert _pairs(client, owner_headers, base) == pairs_before
+    assert _tagged(restored.json()) == _tagged(before)
+    assert _block_tags(client, owner_headers, base) == blocks_before
     model_rows = [
         row
         for line in restored.json()

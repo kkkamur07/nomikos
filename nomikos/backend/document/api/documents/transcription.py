@@ -189,5 +189,10 @@ async def patch_ground_truth_line_text(
         text=body.text,
         previous_text=body.previous_text,
         seeded_from_transcription_id=body.seeded_from_transcription_id,
+        text_tags=(
+            None
+            if body.text_tags is None
+            else [span.model_dump(mode="json") for span in body.text_tags]
+        ),
     )
     return line_transcription_response(line_transcription)

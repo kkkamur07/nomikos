@@ -24,3 +24,4 @@ value of an ADR is that it says what was believed at the time, and why.
 | [0012](0012-user-feedback.md)                                        | User feedback                                                  | Accepted                                                     |
 | [0013](0013-model-output-is-an-immutable-layer-beside-the-human-correction.md) | Model output is an immutable layer beside the human correction | Accepted                                   |
 | [0014](0014-manual-split-and-union-merge.md)                         | Manual split, union merge and bulk delete in the editor         | Accepted                                                     |
+| [0015](0015-tags.md)                                                 | Tags: region and line types, and spans inside a line's text     | Accepted                                                     |

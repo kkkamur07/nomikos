@@ -103,6 +103,25 @@ describe("useSegmentSplit", () => {
     expect(view.setPairingProgress).toHaveBeenCalled();
   });
 
+  it("sends the caret in code points, as the server and inline tags count", async () => {
+    const view = setup();
+    // "𝔄" is two UTF-16 units and one code point: caret 3 is code point 2.
+    await act(async () => {
+      await view.result.current.splitLine("a", {
+        kind: "text_offset",
+        offset: 3,
+        text: "𝔄b cd",
+      });
+    });
+    expect(splitPartLine).toHaveBeenCalledWith(
+      "project-1",
+      "document-1",
+      "part-1",
+      "a",
+      { kind: "text_offset", offset: 2, text: "𝔄b cd" },
+    );
+  });
+
   it("sends a drawn line cut in page coordinates", async () => {
     const view = setup();
 
