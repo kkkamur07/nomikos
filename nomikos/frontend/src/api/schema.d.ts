@@ -1840,6 +1840,9 @@ export interface paths {
     /**
      * Delete Project Tag
      * @description 409 while a region, line or span uses the tag, unless ``cascade=true``.
+     *
+     *     The 409 carries ``usage_count`` so the editor can ask "remove everywhere?" with
+     *     the number in it, which the global conflict handler (a message alone) cannot.
      */
     delete: operations["delete_project_tag_projects__project_id__tags__tag_id__delete"];
     options?: never;
@@ -4346,6 +4349,41 @@ export interface components {
     TagAssignRequest: {
       /** Tag Id */
       tag_id: string | null;
+    };
+    /**
+     * TagInUseConflictDetail
+     * @description The 409 body of a delete without ``cascade``: how much a cascade would clear.
+     */
+    TagInUseConflictDetail: {
+      /**
+       * Code
+       * @description Stable machine-readable error code
+       */
+      code: string;
+      /**
+       * Message
+       * @description Allowlisted user-safe error message
+       */
+      message: string;
+      /**
+       * Ref
+       * @description Correlation id for support / log lookup
+       */
+      ref?: string | null;
+      /**
+       * Summary
+       * @description Short user-safe cause of a server error. In production an allowlisted reason plus the root exception type, e.g. `database schema out of date (UndefinedColumnError)`, never the exception text; elsewhere a redacted first line. Never carries SQL, parameters, credentials, paths or tracebacks
+       */
+      summary?: string | null;
+      /**
+       * Usage Count
+       * @description Regions, lines and spans that carry the tag
+       */
+      usage_count: number;
+    };
+    /** TagInUseConflictResponse */
+    TagInUseConflictResponse: {
+      error: components["schemas"]["TagInUseConflictDetail"];
     };
     /**
      * TagKind
@@ -14387,13 +14425,13 @@ export interface operations {
           "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
-      /** @description Conflict with current state */
+      /** @description The tag is in use and cascade was not set */
       409: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ApiErrorResponse"];
+          "application/json": components["schemas"]["TagInUseConflictResponse"];
         };
       };
       /** @description Validation error */

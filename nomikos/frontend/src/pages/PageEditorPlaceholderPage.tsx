@@ -55,7 +55,12 @@ import { useEditorDrawState } from "../components/page-editor/hooks/useEditorDra
 import { useEditorSelection } from "../components/page-editor/hooks/useEditorSelection";
 import { useEditorShortcuts } from "../components/page-editor/hooks/useEditorShortcuts";
 import { useLineTag } from "../components/page-editor/hooks/useLineTag";
-import { useTags } from "../components/page-editor/hooks/useTags";
+import {
+  layoutWithoutTag,
+  linesWithoutTag,
+  useTags,
+  withoutDeletedTags,
+} from "../components/page-editor/hooks/useTags";
 import { TagsContext } from "../components/page-editor/tagsContext";
 import { segmentIdsWithGroundTruth } from "../components/page-editor/hooks/utils";
 import { scriptFontAttributes } from "../components/document/scriptFonts";
@@ -290,7 +295,12 @@ export function PageEditorPlaceholderPage() {
     onRecordEdit: layoutMutations.recordRegionEdit,
   });
   const { selectedRegionId, setSelectedRegionId } = regions;
-  const projectTags = useTags(projectId);
+  // A deleted tag leaves this page's regions, segments and spans at once;
+  // the server cleared it from the saved rows already.
+  const projectTags = useTags(projectId, (tagId) => {
+    setLayout((current) => layoutWithoutTag(current, tagId));
+    setLines((current) => linesWithoutTag(current, tagId));
+  });
   const setLineTag = useLineTag({
     projectId,
     documentId,
@@ -684,7 +694,7 @@ export function PageEditorPlaceholderPage() {
                           text,
                           previousText,
                           undefined,
-                          textTags,
+                          withoutDeletedTags(textTags, projectTags.deleted),
                         )
                       }
                       onReloadLine={pairing.reloadLineText}
@@ -742,7 +752,11 @@ export function PageEditorPlaceholderPage() {
             selectedTranscriptionLayer={pairing.selectedTranscriptionLayer}
             approvedTextDraft={pairing.approvedTextDraft}
             onApprovedTextDraftChange={pairing.setApprovedTextDraft}
-            onSaveText={pairing.saveSelectedSegmentText}
+            onSaveText={(textTags) =>
+              pairing.saveSelectedSegmentText(
+                withoutDeletedTags(textTags, projectTags.deleted),
+              )
+            }
             onApproveModelReading={pairing.promoteSelectedSegmentToGroundTruth}
             onRunSegmentOcr={pairing.runSegmentOcr}
             onNavigateSegment={pairing.navigateSegment}

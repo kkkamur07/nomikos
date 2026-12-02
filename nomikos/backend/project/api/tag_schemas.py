@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from backend.core.schemas.errors import ApiErrorDetail
 from backend.project.application.tags import TagKind
 
 MAX_TEXT_TAGS_PER_LINE = 500
@@ -71,3 +72,13 @@ class TagAssignRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     tag_id: UUID | None
+
+
+class TagInUseConflictDetail(ApiErrorDetail):
+    """The 409 body of a delete without ``cascade``: how much a cascade would clear."""
+
+    usage_count: int = Field(description="Regions, lines and spans that carry the tag")
+
+
+class TagInUseConflictResponse(BaseModel):
+    error: TagInUseConflictDetail

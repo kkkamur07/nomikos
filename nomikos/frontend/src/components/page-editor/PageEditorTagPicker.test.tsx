@@ -124,4 +124,58 @@ describe("PageEditorTagPicker", () => {
     fireEvent.click(screen.getByRole("option", { name: "No tag" }));
     expect(props.onSelect).toHaveBeenCalledWith(null);
   });
+
+  it("starts a rename with F2 on the active row, and leaves Enter to choose", async () => {
+    const onRename = vi.fn(async () => undefined);
+    const onDelete = vi.fn(async () => undefined);
+    const { input, props } = renderPicker({ onRename, onDelete });
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "F2" });
+    const rename = screen.getByRole("textbox", {
+      name: "New name for paragraph",
+    });
+    expect(rename).toHaveFocus();
+    fireEvent.change(rename, { target: { value: "Body" } });
+    fireEvent.keyDown(rename, { key: "Enter" });
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith("t-par", "Body"));
+    expect(props.onSelect).not.toHaveBeenCalled();
+    await waitFor(() => expect(input).toHaveFocus());
+    // Back in the plain list, Enter selects as before.
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(props.onSelect).toHaveBeenCalledWith("t-par");
+  });
+
+  it("deletes the active row only with keys that would not edit the filter", () => {
+    const onRename = vi.fn(async () => undefined);
+    const onDelete = vi.fn(async () => undefined);
+    const { input } = renderPicker({ onRename, onDelete });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "head" } });
+    const field = input as HTMLInputElement;
+    // Plain Backspace edits the query.
+    field.setSelectionRange(4, 4);
+    fireEvent.keyDown(input, { key: "Backspace" });
+    // Cmd+Backspace with text to its left edits the query too.
+    fireEvent.keyDown(input, { key: "Backspace", metaKey: true });
+    expect(onDelete).not.toHaveBeenCalled();
+    // Delete at the end of the query deletes the active tag.
+    fireEvent.keyDown(input, { key: "Delete" });
+    expect(onDelete).toHaveBeenCalledWith("t-head", undefined);
+  });
+
+  it("deletes with Ctrl+Backspace when the caret is at the start", () => {
+    const onDelete = vi.fn(async () => undefined);
+    const { input } = renderPicker({ onRename: vi.fn(), onDelete });
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Backspace", ctrlKey: true });
+    expect(onDelete).toHaveBeenCalledWith("t-par", undefined);
+  });
+
+  it("shows no row controls without rename and delete handlers", () => {
+    const { input } = renderPicker();
+    fireEvent.focus(input);
+    expect(screen.queryByRole("button", { name: /Rename|Delete/ })).toBeNull();
+  });
 });

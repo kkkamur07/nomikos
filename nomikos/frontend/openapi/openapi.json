@@ -5157,6 +5157,63 @@
         "title": "TagAssignRequest",
         "type": "object"
       },
+      "TagInUseConflictDetail": {
+        "description": "The 409 body of a delete without ``cascade``: how much a cascade would clear.",
+        "properties": {
+          "code": {
+            "description": "Stable machine-readable error code",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Allowlisted user-safe error message",
+            "title": "Message",
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Correlation id for support / log lookup",
+            "title": "Ref"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short user-safe cause of a server error. In production an allowlisted reason plus the root exception type, e.g. `database schema out of date (UndefinedColumnError)`, never the exception text; elsewhere a redacted first line. Never carries SQL, parameters, credentials, paths or tracebacks",
+            "title": "Summary"
+          },
+          "usage_count": {
+            "description": "Regions, lines and spans that carry the tag",
+            "title": "Usage Count",
+            "type": "integer"
+          }
+        },
+        "required": ["code", "message", "usage_count"],
+        "title": "TagInUseConflictDetail",
+        "type": "object"
+      },
+      "TagInUseConflictResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/TagInUseConflictDetail"
+          }
+        },
+        "required": ["error"],
+        "title": "TagInUseConflictResponse",
+        "type": "object"
+      },
       "TagKind": {
         "description": "Where a tag applies: a region or line (``structure``) or characters (``text``).",
         "enum": ["structure", "text"],
@@ -19174,7 +19231,7 @@
     },
     "/projects/{project_id}/tags/{tag_id}": {
       "delete": {
-        "description": "409 while a region, line or span uses the tag, unless ``cascade=true``.",
+        "description": "409 while a region, line or span uses the tag, unless ``cascade=true``.\n\nThe 409 carries ``usage_count`` so the editor can ask \"remove everywhere?\" with\nthe number in it, which the global conflict handler (a message alone) cannot.",
         "operationId": "delete_project_tag_projects__project_id__tags__tag_id__delete",
         "parameters": [
           {
@@ -19246,11 +19303,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiErrorResponse"
+                  "$ref": "#/components/schemas/TagInUseConflictResponse"
                 }
               }
             },
-            "description": "Conflict with current state"
+            "description": "The tag is in use and cascade was not set"
           },
           "422": {
             "content": {

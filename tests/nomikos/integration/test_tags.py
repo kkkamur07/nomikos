@@ -396,10 +396,12 @@ def test_delete_in_use_is_refused_then_cascade_clears_every_use(
         },
     )
 
-    for tag in (region_tag, span_tag):
+    # One region and one line carry the structure tag; one span carries the text tag.
+    for tag, usage_count in ((region_tag, 2), (span_tag, 1)):
         refused = client.delete(f"{url}/{tag['id']}", headers=owner_headers)
         assert refused.status_code == 409
-        assert_api_error(refused, code="CONFLICT")
+        assert_api_error(refused, code="TAG_IN_USE")
+        assert refused.json()["error"]["usage_count"] == usage_count
 
     for tag in (region_tag, span_tag):
         deleted = client.delete(f"{url}/{tag['id']}?cascade=true", headers=owner_headers)

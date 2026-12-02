@@ -6,6 +6,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.document.api.documents.layout import block_response
@@ -16,8 +18,9 @@ from backend.project.api.tag_schemas import (
     ProjectTagPatchRequest,
     ProjectTagResponse,
     TagAssignRequest,
+    TagInUseConflictResponse,
 )
-from backend.project.application.tags import ProjectTagService
+from backend.project.application.tags import ProjectTagService, TagInUseError
 from backend.users.api.dependencies import get_current_user
 from backend.users.infrastructure.orm_models import User
 from infrastructure.db import get_db
@@ -74,16 +77,44 @@ async def patch_project_tag(
     return ProjectTagResponse.model_validate(tag)
 
 
-@router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/tags/{tag_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        409: {
+            "model": TagInUseConflictResponse,
+            "description": "The tag is in use and cascade was not set",
+        }
+    },
+)
 async def delete_project_tag(
     project_id: UUID,
     tag_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     cascade: bool = Query(default=False),
-) -> None:
-    """409 while a region, line or span uses the tag, unless ``cascade=true``."""
-    await _tags.delete_tag(db, current_user, project_id, tag_id, cascade=cascade)
+) -> Response:
+    """409 while a region, line or span uses the tag, unless ``cascade=true``.
+
+    The 409 carries ``usage_count`` so the editor can ask "remove everywhere?" with
+    the number in it, which the global conflict handler (a message alone) cannot.
+    """
+    try:
+        await _tags.delete_tag(db, current_user, project_id, tag_id, cascade=cascade)
+    except TagInUseError as conflict:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content=jsonable_encoder(
+                {
+                    "error": {
+                        "code": "TAG_IN_USE",
+                        "message": str(conflict),
+                        "usage_count": conflict.usage_count,
+                    }
+                }
+            ),
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.put(

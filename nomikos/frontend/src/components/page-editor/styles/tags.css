@@ -66,6 +66,63 @@
 .pe-tag-picker__option.is-active {
   background: var(--surface-2, #f5f3ef);
 }
+.pe-tag-picker__option.is-editing {
+  flex-wrap: wrap;
+  cursor: default;
+}
+/* Rename and delete: shown on the hovered, active or focused row only. */
+.pe-tag-picker__actions {
+  display: inline-flex;
+  margin-left: auto;
+  padding-left: 8px;
+  visibility: hidden;
+}
+.pe-tag-picker__option:hover .pe-tag-picker__actions,
+.pe-tag-picker__option.is-active .pe-tag-picker__actions,
+.pe-tag-picker__actions:focus-within {
+  visibility: visible;
+}
+.pe-tag-picker__actions button,
+.pe-tag-picker__option.is-editing button {
+  padding: 0 3px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  line-height: 1.4;
+  color: var(--text-3, #6b6b6b);
+  cursor: pointer;
+}
+.pe-tag-picker__actions button:hover,
+.pe-tag-picker__actions button:focus-visible,
+.pe-tag-picker__option.is-editing button:hover,
+.pe-tag-picker__option.is-editing button:focus-visible {
+  color: var(--text, #1a1a1a);
+  background: var(--border, #ebe8e3);
+  outline: none;
+}
+.pe-tag-picker__option.is-editing .pe-tag-picker__remove {
+  color: var(--red, #b40000);
+}
+.pe-tag-picker__rename {
+  flex: 1;
+  min-width: 6rem;
+  padding: 1px 4px;
+  border: 1px solid var(--navy, #0d1f3c);
+  border-radius: 3px;
+  font: inherit;
+  color: var(--text, #1a1a1a);
+}
+.pe-tag-picker__rename:focus {
+  outline: none;
+}
+/* Wraps under the row without widening the list. */
+.pe-tag-picker__error {
+  flex-basis: 100%;
+  contain: inline-size;
+  white-space: normal;
+  color: var(--red, #b40000);
+}
 .pe-tag-picker__create,
 .pe-tag-picker__clear {
   padding-left: 14px;

@@ -52,6 +52,11 @@ export type ProjectTagCreateRequest =
 export type ProjectTagPatchRequest =
   components["schemas"]["ProjectTagPatchRequest"];
 export type TagAssignRequest = components["schemas"]["TagAssignRequest"];
+/** The 409 of a delete without `cascade`: the tag is in use `usage_count` times. */
+export type TagInUseConflictResponse =
+  components["schemas"]["TagInUseConflictResponse"];
+export type TagInUseConflictDetail =
+  components["schemas"]["TagInUseConflictDetail"];
 /** One inline tag: `length` code points of the Ground truth text from `offset`. */
 export type TextTagSpan = components["schemas"]["TextTagSpan"];
 

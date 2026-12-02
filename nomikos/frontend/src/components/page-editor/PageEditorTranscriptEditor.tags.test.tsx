@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { LineResponse } from "../../api/client";
-import type { ProjectTag, TagsState } from "./hooks/useTags";
+import { NO_TAGS, type ProjectTag, type TagsState } from "./hooks/useTags";
 import { PageEditorTranscriptEditor } from "./PageEditorTranscriptEditor";
 import type { PageEditorTranscriptEditorProps } from "./PageEditorTranscriptEditor";
 import { TagsContext } from "./tagsContext";
@@ -23,6 +23,7 @@ const PERSON: ProjectTag = {
 };
 
 const TAGS: TagsState = {
+  ...NO_TAGS,
   enabled: true,
   structure: [],
   text: [PERSON],

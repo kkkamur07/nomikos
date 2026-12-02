@@ -157,6 +157,8 @@ export function PageEditorRegionPanel({
               value={region.tag_id ?? null}
               onSelect={(tagId) => tagRegion(region.id, tagId)}
               onCreate={tags.ensureTag}
+              onRename={tags.renameTag}
+              onDelete={tags.deleteTag}
               ariaLabel="Region tag"
               inputRef={regionTagRef}
               style={{ width: "7rem", flexShrink: 0 }}
@@ -189,6 +191,8 @@ export function PageEditorRegionPanel({
           value={selectedSegment.tag_id ?? null}
           onSelect={(tagId) => tagSegment(selectedSegment.id, tagId)}
           onCreate={tags.ensureTag}
+          onRename={tags.renameTag}
+          onDelete={tags.deleteTag}
           ariaLabel="Segment tag"
           style={{ width: "9rem" }}
         />

@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +55,18 @@ _SEPARATOR_RUN = re.compile(r"[\s_-]+")
 
 class InvalidTagNameError(ValidationError):
     """A tag name that has no usable canonical key (422)."""
+
+
+class TagInUseError(ConflictError):
+    """A delete without ``cascade`` of a tag still in use (409).
+
+    ``usage_count`` is the number of regions, lines and spans that carry the tag, so
+    the editor can say what a cascade would clear before the person confirms it.
+    """
+
+    def __init__(self, usage_count: int) -> None:
+        super().__init__("This tag is in use; delete it with cascade to clear it")
+        self.usage_count = usage_count
 
 
 def tag_display_name(name: str) -> str:
@@ -399,9 +411,11 @@ class ProjectTagService:
         tag = await self._tag_or_404(session, project_id, tag_id)
         rows = await self._rows_with_span(session, project_id, tag.id)
         if not cascade:
-            in_use = rows or await self._structure_in_use(session, project_id, tag.id)
-            if in_use:
-                raise ConflictError("This tag is in use; delete it with cascade to clear it")
+            usage = sum(
+                1 for row in rows for span in row.text_tags or [] if span["tag_id"] == str(tag.id)
+            ) + await self._structure_usage(session, project_id, tag.id)
+            if usage:
+                raise TagInUseError(usage)
         else:
             # The spans are part of the text a line carries, so hold the parts while
             # rewriting them, like every other ground-truth writer, then re-read.
@@ -509,20 +523,20 @@ class ProjectTagService:
         if tag is None or tag.project_id != project_id or tag.kind != TagKind.structure.value:
             raise ValidationError("tag_id must be a structure tag of this project")
 
-    async def _structure_in_use(
-        self, session: AsyncSession, project_id: UUID, tag_id: UUID
-    ) -> bool:
+    async def _structure_usage(self, session: AsyncSession, project_id: UUID, tag_id: UUID) -> int:
+        """How many regions and lines of the project carry the tag."""
+        total = 0
         for model in (Block, Line):
-            used = await session.scalar(
-                select(model.id)
-                .join(DocumentPart, model.part_id == DocumentPart.id)
-                .join(Document, DocumentPart.document_id == Document.id)
-                .where(Document.project_id == project_id, model.tag_id == tag_id)
-                .limit(1)
+            total += (
+                await session.scalar(
+                    select(func.count(model.id))
+                    .join(DocumentPart, model.part_id == DocumentPart.id)
+                    .join(Document, DocumentPart.document_id == Document.id)
+                    .where(Document.project_id == project_id, model.tag_id == tag_id)
+                )
+                or 0
             )
-            if used is not None:
-                return True
-        return False
+        return total
 
     async def _rows_with_span(
         self, session: AsyncSession, project_id: UUID, tag_id: UUID

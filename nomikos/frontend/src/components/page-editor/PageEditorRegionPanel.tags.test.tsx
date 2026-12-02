@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ProjectTag, TagsState } from "./hooks/useTags";
+import { NO_TAGS, type ProjectTag, type TagsState } from "./hooks/useTags";
 import { PageEditorRegionPanel } from "./PageEditorRegionPanel";
 import { TagsContext } from "./tagsContext";
 
@@ -16,6 +16,7 @@ const HEADING: ProjectTag = {
 };
 
 const TAGS: TagsState = {
+  ...NO_TAGS,
   enabled: true,
   structure: [HEADING],
   text: [],

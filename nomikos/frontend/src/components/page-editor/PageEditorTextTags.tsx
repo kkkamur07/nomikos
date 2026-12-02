@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from "react";
 
 import type { LineResponse } from "../../api/client";
+import { withoutDeletedTags } from "./hooks/useTags";
 import { PageEditorTagPicker, tagColour } from "./PageEditorTagPicker";
 import { useTagsContext } from "./tagsContext";
 import {
@@ -70,11 +71,12 @@ export function TagUnderlines({
   text: string;
   spans: TextSpan[];
 }) {
-  const { byId } = useTagsContext();
-  if (spans.length === 0) return <>{text}</>;
+  const { byId, deleted } = useTagsContext();
+  const live = withoutDeletedTags(spans, deleted) ?? spans;
+  if (live.length === 0) return <>{text}</>;
   return (
     <>
-      {spanRuns(text, spans).map((run) =>
+      {spanRuns(text, live).map((run) =>
         run.spans.length === 0 ? (
           run.text
         ) : (
@@ -128,7 +130,8 @@ export function TextTagBar({
 }: TextTagBarProps) {
   const tags = useTagsContext();
   if (!tags.enabled) return null;
-  const here = selection ? spansAt(spans, selection.start) : [];
+  const live = withoutDeletedTags(spans, tags.deleted) ?? spans;
+  const here = selection ? spansAt(live, selection.start) : [];
   const ranged = selection !== null && selection.end > selection.start;
   if (here.length === 0 && !ranged && !pickerOpen) return null;
   return (
@@ -169,6 +172,8 @@ export function TextTagBar({
             if (tagId) onApply(tagId);
           }}
           onCreate={tags.ensureTag}
+          onRename={tags.renameTag}
+          onDelete={tags.deleteTag}
           ariaLabel="Tag the selected text"
           placeholder="Tag selection"
           autoFocus
