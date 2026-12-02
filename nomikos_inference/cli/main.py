@@ -6,8 +6,10 @@ import argparse
 from collections.abc import Sequence
 
 from nomikos_inference.cli import console as ui
+from nomikos_inference.cli import fetch as fetch_command
 from nomikos_inference.cli import pair as pair_command
 from nomikos_inference.cli import run as run_command
+from nomikos_inference.cli import transcribe as transcribe_command
 from nomikos_inference.cli import upgrade as upgrade_command
 from nomikos_inference.cli import version as version_command
 from nomikos_inference.cli.version import (
@@ -40,6 +42,16 @@ _COMMANDS = {
         "report the version this agent presents to the platform",
         version_command.add_arguments,
         version_command.run,
+    ),
+    "fetch": (
+        "download models once, so transcribe can run offline",
+        fetch_command.add_arguments,
+        fetch_command.run,
+    ),
+    "transcribe": (
+        "segment and transcribe page images on this machine, offline",
+        transcribe_command.add_arguments,
+        transcribe_command.run,
     ),
 }
 

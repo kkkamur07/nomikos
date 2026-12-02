@@ -7,9 +7,9 @@ researcher's laptop and a hosted worker install the same wheel
 (ADR 0002).
 
 For the public product overview, setup, model availability, and architecture,
-see the [root README](../README.md), [use and hosting guide](../docs/guides/using-and-hosting.md),
-[models and datasets guide](../docs/inference/models-and-datasets.md), and
-[technical architecture](../docs/architecture.md).
+see the [root README](https://github.com/kkkamur07/nomikos/blob/main/README.md), [use and hosting guide](https://github.com/kkkamur07/nomikos/blob/main/docs/guides/using-and-hosting.md),
+[models and datasets guide](https://github.com/kkkamur07/nomikos/blob/main/docs/inference/models-and-datasets.md), and
+[technical architecture](https://github.com/kkkamur07/nomikos/blob/main/docs/architecture.md).
 
 ## Install
 
@@ -18,27 +18,98 @@ uv tool install nomikos-inference
 nomikos --version
 ```
 
+Python 3.11 or 3.12.
+
+## Run on your own images, offline
+
+Download the models once, while online. They go into `~/.nomikos/hf/cache/`
+(override with `HF_CACHE_ROOT`), pinned to an exact Hub revision and checked
+against a SHA-256:
+
+```bash
+nomikos fetch --list                          # every model, and whether it is downloaded
+nomikos fetch blla-segment greek-calamari-v1  # or: nomikos fetch --all
+```
+
+Then, with no network at all:
+
+```bash
+nomikos transcribe page1.jpg page2.png --model greek-calamari-v1 --out results/
+# page1.jpg: 54 lines, 8.7s -> results/page1.xml, results/page1.txt
+```
+
+For each image it writes `<name>.xml` (PAGE XML 2019: regions, line polygons,
+baselines, text, reading order) and `<name>.txt` (one line of text per
+segmented line, in reading order). `--format txt` or `--format xml` writes only
+one; without `--out` the results go next to each image. Images are jpg, png or
+tif; convert a PDF to images first.
+
+`transcribe` never touches the network: a model that is not downloaded stops it
+with `run: nomikos fetch <model>`. The segmenter defaults to `blla-segment`
+(kraken); pick another with `--segmenter ppocr-segment`.
+
+| Model | Task | Download |
+|-------|------|----------|
+| `blla-segment` | segment (kraken) | 10 MB |
+| `ppocr-segment` | segment | 59 MB |
+| `greek-calamari-v1` | transcribe Greek | 20 MB |
+| `armenian-calamari-v1` | transcribe Armenian | 19 MB |
+| `syriac-calamari-v2` | transcribe Syriac | 19 MB |
+| `syriac-ppocr-v1` | transcribe Syriac | 121 MB |
+| `coptic-calamari-v1` | transcribe Coptic | 19 MB |
+
+The cache folder can be copied to another machine (keep its layout, or point
+`HF_CACHE_ROOT` at it): one download, then a USB stick.
+
+### From Python
+
+The same models through the library, for use in your own scripts. Install into a
+virtual environment (`pip install nomikos-inference`), run `nomikos fetch` as
+above, then:
+
+```python
+from pathlib import Path
+
+from nomikos_inference.contracts.common import InferenceTask
+from nomikos_inference.jobs.runner import run_model
+
+image = Path("page.jpg").read_bytes()
+seg = run_model(task=InferenceTask.segment, registry_model_id="blla-segment",
+                registry_tag="stable", image_bytes=image)
+lines = [{"line_id": l.external_id, "line_index": i, "points": l.points}
+         for i, l in enumerate(seg.lines)]
+rec = run_model(task=InferenceTask.transcribe, registry_model_id="greek-calamari-v1",
+                registry_tag="stable", image_bytes=image, params={"lines": lines})
+for line in rec.lines:
+    print(line.line_index, line.output.text if line.output else line.error)
+```
+
+Set `HF_HUB_OFFLINE=1` when offline, so a model that was never downloaded fails
+fast instead of waiting on a network timeout.
+
+## Why the install needs no flags
+
 No flags, no uv version floor. That is a deliberate outcome of ADR 0006 rather
 than a simplification of the instructions: `onnxruntime` publishes one CPU wheel
 per platform, so there is no accelerator variant to resolve by accident and
 nothing for the install command to pin.
 
 The previous instruction was `uv tool install nomikos-inference
---torch-backend=cpu`, and it was load-bearing — without it a Linux resolve pulled
+--torch-backend=cpu`, and it was load-bearing: without it a Linux resolve pulled
 sixteen `nvidia-*`/`triton` wheels, 4801 MB installed against 969 MB with the
 flag. No packaging metadata can express "resolve this dependency from that
 index", so the flag was the pin and nothing in the package could enforce it;
 worse, uv 0.7.x accepted `UV_TORCH_BACKEND=cpu` and silently ignored it.
 
 Measured closure on macOS arm64: **372 MB**, down from 817 MB. Every supported
-platform resolves the same way, Intel macOS included — it was excluded only
-because PyTorch ships no wheel for it.
+platform resolves the same way, Intel macOS included (it was excluded only
+because PyTorch ships no wheel for it).
 
 ## Status
 
 | Piece | State |
 |-------|--------|
-| Console entry point (`nomikos_inference/cli/`) | `nomikos pair`, `nomikos run`, `nomikos version`, `nomikos upgrade` |
+| Console entry point (`nomikos_inference/cli/`) | `nomikos pair`, `nomikos run`, `nomikos version`, `nomikos upgrade`, `nomikos fetch`, `nomikos transcribe` |
 | Hub integration (`nomikos_inference/hub/`) | `hf://` resolution, cache manifest, artifact SHA-256 |
 | Request/response contracts (`nomikos_inference/contracts/`) | Defined for segment, transcribe, jobs, and callbacks |
 | Model registry (`nomikos_inference/registry.yaml`) | Transcribe (Calamari, PP-OCR) + segmentation (BLLA, PP-OCR) entries |
@@ -52,8 +123,8 @@ nomikos pair
 
 It prints a link and a confirmation code, then waits. **Open the link and check
 that the page shows the same code the terminal did.** That comparison is the
-only check available: every other field on the consent screen — the machine
-name, the platform, the version — is supplied by whoever started the pairing, so
+only check available: every other field on the consent screen (the machine
+name, the platform, the version) is supplied by whoever started the pairing, so
 a convincing one is not evidence. A different code means the request came from
 somewhere else. Close the page and approve nothing
 (ADR 0001, decision 13).
@@ -64,7 +135,7 @@ over SSH. `--no-browser` forces that everywhere.
 The device token lands in `~/.nomikos/device.json`, mode `0600` in a `0700`
 directory. Running `pair` again on a paired machine reports the existing pairing
 rather than creating a second device; `--force` overrides that. If the device has
-been removed from the account, `pair` says so and exits non-zero — revoking is a
+been removed from the account, `pair` says so and exits non-zero: revoking is a
 decision made in the browser, and only `--force` reverses it.
 
 | Variable | Default | Purpose |
@@ -76,7 +147,7 @@ decision made in the browser, and only `--force` reverses it.
 nomikos version
 ```
 
-Reports the installed distribution version — the exact string sent as
+Reports the installed distribution version: the exact string sent as
 `X-Nomikos-Agent-Version` on every claim, which the platform's **version floor**
 refuses on. It contacts nothing: the floor is served only on a claim response,
 and reporting a version should not cost a page of work.
@@ -166,7 +237,7 @@ Calamari preprocessing is the **training recipe** and nothing else: the runtime
 cuts and prepares a line exactly the way the trainer that produced the weights
 did, because a serving input that differs from the training input is a wrong
 answer from a correct model
-([ADR 0007](../docs/adr/0007-serving-preprocessing-reproduces-the-training-loader.md)).
+([ADR 0007](https://github.com/kkkamur07/nomikos/blob/main/docs/adr/0007-serving-preprocessing-reproduces-the-training-loader.md)).
 
 The **artifact SHA-256** is verified in `architectures/artifact.py` *before* the
 loader opens the file. That check used to be what kept `torch.load` off an
@@ -182,9 +253,9 @@ PyTorch is not in the published closure. It builds the artifacts and lives in
 group; `tests/inference/unit/test_architecture_contract.py` asserts nothing under
 `nomikos_inference/` imports it.
 
-Training and vendored TensorFlow Calamari: [`docs/guides/learnings.md`](../docs/guides/learnings.md#calamari-training).
+Training and vendored TensorFlow Calamari: [`docs/guides/learnings.md`](https://github.com/kkkamur07/nomikos/blob/main/docs/guides/learnings.md#calamari-training).
 
-**Hub integration:** `hf://` weight-source resolution, Hub cache, and digest verification live *inside* this package at `nomikos_inference/hub/` - they are on the runtime path, so they ship in the published wheel. Publish-side tooling (staging tree, model cards, collection sync) is `nomikos_inference/publish/` and `scripts/hf/`, which never ship: the first sits in this directory so that it imports like everything else here, and is named in the `exclude` list of both build targets in `pyproject.toml` so that being in the directory does not make it part of the wheel. See `nomikos_inference/CONTEXT.md` for domain terminology and [`scripts/hf/README.md`](../scripts/hf/README.md) for the Hub publish runbook.
+**Hub integration:** `hf://` weight-source resolution, Hub cache, and digest verification live *inside* this package at `nomikos_inference/hub/` - they are on the runtime path, so they ship in the published wheel. Publish-side tooling (staging tree, model cards, collection sync) is `nomikos_inference/publish/` and `scripts/hf/`, which never ship: the first sits in this directory so that it imports like everything else here, and is named in the `exclude` list of both build targets in `pyproject.toml` so that being in the directory does not make it part of the wheel. See `nomikos_inference/CONTEXT.md` for domain terminology and [`scripts/hf/README.md`](https://github.com/kkkamur07/nomikos/blob/main/scripts/hf/README.md) for the Hub publish runbook.
 
 ## Run from a source checkout
 
@@ -242,9 +313,9 @@ Weights are resolved at runtime from the Hub cache (`~/.nomikos/hf/cache/`) or, 
 checkout only, local bundled paths (`nomikos_inference/publish/artifacts/local/`, which an
 install does not have).
 New `hf://` entries should include both `hub_revision` and `artifact_sha256`; see
-the migration note in [`docs/inference/adding-inference-models.md`](../docs/inference/adding-inference-models.md).
+the migration note in [`docs/inference/adding-inference-models.md`](https://github.com/kkkamur07/nomikos/blob/main/docs/inference/adding-inference-models.md).
 
-**Adding a model:** step-by-step checklist in [`docs/inference/adding-inference-models.md`](../docs/inference/adding-inference-models.md).
+**Adding a model:** step-by-step checklist in [`docs/inference/adding-inference-models.md`](https://github.com/kkkamur07/nomikos/blob/main/docs/inference/adding-inference-models.md).
 Export through the one supported path (`scripts/hf/export_calamari_onnx.py`, the single exporter every
 entry point delegates to) and prove the pinned artifact serves before publishing: the nightly `ml` lane
 opens it through the real adapter and runs representative widths.
@@ -278,9 +349,9 @@ connections at all.
 uv run --group inference --group export pytest tests/inference tests/hf
 ```
 
-Full-suite layout, `DATABASE_URL` caveats, and failure analysis: [`docs/guides/testing.md`](../docs/guides/testing.md).
+Full-suite layout, `DATABASE_URL` caveats, and failure analysis: [`docs/guides/testing.md`](https://github.com/kkkamur07/nomikos/blob/main/docs/guides/testing.md).
 
 ## Related docs
 
-- Nomikos platform API and job integration: [`nomikos/backend/README.md`](../nomikos/backend/README.md)
-- Compose stack and env vars: [`infrastructure/docker-compose.yml`](../infrastructure/docker-compose.yml) and [`nomikos/README.md`](../nomikos/README.md)
+- Nomikos platform API and job integration: [`nomikos/backend/README.md`](https://github.com/kkkamur07/nomikos/blob/main/nomikos/backend/README.md)
+- Compose stack and env vars: [`infrastructure/docker-compose.yml`](https://github.com/kkkamur07/nomikos/blob/main/infrastructure/docker-compose.yml) and [`nomikos/README.md`](https://github.com/kkkamur07/nomikos/blob/main/nomikos/README.md)
