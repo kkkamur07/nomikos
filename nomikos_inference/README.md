@@ -18,36 +18,54 @@ uv tool install nomikos-inference
 nomikos --version
 ```
 
-Python 3.11 or 3.12. For the Python API below, install it into a virtual
-environment instead (`pip install nomikos-inference`).
+Python 3.11 or 3.12.
 
 ## Run on your own images, offline
 
-The `nomikos` command runs pages queued on the platform. To run a model on an
-image file on your own machine, use the Python API. Weights download once into
-`~/.nomikos/hf/cache/` (override with `HF_CACHE_ROOT`), pinned to an exact Hub
-revision and checked against a SHA-256; after that no network is needed.
+Download the models once, while online. They go into `~/.nomikos/hf/cache/`
+(override with `HF_CACHE_ROOT`), pinned to an exact Hub revision and checked
+against a SHA-256:
 
-Download while online (about 29 MB for one segmenter and one recognizer):
-
-```python
-from nomikos_inference.registry import get_model_entry, load_registry
-from nomikos_inference.settings import get_inference_settings
-from nomikos_inference.weights import resolve_weights_source
-
-registry = load_registry(get_inference_settings().inference_registry_path)
-for model_id in ["blla-segment", "greek-calamari-v1"]:
-    entry = get_model_entry(registry, model_id, "stable")
-    v = entry.versions["stable"]
-    print(resolve_weights_source(
-        v.weights_source, registry_model_id=model_id, registry_tag="stable",
-        hub_revision=v.hub_revision, artifact_sha256=v.artifact_sha256,
-        architecture=entry.architecture.value,
-    ))
+```bash
+nomikos fetch --list                          # every model, and whether it is downloaded
+nomikos fetch blla-segment greek-calamari-v1  # or: nomikos fetch --all
 ```
 
-Then segment and transcribe a page with no network (`HF_HUB_OFFLINE=1` makes
-any accidental download attempt fail fast instead of waiting on a timeout):
+Then, with no network at all:
+
+```bash
+nomikos transcribe page1.jpg page2.png --model greek-calamari-v1 --out results/
+# page1.jpg: 54 lines, 8.7s -> results/page1.xml, results/page1.txt
+```
+
+For each image it writes `<name>.xml` (PAGE XML 2019: regions, line polygons,
+baselines, text, reading order) and `<name>.txt` (one line of text per
+segmented line, in reading order). `--format txt` or `--format xml` writes only
+one; without `--out` the results go next to each image. Images are jpg, png or
+tif; convert a PDF to images first.
+
+`transcribe` never touches the network: a model that is not downloaded stops it
+with `run: nomikos fetch <model>`. The segmenter defaults to `blla-segment`
+(kraken); pick another with `--segmenter ppocr-segment`.
+
+| Model | Task | Download |
+|-------|------|----------|
+| `blla-segment` | segment (kraken) | 10 MB |
+| `ppocr-segment` | segment | 59 MB |
+| `greek-calamari-v1` | transcribe Greek | 20 MB |
+| `armenian-calamari-v1` | transcribe Armenian | 19 MB |
+| `syriac-calamari-v2` | transcribe Syriac | 19 MB |
+| `syriac-ppocr-v1` | transcribe Syriac | 121 MB |
+| `coptic-calamari-v1` | transcribe Coptic | 19 MB |
+
+The cache folder can be copied to another machine (keep its layout, or point
+`HF_CACHE_ROOT` at it): one download, then a USB stick.
+
+### From Python
+
+The same models through the library, for use in your own scripts. Install into a
+virtual environment (`pip install nomikos-inference`), run `nomikos fetch` as
+above, then:
 
 ```python
 from pathlib import Path
@@ -66,10 +84,8 @@ for line in rec.lines:
     print(line.line_index, line.output.text if line.output else line.error)
 ```
 
-Model ids: segmenters `blla-segment` (kraken) and `ppocr-segment`; recognizers
-`greek-calamari-v1`, `armenian-calamari-v1`, `syriac-calamari-v2`,
-`syriac-ppocr-v1`, `coptic-calamari-v1`. A model that was never downloaded fails
-offline with "Hub download failed ... Cannot find an appropriate cached snapshot".
+Set `HF_HUB_OFFLINE=1` when offline, so a model that was never downloaded fails
+fast instead of waiting on a network timeout.
 
 ## Why the install needs no flags
 
@@ -93,7 +109,7 @@ because PyTorch ships no wheel for it).
 
 | Piece | State |
 |-------|--------|
-| Console entry point (`nomikos_inference/cli/`) | `nomikos pair`, `nomikos run`, `nomikos version`, `nomikos upgrade` |
+| Console entry point (`nomikos_inference/cli/`) | `nomikos pair`, `nomikos run`, `nomikos version`, `nomikos upgrade`, `nomikos fetch`, `nomikos transcribe` |
 | Hub integration (`nomikos_inference/hub/`) | `hf://` resolution, cache manifest, artifact SHA-256 |
 | Request/response contracts (`nomikos_inference/contracts/`) | Defined for segment, transcribe, jobs, and callbacks |
 | Model registry (`nomikos_inference/registry.yaml`) | Transcribe (Calamari, PP-OCR) + segmentation (BLLA, PP-OCR) entries |

@@ -75,6 +75,7 @@ From a machine without the repository:
 uv tool install nomikos-inference     # or: pipx install nomikos-inference
 nomikos --version                      # nomikos 0.4.2
 nomikos version
+nomikos fetch --list
 ```
 
 Also check <https://pypi.org/project/nomikos-inference/>: the description
@@ -83,28 +84,35 @@ renders and the sidebar links work. Build provenance is a GitHub attestation:
 
 ## 5. Offline use for researchers
 
-The `nomikos` command (`pair`, `run`, `upgrade`, `version`) only works with the
-platform: `nomikos run` claims pages queued there. There is no command that
-runs a model on a local image file. Offline use goes through the Python API,
-verified on 2026-12-02 against the built 0.4.2 wheel in a fresh Python 3.11
-venv, with every network socket blocked during the run:
+`nomikos pair`, `run` and `upgrade` work with the platform. `nomikos fetch` and
+`nomikos transcribe` work on a researcher's own images with no platform and,
+after one download, no network. Verified on 2026-12-02 against the built 0.4.2
+wheel in a fresh Python 3.11 venv, with every network socket blocked for
+`fetch --list` and `transcribe`:
 
-1. Install into a venv: `python3.11 -m venv .venv && .venv/bin/pip install nomikos-inference`.
-2. While online, download the weights once. They land in `~/.nomikos/hf/cache/`
-   (or `$HF_CACHE_ROOT`), pinned by Hub revision and SHA-256. Sizes: `blla-segment`
-   10 MB, `ppocr-segment` 59 MB, each Calamari recognizer about 20 MB,
-   `syriac-ppocr-v1` 121 MB.
-3. Offline, run segmentation then transcription on a page image with
-   `HF_HUB_OFFLINE=1`. A model that was not downloaded fails with "Hub download
-   failed ... Cannot find an appropriate cached snapshot".
+```bash
+uv tool install nomikos-inference            # or: pipx install nomikos-inference
+nomikos fetch --list                          # models and whether each is downloaded
+nomikos fetch blla-segment greek-calamari-v1  # online, once (about 29 MB)
+nomikos transcribe 0003.jpg --model greek-calamari-v1 --out results/
+# 0003.jpg: 54 lines, 8.7s -> results/0003.xml, results/0003.txt
+```
 
-Both code snippets are in the package README, section "Run on your own images,
-offline" (shown on the PyPI page). On a Grec 1360 spread (2 folios, 135 lines)
-`blla-segment` took 12 s and `greek-calamari-v1` 0.5 s on an M-series Mac.
+- Weights land in `~/.nomikos/hf/cache/` (or `$HF_CACHE_ROOT`), pinned by Hub
+  revision and SHA-256. Sizes: `blla-segment` 10 MB, `ppocr-segment` 59 MB, each
+  Calamari recognizer about 20 MB, `syriac-ppocr-v1` 121 MB. `nomikos fetch --all`
+  downloads all seven (about 266 MB).
+- `transcribe` sets `HF_HUB_OFFLINE=1` for itself and never downloads. A model
+  that is not there stops it with `run: nomikos fetch <model>`.
+- Output per image: `<name>.xml` (PAGE XML 2019, well formed per `xmllint`) and
+  `<name>.txt` (one line per segmented line, reading order). `--format` picks one,
+  `--segmenter` changes the default `blla-segment`. jpg, png and tif only; a PDF
+  has to be converted to images first.
+- The cache directory can be copied between machines (same layout, or point
+  `HF_CACHE_ROOT` at it): one download, then a USB stick.
 
-The cache directory can be copied between machines (same path layout, or point
-`HF_CACHE_ROOT` at it), which helps a researcher with a poor connection: one
-download, then a USB stick.
+The package README (the PyPI page) has the same recipe, plus a Python API
+snippet (`run_model`) for researchers who script their own pipeline.
 
 ## Optional: TestPyPI dry run
 

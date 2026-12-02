@@ -14,7 +14,11 @@ description = "Manuscript segmentation and transcription runtime for the nomikos
 readme = "nomikos_inference/README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-authors = [{ name = "Astha Gupta" }, { name = "Krrish Agarwalla" }]
+authors = [
+    { name = "Krrish Agarwalla", email = "krrish.agarwalla@campus.lmu.de" },
+    { name = "Astha Gupta" },
+]
+maintainers = [{ name = "Krrish Agarwalla", email = "krrishmof07@gmail.com" }]
 keywords = [
     "htr",
     "ocr",
