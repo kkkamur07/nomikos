@@ -49,6 +49,8 @@ class SnapshotState(TypedDict):
     """The restorable page state stored on a history snapshot row."""
 
     lines: list[SnapshotLineState]
+    # "undo" for the editor's undo points; absent on manual snapshots.
+    purpose: NotRequired[str]
 
 
 class AnnotationHistorySnapshot(Base):

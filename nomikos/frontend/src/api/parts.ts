@@ -252,14 +252,17 @@ export const partsApi = {
       { method: "POST", body: { line_id: lineId, cut } },
     ),
 
-  /** Save the page's lines (geometry, all text layers, pairings) as an undo point. */
+  /**
+   * Save the page's lines (geometry, all text layers, pairings) as an undo
+   * point. Undo points are kept apart from the history panel's snapshots.
+   */
   createPartHistorySnapshot: (
     projectId: string,
     documentId: string,
     partId: string,
   ) =>
     apiRequest<{ id: string }>(
-      `${partPath(projectId, documentId, partId)}/history`,
+      `${partPath(projectId, documentId, partId)}/history?purpose=undo`,
       { method: "POST" },
     ),
 

@@ -1156,10 +1156,16 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List History Snapshots */
+    /**
+     * List History Snapshots
+     * @description The part's snapshots of one purpose, newest first; manual unless asked.
+     */
     get: operations["list_history_snapshots_projects__project_id__documents__document_id__parts__part_id__history_get"];
     put?: never;
-    /** Create History Snapshot */
+    /**
+     * Create History Snapshot
+     * @description Save the page; ``purpose=undo`` is the editor's undo point, pruned apart from manual ones.
+     */
     post: operations["create_history_snapshot_projects__project_id__documents__document_id__parts__part_id__history_post"];
     delete?: never;
     options?: never;
@@ -4212,6 +4218,8 @@ export interface components {
     SnapshotState: {
       /** Lines */
       lines: components["schemas"]["SnapshotLineState"][];
+      /** Purpose */
+      purpose?: string;
     };
     /** TableStats */
     TableStats: {
@@ -10053,7 +10061,9 @@ export interface operations {
   };
   list_history_snapshots_projects__project_id__documents__document_id__parts__part_id__history_get: {
     parameters: {
-      query?: never;
+      query?: {
+        purpose?: "manual" | "undo";
+      };
       header?: never;
       path: {
         project_id: string;
@@ -10140,7 +10150,9 @@ export interface operations {
   };
   create_history_snapshot_projects__project_id__documents__document_id__parts__part_id__history_post: {
     parameters: {
-      query?: never;
+      query?: {
+        purpose?: "manual" | "undo";
+      };
       header?: never;
       path: {
         project_id: string;

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -26,6 +26,16 @@ from backend.users.infrastructure.orm_models import User
 
 HISTORY_RETENTION_LIMIT = 5
 
+#: Who a snapshot is for. "manual" ones are the history panel's; "undo" ones are
+#: the editor's way back from a merge, split or group delete (ADR 0014). Each
+#: purpose keeps its own newest ``HISTORY_RETENTION_LIMIT``, so undo points never
+#: push a manual snapshot out. Stored in the state JSON; no key means manual.
+SNAPSHOT_PURPOSES = ("manual", "undo")
+
+
+def _purpose_is(purpose: str):
+    return func.coalesce(AnnotationHistorySnapshot.state["purpose"].astext, "manual") == purpose
+
 
 class AnnotationHistoryService:
     def __init__(
@@ -43,12 +53,15 @@ class AnnotationHistoryService:
         project_id: UUID,
         document_id: UUID,
         part_id: UUID,
+        purpose: str = "manual",
     ) -> AnnotationHistorySnapshot:
         await self._require_part(session, user, project_id, document_id, part_id)
         await self._documents.lock_part(session, part_id)
         lines = await self._documents.list_part_lines(session, part_id)
         pairings = await self._pairings(session, part_id)
         state = {"lines": [self._line_state(line, pairings) for line in lines]}
+        if purpose != "manual":
+            state["purpose"] = purpose
         snapshot = AnnotationHistorySnapshot(
             part_id=part_id,
             state=state,
@@ -61,7 +74,7 @@ class AnnotationHistoryService:
         )
         session.add(snapshot)
         await session.flush()
-        await self._prune_snapshots(session, part_id)
+        await self._prune_snapshots(session, part_id, purpose)
         await session.commit()
         await session.refresh(snapshot)
         return snapshot
@@ -73,6 +86,7 @@ class AnnotationHistoryService:
         project_id: UUID,
         document_id: UUID,
         part_id: UUID,
+        purpose: str = "manual",
     ) -> list[AnnotationHistorySnapshot]:
         await self._require_part(session, user, project_id, document_id, part_id)
         result = await session.execute(
@@ -86,7 +100,7 @@ class AnnotationHistoryService:
                     AnnotationHistorySnapshot.created_at,
                 )
             )
-            .where(AnnotationHistorySnapshot.part_id == part_id)
+            .where(AnnotationHistorySnapshot.part_id == part_id, _purpose_is(purpose))
             .order_by(
                 AnnotationHistorySnapshot.created_at.desc(), AnnotationHistorySnapshot.id.desc()
             )
@@ -251,10 +265,12 @@ class AnnotationHistoryService:
             raise NotFoundError("History snapshot not found")
         return snapshot
 
-    async def _prune_snapshots(self, session: AsyncSession, part_id: UUID) -> None:
+    async def _prune_snapshots(
+        self, session: AsyncSession, part_id: UUID, purpose: str = "manual"
+    ) -> None:
         result = await session.execute(
             select(AnnotationHistorySnapshot.id)
-            .where(AnnotationHistorySnapshot.part_id == part_id)
+            .where(AnnotationHistorySnapshot.part_id == part_id, _purpose_is(purpose))
             .order_by(
                 AnnotationHistorySnapshot.created_at.desc(), AnnotationHistorySnapshot.id.desc()
             )

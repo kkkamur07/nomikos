@@ -59,7 +59,10 @@ For that Undo to be complete, a snapshot now also records each line's model-laye
 text, confidence, character scores) and the page-text lines paired to it, and a restore writes
 them back after the line replace (a second transaction under the same part lock; a model layer
 deleted since is skipped). Snapshots saved before this restore ground truth only, as before.
-Each snapshot counts towards the retention limit of five per part.
+The editor's undo points are created with `purpose=undo` (kept in the state JSON, no
+key means manual) and pruned apart from manual snapshots: each purpose keeps its newest five per
+part, so undo points never push a manual snapshot out. The history list shows manual ones unless
+asked for `purpose=undo`.
 
 ## Consequences
 

@@ -1,7 +1,8 @@
 """A history snapshot undoes a bulk delete, a merge and a split completely (ADR 0014).
 
 Ground truth, model text and the page-text pairing all come back, not only the
-outlines, because the editor's Undo after those edits is a snapshot restore.
+outlines, because the editor's Undo after those edits is a snapshot restore. Its
+undo points are pruned apart from the history panel's manual snapshots.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 import infrastructure.models  # noqa: F401 - register all ORM mappers
 from backend.document.infrastructure.orm_models import (
@@ -44,6 +46,11 @@ def _texts(lines: list[dict]) -> list[tuple[str, list[tuple[str, str]]]]:
         )
         for line in lines
     ]
+
+
+def _width(line: dict) -> float:
+    xs = [point[0] for point in line["points"]]
+    return max(xs) - min(xs)
 
 
 def _pairs(client: TestClient, headers: dict[str, str], base: str) -> list:
@@ -132,3 +139,53 @@ def test_a_snapshot_taken_before_the_edit_restores_text_and_pairing(
     ]
     assert all(row["confidence"] == pytest.approx(0.5) for row in model_rows)
     assert all(row["character_confidences"] for row in model_rows)
+
+
+def test_undo_points_never_push_manual_snapshots_out(
+    client: TestClient, owner_headers: dict[str, str], owner_project: dict
+) -> None:
+    base, ids = _page(client, owner_headers, owner_project)
+    manual = []
+    for _ in range(5):
+        created = client.post(f"{base}/history", headers=owner_headers)
+        assert created.status_code == 201, created.text
+        assert "purpose" not in created.json()["state"]
+        manual.append(created.json()["id"])
+
+    # Six edits the way the editor makes them: an undo point, then the write.
+    for _ in range(6):
+        point = client.post(f"{base}/history?purpose=undo", headers=owner_headers)
+        assert point.status_code == 201, point.text
+        assert point.json()["state"]["purpose"] == "undo"
+        current = client.get(f"{base}/lines", headers=owner_headers).json()
+        widest = max(current, key=lambda line: _width(line))
+        xs = [point[0] for point in widest["points"]]
+        middle = (min(xs) + max(xs)) / 2
+        split = client.post(
+            f"{base}/lines/split",
+            headers=owner_headers,
+            json={
+                "line_id": widest["id"],
+                "cut": {"kind": "line", "points": [[middle, 0], [middle, 1]]},
+            },
+        )
+        assert split.status_code == 200, split.text
+
+    listed = client.get(f"{base}/history", headers=owner_headers)
+    assert listed.status_code == 200, listed.text
+    assert sorted(item["id"] for item in listed.json()) == sorted(manual)
+    undo_points = client.get(f"{base}/history?purpose=undo", headers=owner_headers).json()
+    assert len(undo_points) == 5
+    with sync_system_session() as session:
+        rows = session.execute(
+            text(
+                "select count(*) from annotation_history_snapshots "
+                "where part_id = :part_id and state->>'purpose' = 'undo'"
+            ),
+            {"part_id": base.rsplit("/", 1)[-1]},
+        ).scalar_one()
+    assert rows == 5
+    for snapshot_id in manual:
+        restored = client.post(f"{base}/history/{snapshot_id}/restore", headers=owner_headers)
+        assert restored.status_code == 200, restored.text
+        assert [line["id"] for line in restored.json()] == ids

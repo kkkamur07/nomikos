@@ -4906,6 +4906,10 @@
             },
             "title": "Lines",
             "type": "array"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
           }
         },
         "required": ["lines"],
@@ -12874,6 +12878,7 @@
     },
     "/projects/{project_id}/documents/{document_id}/parts/{part_id}/history": {
       "get": {
+        "description": "The part's snapshots of one purpose, newest first; manual unless asked.",
         "operationId": "list_history_snapshots_projects__project_id__documents__document_id__parts__part_id__history_get",
         "parameters": [
           {
@@ -12903,6 +12908,17 @@
             "schema": {
               "format": "uuid",
               "title": "Part Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "manual",
+              "enum": ["manual", "undo"],
+              "title": "Purpose",
               "type": "string"
             }
           }
@@ -13002,6 +13018,7 @@
         "tags": ["annotation-history"]
       },
       "post": {
+        "description": "Save the page; ``purpose=undo`` is the editor's undo point, pruned apart from manual ones.",
         "operationId": "create_history_snapshot_projects__project_id__documents__document_id__parts__part_id__history_post",
         "parameters": [
           {
@@ -13031,6 +13048,17 @@
             "schema": {
               "format": "uuid",
               "title": "Part Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "manual",
+              "enum": ["manual", "undo"],
+              "title": "Purpose",
               "type": "string"
             }
           }
