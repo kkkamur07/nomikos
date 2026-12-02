@@ -48,6 +48,8 @@ vi.mock("../../api/client", async (importOriginal) => {
     patchPartBlock: vi.fn(),
     deletePartBlock: vi.fn(),
     mergePartLines: vi.fn(),
+    splitPartLine: vi.fn(),
+    deletePartLines: vi.fn(),
     updateLineGeometry: vi.fn(),
     resetPartLayout: vi.fn(),
     generateTranscriptionPdf: vi.fn(),

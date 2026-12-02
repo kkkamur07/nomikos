@@ -1,48 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api, type LineResponse } from "../../../api/client";
-import { ApiError } from "../../../api/errors";
-import { invalidateAfter } from "../../../api/resources";
 import { MAX_MERGE_SEGMENTS } from "../segmentSelection";
+import { layoutMutationMessage } from "./editorHookTypes";
+import {
+  replaceLinesAndRefreshPairing,
+  usePageRequestGuard,
+} from "./pageRequestGuard";
 
 /**
- * Merging the segments a human picked, and the one question the server asks back.
+ * Merging the segments a human picked. The server unions the outlines and
+ * joins the texts in reading order, so there is nothing to ask back.
  *
  * The route answers with the part's whole line list, because a merge renumbers
  * everything below it. So this replaces the canvas's segments rather than
- * reconciling them, exactly as the segment-health panel does with the same
- * shape: there is no correct way to patch orders a client cannot recompute.
+ * reconciling them: there is no correct way to patch orders a client cannot
+ * recompute.
  *
- * It does not record an undo entry, and that is deliberate rather than
- * forgotten. The editor's undo stack holds one edit at a time - a polygon
- * moved, a segment drawn, a segment deleted - and a merge is a geometry change
- * plus several deletions at once. Replaying those one press at a time would
- * walk the page through states it was never in, and the lines it re-created
- * would come back with new ids and without the pairings the merge released. The
- * segment-health fixes sit outside the stack for the same reason. What does
- * cover it is the annotation history snapshot the editor takes on demand, which
- * restores the page by id.
+ * No undo entry, on purpose. The editor's undo stack holds one edit at a time,
+ * and a merge is a geometry change plus several deletions at once. Replaying
+ * those one press at a time would walk the page through states it was never
+ * in, and re-created lines would come back with new ids and without their
+ * pairings. Split and bulk delete stay off the stack for the same reason; the
+ * annotation history snapshot covers all three.
  */
-
-export type MergeTextConflict = {
-  lineIds: string[];
-  message: string;
-};
-
-function conflictFrom(error: unknown): MergeTextConflict | null {
-  if (!(error instanceof ApiError) || error.status !== 409) return null;
-  const ids = error.detail?.line_ids;
-  if (!Array.isArray(ids)) return null;
-  const lineIds = ids.filter((id): id is string => typeof id === "string");
-  return lineIds.length > 1 ? { lineIds, message: error.message } : null;
-}
-
-function mergeMessage(error: unknown): string {
-  if (error instanceof ApiError && error.status === 403) {
-    return "Only project members can edit layout.";
-  }
-  return error instanceof Error ? error.message : "Merge failed.";
-}
 
 type UseSegmentMergeArgs = {
   projectId: string | undefined;
@@ -58,11 +39,11 @@ type UseSegmentMergeArgs = {
     percent: number;
   }) => void;
   /**
-   * Called once the merge has committed, so the group can be dropped. Carries the
-   * surviving line as the server returned it: the server picks the survivor, and
-   * its text is what the strip has to show, not whatever was clicked last.
+   * Called once the merge has committed, with the surviving line as the server
+   * returned it (its text is the joined text) and the ids that were merged, so
+   * any local drafts of them can be dropped.
    */
-  onMerged: (survivor: LineResponse | null) => void;
+  onMerged: (survivor: LineResponse | null, mergedIds: string[]) => void;
 };
 
 export function useSegmentMerge({
@@ -76,32 +57,13 @@ export function useSegmentMerge({
 }: UseSegmentMergeArgs) {
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
-  // The ids the server refused over, held until the reviewer answers or gives
-  // up. Kept apart from `mergeError`: a conflict is a question with an answer
-  // on screen, not a failure to report.
-  const [conflict, setConflict] = useState<MergeTextConflict | null>(null);
-  const [pendingIds, setPendingIds] = useState<string[]>([]);
-
-  // The page a request was sent for. A merge answered after the reviewer has
-  // paged on belongs to a page no longer on screen: applying its lines would
-  // paint them over the new page, and a 409 from it would ask about segments
-  // that are not there and send the answer to the new page's endpoint.
-  const pageKey = `${projectId}/${documentId}/${partId}`;
-  const pageKeyRef = useRef(pageKey);
-  pageKeyRef.current = pageKey;
+  const { pageKey, begin } = usePageRequestGuard(projectId, documentId, partId);
   useEffect(() => {
-    setConflict(null);
-    setPendingIds([]);
     setMergeError(null);
   }, [pageKey]);
 
-  const dismissConflict = useCallback(() => {
-    setConflict(null);
-    setPendingIds([]);
-  }, []);
-
   const mergeSegments = useCallback(
-    async (lineIds: string[], keepTextFrom?: string) => {
+    async (lineIds: string[]) => {
       if (!projectId || !documentId || !partId) return;
       if (lineIds.length < 2) {
         setMergeError("Select at least two segments to merge.");
@@ -113,8 +75,7 @@ export function useSegmentMerge({
         );
         return;
       }
-      const requestedFor = pageKey;
-      const stillOnPage = () => pageKeyRef.current === requestedFor;
+      const stillOnPage = begin();
       setMerging(true);
       setMergeError(null);
       try {
@@ -123,30 +84,25 @@ export function useSegmentMerge({
           documentId,
           partId,
           lineIds,
-          keepTextFrom,
         );
-        // The merge committed whichever page is on screen now, so the cached
-        // document views are stale either way.
-        invalidateAfter.partContentChanged(projectId, documentId);
-        if (!stillOnPage()) return;
-        setLines(lines);
-        setConflict(null);
-        setPendingIds([]);
-        onMerged(lines.find((line) => lineIds.includes(line.id)) ?? null);
-        // The merge released the pairings of the lines it deleted, so the text
-        // column is stale until this lands. Same follow-up the delete makes.
-        const pairing = await api.getPagePairing(projectId, documentId, partId);
-        if (!stillOnPage()) return;
-        setTextLines(pairing.text_lines);
-        setPairingProgress(pairing.pairing_progress);
+        await replaceLinesAndRefreshPairing({
+          projectId,
+          documentId,
+          partId,
+          lines,
+          stillOnPage,
+          setLines,
+          setTextLines,
+          setPairingProgress,
+          afterApply: () =>
+            onMerged(
+              lines.find((line) => lineIds.includes(line.id)) ?? null,
+              lineIds,
+            ),
+        });
       } catch (err) {
-        if (!stillOnPage()) return;
-        const textConflict = conflictFrom(err);
-        if (textConflict) {
-          setConflict(textConflict);
-          setPendingIds(lineIds);
-        } else {
-          setMergeError(mergeMessage(err));
+        if (stillOnPage()) {
+          setMergeError(layoutMutationMessage(err, "Merge failed."));
         }
       } finally {
         setMerging(false);
@@ -156,7 +112,7 @@ export function useSegmentMerge({
       projectId,
       documentId,
       partId,
-      pageKey,
+      begin,
       setLines,
       setTextLines,
       setPairingProgress,
@@ -164,21 +120,5 @@ export function useSegmentMerge({
     ],
   );
 
-  const resolveConflict = useCallback(
-    (keepTextFrom: string) => {
-      if (pendingIds.length < 2) return;
-      void mergeSegments(pendingIds, keepTextFrom);
-    },
-    [pendingIds, mergeSegments],
-  );
-
-  return {
-    merging,
-    mergeError,
-    setMergeError,
-    conflict,
-    dismissConflict,
-    resolveConflict,
-    mergeSegments,
-  };
+  return { merging, mergeError, setMergeError, mergeSegments };
 }

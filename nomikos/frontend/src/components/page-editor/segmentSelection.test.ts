@@ -10,11 +10,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  boxFromCorners,
   EMPTY_SELECTION,
   inPageOrder,
   isAdditiveClick,
+  MAX_GROUP_SEGMENTS,
+  MAX_MERGE_SEGMENTS,
+  polygonIntersectsBox,
   prunedGroup,
+  segmentIdsInBox,
+  selectionAfterBox,
   selectionAfterClick,
+  vertexIndicesInBox,
+  withoutVertices,
   type SegmentSelection,
 } from "./segmentSelection";
 
@@ -102,5 +110,153 @@ describe("prunedGroup", () => {
 describe("inPageOrder", () => {
   it("reads the group back in the order the page has it", () => {
     expect(inPageOrder(["c", "a"], ["a", "b", "c", "d"])).toEqual(["a", "c"]);
+  });
+});
+
+describe("polygonIntersectsBox", () => {
+  const square: [number, number][] = [
+    [10, 10],
+    [20, 10],
+    [20, 20],
+    [10, 20],
+  ];
+
+  it("hits when a vertex is inside the box", () => {
+    expect(
+      polygonIntersectsBox(square, boxFromCorners([15, 15], [30, 30])),
+    ).toBe(true);
+  });
+
+  it("hits when the box sits wholly inside the polygon", () => {
+    expect(
+      polygonIntersectsBox(square, boxFromCorners([12, 12], [14, 14])),
+    ).toBe(true);
+  });
+
+  it("hits when only edges cross (a thin box through the middle)", () => {
+    expect(
+      polygonIntersectsBox(square, boxFromCorners([0, 14], [30, 16])),
+    ).toBe(true);
+  });
+
+  it("misses a box beside the polygon", () => {
+    expect(
+      polygonIntersectsBox(square, boxFromCorners([21, 0], [40, 40])),
+    ).toBe(false);
+  });
+
+  it("misses with no points", () => {
+    expect(polygonIntersectsBox([], boxFromCorners([0, 0], [1, 1]))).toBe(
+      false,
+    );
+  });
+
+  it("accepts a box dragged from any corner", () => {
+    expect(boxFromCorners([30, 5], [15, 25])).toEqual({
+      minX: 15,
+      minY: 5,
+      maxX: 30,
+      maxY: 25,
+    });
+  });
+});
+
+describe("segmentIdsInBox and selectionAfterBox", () => {
+  const segments = [
+    {
+      id: "a",
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 5],
+        [0, 5],
+      ] as [number, number][],
+    },
+    {
+      id: "b",
+      points: [
+        [0, 10],
+        [10, 10],
+        [10, 15],
+        [0, 15],
+      ] as [number, number][],
+    },
+    {
+      id: "c",
+      points: [
+        [0, 40],
+        [10, 40],
+        [10, 45],
+        [0, 45],
+      ] as [number, number][],
+    },
+  ];
+
+  it("collects every segment the box touches, in page order", () => {
+    expect(segmentIdsInBox(segments, boxFromCorners([5, 3], [6, 12]))).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
+  it("adds to the existing group and keeps the anchor", () => {
+    expect(
+      selectionAfterBox({ anchorId: "c", groupIds: [] }, ["a", "b"]),
+    ).toEqual({ anchorId: "c", groupIds: ["c", "a", "b"] });
+  });
+
+  it("does not duplicate members already in the group", () => {
+    expect(
+      selectionAfterBox({ anchorId: "a", groupIds: ["a", "b"] }, ["b", "c"]),
+    ).toEqual({ anchorId: "a", groupIds: ["a", "b", "c"] });
+  });
+
+  it("a box around one segment with nothing selected selects just it", () => {
+    expect(selectionAfterBox(EMPTY_SELECTION, ["b"])).toEqual({
+      anchorId: "b",
+      groupIds: [],
+    });
+  });
+
+  it("anchors on the first boxed segment when nothing was selected", () => {
+    expect(selectionAfterBox(EMPTY_SELECTION, ["b", "c"])).toEqual({
+      anchorId: "b",
+      groupIds: ["b", "c"],
+    });
+  });
+
+  it("goes past the merge cap but stops at the group cap", () => {
+    const ids = Array.from({ length: 600 }, (_, index) => `s${index}`);
+    const next = selectionAfterBox(EMPTY_SELECTION, ids);
+    expect(next.groupIds).toHaveLength(MAX_GROUP_SEGMENTS);
+    expect(MAX_GROUP_SEGMENTS).toBeGreaterThan(MAX_MERGE_SEGMENTS);
+  });
+});
+
+describe("vertexIndicesInBox and withoutVertices", () => {
+  const polygon: [number, number][] = [
+    [0, 0],
+    [10, 0],
+    [20, 0],
+    [20, 10],
+    [0, 10],
+  ];
+
+  it("selects the vertices inside the box", () => {
+    expect(
+      vertexIndicesInBox(polygon, boxFromCorners([5, -1], [25, 1])),
+    ).toEqual([1, 2]);
+  });
+
+  it("removes the chosen vertices in one go", () => {
+    expect(withoutVertices(polygon, [1, 2])).toEqual([
+      [0, 0],
+      [20, 10],
+      [0, 10],
+    ]);
+  });
+
+  it("refuses when fewer than three vertices would remain", () => {
+    expect(withoutVertices(polygon, [0, 1, 2])).toBeNull();
   });
 });

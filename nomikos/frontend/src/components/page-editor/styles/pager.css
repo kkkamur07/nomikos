@@ -107,12 +107,3 @@
 .pe-merge-bar__error {
   color: var(--red, #b40000);
 }
-
-/* One choice per conflicting segment, with its text on the same line as the
-   radio: the words are what is being chosen between, not the numbers. */
-.pe-merge-choice {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 4px 0;
-}

@@ -1,13 +1,8 @@
 /**
- * The merge action and the one question it can be answered with.
- *
- * Most of this is about the 409. It is not a failure to report and then forget:
- * it is the server saying "more than one of these carries somebody's text, you
- * choose", and the hook has to hold the ids it was given long enough for the
- * reviewer to answer with one of them. Losing them would leave the dialog
- * unanswerable and the merge impossible from the UI.
+ * The merge action: the ids go out, the whole list comes back, and the page
+ * it was asked for is the only one it may paint.
  */
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../../../api/errors";
@@ -32,18 +27,9 @@ vi.mock("../../../api/resources", () => ({
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
-const THIRD = "33333333-3333-4333-8333-333333333333";
 
 function line(id: string) {
   return { id, order: 0 } as never;
-}
-
-function conflictError(lineIds: string[]) {
-  return new ApiError("Several carry text", 409, null, {
-    code: "MERGE_TEXT_CONFLICT",
-    message: "Several carry text",
-    line_ids: lineIds,
-  });
 }
 
 function setup() {
@@ -89,10 +75,9 @@ describe("useSegmentMerge", () => {
       "document-1",
       "part-1",
       [FIRST, SECOND],
-      undefined,
     );
     expect(view.setLines).toHaveBeenCalledWith([line(FIRST)]);
-    expect(view.onMerged).toHaveBeenCalledWith(line(FIRST));
+    expect(view.onMerged).toHaveBeenCalledWith(line(FIRST), [FIRST, SECOND]);
   });
 
   it("re-reads the pairing, because the merge released the deleted lines'", async () => {
@@ -130,62 +115,6 @@ describe("useSegmentMerge", () => {
     expect(view.result.current.mergeError).toMatch(/20 segments/);
   });
 
-  it("turns a 409 into a question rather than an error message", async () => {
-    mergePartLines.mockRejectedValueOnce(conflictError([FIRST, THIRD]));
-    const view = setup();
-
-    await act(async () => {
-      await view.result.current.mergeSegments([FIRST, SECOND, THIRD]);
-    });
-
-    expect(view.result.current.conflict?.lineIds).toEqual([FIRST, THIRD]);
-    expect(view.result.current.mergeError).toBeNull();
-    expect(view.setLines).not.toHaveBeenCalled();
-  });
-
-  it("answers the conflict with the same ids plus the keeper", async () => {
-    mergePartLines.mockRejectedValueOnce(conflictError([FIRST, THIRD]));
-    const view = setup();
-
-    await act(async () => {
-      await view.result.current.mergeSegments([FIRST, SECOND, THIRD]);
-    });
-    await act(async () => {
-      view.result.current.resolveConflict(THIRD);
-    });
-
-    await waitFor(() => {
-      expect(mergePartLines).toHaveBeenLastCalledWith(
-        "project-1",
-        "document-1",
-        "part-1",
-        [FIRST, SECOND, THIRD],
-        THIRD,
-      );
-    });
-    await waitFor(() => {
-      expect(view.result.current.conflict).toBeNull();
-    });
-  });
-
-  it("forgets the question when the reviewer backs out", async () => {
-    mergePartLines.mockRejectedValueOnce(conflictError([FIRST, THIRD]));
-    const view = setup();
-
-    await act(async () => {
-      await view.result.current.mergeSegments([FIRST, SECOND, THIRD]);
-    });
-    act(() => {
-      view.result.current.dismissConflict();
-    });
-
-    expect(view.result.current.conflict).toBeNull();
-    act(() => {
-      view.result.current.resolveConflict(THIRD);
-    });
-    expect(mergePartLines).toHaveBeenCalledTimes(1);
-  });
-
   it("reports an ordinary refusal as a message and keeps the canvas", async () => {
     mergePartLines.mockRejectedValueOnce(new ApiError("Nope", 403));
     const view = setup();
@@ -194,12 +123,11 @@ describe("useSegmentMerge", () => {
       await view.result.current.mergeSegments([FIRST, SECOND]);
     });
 
-    expect(view.result.current.conflict).toBeNull();
     expect(view.result.current.mergeError).toMatch(/project members/i);
     expect(view.setLines).not.toHaveBeenCalled();
   });
 
-  it("ignores a 409 that arrives after the reviewer paged on", async () => {
+  it("ignores a refusal that arrives after the reviewer paged on", async () => {
     let refuse: (error: unknown) => void = () => undefined;
     mergePartLines.mockReturnValueOnce(
       new Promise((_resolve, reject) => {
@@ -210,20 +138,15 @@ describe("useSegmentMerge", () => {
 
     let pending: Promise<void> = Promise.resolve();
     act(() => {
-      pending = view.result.current.mergeSegments([FIRST, SECOND, THIRD]);
+      pending = view.result.current.mergeSegments([FIRST, SECOND]);
     });
     view.rerender({ partId: "part-2" });
     await act(async () => {
-      refuse(conflictError([FIRST, THIRD]));
+      refuse(new ApiError("Nope", 422));
       await pending;
     });
 
-    expect(view.result.current.conflict).toBeNull();
     expect(view.result.current.mergeError).toBeNull();
-    act(() => {
-      view.result.current.resolveConflict(THIRD);
-    });
-    expect(mergePartLines).toHaveBeenCalledTimes(1);
   });
 
   it("does not paint an old page's merged lines over the new page", async () => {
@@ -247,22 +170,5 @@ describe("useSegmentMerge", () => {
 
     expect(view.setLines).not.toHaveBeenCalled();
     expect(view.onMerged).not.toHaveBeenCalled();
-  });
-
-  it("drops an open question when the page changes", async () => {
-    mergePartLines.mockRejectedValueOnce(conflictError([FIRST, THIRD]));
-    const view = setup();
-
-    await act(async () => {
-      await view.result.current.mergeSegments([FIRST, SECOND, THIRD]);
-    });
-    expect(view.result.current.conflict).not.toBeNull();
-    view.rerender({ partId: "part-2" });
-
-    expect(view.result.current.conflict).toBeNull();
-    act(() => {
-      view.result.current.resolveConflict(THIRD);
-    });
-    expect(mergePartLines).toHaveBeenCalledTimes(1);
   });
 });

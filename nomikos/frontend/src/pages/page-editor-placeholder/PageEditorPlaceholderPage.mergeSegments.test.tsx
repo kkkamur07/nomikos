@@ -1,16 +1,10 @@
 /**
- * Picking several Segments on the canvas and folding them into one.
- *
- * The three things a reviewer does, end to end: shift-click to build a group,
- * press the action, and answer the one question the server can ask back. The
- * last is the one worth a page-level test rather than a hook test: the ids in
- * the 409 have to reach a dialog that shows the *text* of each, or the question
- * cannot be answered by anyone who is not reading the network tab.
+ * Picking several Segments on the canvas and acting on the group: merge them
+ * into one (the server joins their texts) or delete them in one request.
  */
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "../../api/errors";
 import {
   DOCUMENT,
   flushPageEditorEffects,
@@ -117,7 +111,6 @@ describe("PageEditorPlaceholderPage merge", () => {
         "doc-1",
         "part-1",
         ["line-1", "line-2"],
-        undefined,
       );
     });
     expect(await screen.findByText("2 Segments")).toBeTruthy();
@@ -160,42 +153,27 @@ describe("PageEditorPlaceholderPage merge", () => {
     });
   });
 
-  it("asks which text to keep when the server refuses, and answers with it", async () => {
-    const paired = [
-      withGroundTruth(THREE[0], "alpha"),
-      withGroundTruth(THREE[1], "beta"),
-      THREE[2],
-    ];
-    mockedApi.listPartLines.mockResolvedValue(paired);
-    mockedApi.mergePartLines
-      .mockRejectedValueOnce(
-        new ApiError("Several carry text", 409, null, {
-          code: "MERGE_TEXT_CONFLICT",
-          message: "Several carry text",
-          line_ids: ["line-1", "line-2"],
-        }),
-      )
-      .mockResolvedValue([paired[1], paired[2]]);
+  it("deletes the whole group with one request on Delete", async () => {
+    mockedApi.deletePartLines.mockResolvedValue([THREE[2]]);
+    const confirm = vi.spyOn(window, "confirm");
     renderPageEditor();
     await selectTwoSegments();
+    await screen.findByRole("button", { name: "Merge (2)" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Merge (2)" }));
-
-    // The words, not only the numbers: "keep 1 or 2?" is unanswerable.
-    const choice = await screen.findByRole("radio", { name: /beta/ });
-    fireEvent.click(choice);
-    fireEvent.click(
-      screen.getByRole("button", { name: /merge and keep this text/i }),
-    );
+    fireEvent.keyDown(window, { key: "Delete" });
 
     await waitFor(() => {
-      expect(mockedApi.mergePartLines).toHaveBeenLastCalledWith(
+      expect(mockedApi.deletePartLines).toHaveBeenCalledWith(
         "project-1",
         "doc-1",
         "part-1",
         ["line-1", "line-2"],
-        "line-2",
       );
+    });
+    expect(mockedApi.deletePartLine).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /^Merge \(/ })).toBeNull();
     });
   });
 });
