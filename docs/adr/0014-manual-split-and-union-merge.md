@@ -50,8 +50,16 @@ derived from the piece's outline.
 of the single delete. Any id not on the part is a 404 and nothing is deleted.
 
 All three lock the part after the access check, renumber the whole part region first, and answer
-the part's full line list. None takes an annotation history snapshot on the server: the editor
-snapshots on demand, as it already did for merge.
+the part's full line list. None takes an annotation history snapshot itself. The editor saves one
+just before each (and writes nothing if that fails), then shows one status line, "Deleted 37
+segments. Undo", that restores it; Cmd/Ctrl+Z takes it while it shows. It goes with the next
+recorded edit, a page turn, or after 10 s.
+
+For that Undo to be complete, a snapshot now also records each line's model-layer rows (layer id,
+text, confidence, character scores) and the page-text lines paired to it, and a restore writes
+them back after the line replace (a second transaction under the same part lock; a model layer
+deleted since is skipped). Snapshots saved before this restore ground truth only, as before.
+Each snapshot counts towards the retention limit of five per part.
 
 ## Consequences
 

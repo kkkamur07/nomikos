@@ -26,7 +26,7 @@ function line(id: string, order: number) {
   return { id, order } as never;
 }
 
-function setup() {
+function setup(takeUndoPoint?: () => Promise<string | null>) {
   const setLines = vi.fn();
   const setTextLines = vi.fn();
   const setPairingProgress = vi.fn();
@@ -43,6 +43,7 @@ function setup() {
         setPairingProgress,
         onSplit,
         onError,
+        takeUndoPoint,
       }),
     { initialProps: { partId: "part-1" } },
   );
@@ -96,7 +97,7 @@ describe("useSegmentSplit", () => {
       { kind: "text_offset", offset: 3, text: "abc def" },
     );
     expect(view.setLines).toHaveBeenCalledWith([line("a", 0), line("new", 1)]);
-    expect(view.onSplit).toHaveBeenCalledWith(line("a", 0), "a");
+    expect(view.onSplit).toHaveBeenCalledWith(line("a", 0), "a", null);
     expect(partContentChanged).toHaveBeenCalledWith("project-1", "document-1");
     expect(getPagePairing).toHaveBeenCalled();
     expect(view.setPairingProgress).toHaveBeenCalled();
@@ -193,6 +194,45 @@ describe("useSegmentSplit", () => {
     });
 
     expect(view.setLines).not.toHaveBeenCalled();
+    expect(view.onSplit).not.toHaveBeenCalled();
+  });
+
+  it("takes the undo point first and passes its id on", async () => {
+    const takeUndoPoint = vi.fn().mockResolvedValue("snap-1");
+    const view = setup(takeUndoPoint);
+
+    await act(async () => {
+      await view.result.current.splitLine("a", {
+        kind: "line",
+        points: [
+          [0, 0],
+          [0, 9],
+        ],
+      });
+    });
+
+    expect(takeUndoPoint.mock.invocationCallOrder[0]).toBeLessThan(
+      splitPartLine.mock.invocationCallOrder[0],
+    );
+    expect(view.onSplit).toHaveBeenCalledWith(line("a", 0), "a", "snap-1");
+  });
+
+  it("writes nothing when the undo point cannot be saved", async () => {
+    const view = setup(vi.fn().mockResolvedValue(null));
+
+    let done: boolean | undefined;
+    await act(async () => {
+      done = await view.result.current.splitLine("a", {
+        kind: "line",
+        points: [
+          [0, 0],
+          [0, 9],
+        ],
+      });
+    });
+
+    expect(done).toBe(false);
+    expect(splitPartLine).not.toHaveBeenCalled();
     expect(view.onSplit).not.toHaveBeenCalled();
   });
 });

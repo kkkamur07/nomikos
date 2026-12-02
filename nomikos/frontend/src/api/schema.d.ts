@@ -4174,8 +4174,12 @@ export interface components {
       kraken_ceiling: unknown;
       /** Mask */
       mask?: unknown;
+      /** Model Rows */
+      model_rows?: components["schemas"]["SnapshotModelRow"][];
       /** Order */
       order: number;
+      /** Paired Text Line Ids */
+      paired_text_line_ids?: string[];
       /** Points */
       points: unknown;
       /** Run External Id */
@@ -4186,6 +4190,20 @@ export interface components {
       source: string;
       /** Source Metadata */
       source_metadata: unknown;
+    };
+    /**
+     * SnapshotModelRow
+     * @description One model-layer transcription of a line, as a snapshot keeps it.
+     */
+    SnapshotModelRow: {
+      /** Character Confidences */
+      character_confidences: number[] | null;
+      /** Confidence */
+      confidence: number | null;
+      /** Text */
+      text: string;
+      /** Transcription Id */
+      transcription_id: string;
     };
     /**
      * SnapshotState

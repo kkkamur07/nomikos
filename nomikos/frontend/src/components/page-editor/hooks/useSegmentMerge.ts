@@ -21,8 +21,9 @@ import {
  * and a merge is a geometry change plus several deletions at once. Replaying
  * those one press at a time would walk the page through states it was never
  * in, and re-created lines would come back with new ids and without their
- * pairings. Split and bulk delete stay off the stack for the same reason; the
- * annotation history snapshot covers all three.
+ * pairings. Split and bulk delete stay off the stack for the same reason. Their
+ * way back is the history snapshot taken just before (``takeUndoPoint``), which
+ * useEditUndoOffer offers as a one-step Undo.
  */
 
 type UseSegmentMergeArgs = {
@@ -43,7 +44,16 @@ type UseSegmentMergeArgs = {
    * returned it (its text is the joined text) and the ids that were merged, so
    * any local drafts of them can be dropped.
    */
-  onMerged: (survivor: LineResponse | null, mergedIds: string[]) => void;
+  onMerged: (
+    survivor: LineResponse | null,
+    mergedIds: string[],
+    undoPointId: string | null,
+  ) => void;
+  /**
+   * Saves an undo point before the write and answers its id, or null when it
+   * could not, in which case nothing is written.
+   */
+  takeUndoPoint?: () => Promise<string | null>;
 };
 
 export function useSegmentMerge({
@@ -54,6 +64,7 @@ export function useSegmentMerge({
   setTextLines,
   setPairingProgress,
   onMerged,
+  takeUndoPoint,
 }: UseSegmentMergeArgs) {
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
@@ -79,6 +90,8 @@ export function useSegmentMerge({
       setMerging(true);
       setMergeError(null);
       try {
+        const undoPointId = takeUndoPoint ? await takeUndoPoint() : null;
+        if (takeUndoPoint && undoPointId === null) return;
         const lines = await api.mergePartLines(
           projectId,
           documentId,
@@ -98,6 +111,7 @@ export function useSegmentMerge({
             onMerged(
               lines.find((line) => lineIds.includes(line.id)) ?? null,
               lineIds,
+              undoPointId,
             ),
         });
       } catch (err) {
@@ -117,6 +131,7 @@ export function useSegmentMerge({
       setTextLines,
       setPairingProgress,
       onMerged,
+      takeUndoPoint,
     ],
   );
 

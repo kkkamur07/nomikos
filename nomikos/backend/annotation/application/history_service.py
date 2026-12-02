@@ -17,6 +17,9 @@ from backend.document.infrastructure.orm_models import (
     Line,
     LineGeometryKind,
     LineSource,
+    LineTranscription,
+    PageTranscriptionLine,
+    Transcription,
     TranscriptionKind,
 )
 from backend.users.infrastructure.orm_models import User
@@ -44,7 +47,8 @@ class AnnotationHistoryService:
         await self._require_part(session, user, project_id, document_id, part_id)
         await self._documents.lock_part(session, part_id)
         lines = await self._documents.list_part_lines(session, part_id)
-        state = {"lines": [self._line_state(line) for line in lines]}
+        pairings = await self._pairings(session, part_id)
+        state = {"lines": [self._line_state(line, pairings) for line in lines]}
         snapshot = AnnotationHistorySnapshot(
             part_id=part_id,
             state=state,
@@ -124,7 +128,7 @@ class AnnotationHistoryService:
             }
             for line in snapshot.state["lines"]
         ]
-        return await self._document_service.replace_part_lines(
+        restored = await self._document_service.replace_part_lines(
             session,
             user,
             project_id,
@@ -134,6 +138,97 @@ class AnnotationHistoryService:
             allow_new_ids=True,
             restore_origin=True,
         )
+        if not any(
+            "model_rows" in line or "paired_text_line_ids" in line
+            for line in snapshot.state["lines"]
+        ):
+            return restored
+        return await self._restore_layers_and_pairings(
+            session, document_id, part_id, snapshot.state["lines"]
+        )
+
+    async def _restore_layers_and_pairings(
+        self,
+        session: AsyncSession,
+        document_id: UUID,
+        part_id: UUID,
+        states: list[SnapshotLineState],
+    ) -> list[Line]:
+        """Put back what ``replace_part_lines`` does not write: model text and pairings.
+
+        A separate transaction after the line replace, under the same part lock. A
+        model layer deleted since the snapshot is skipped rather than recreated.
+        """
+        await self._documents.lock_part(session, part_id)
+        model_layers = set(
+            (
+                await session.execute(
+                    select(Transcription.id).where(
+                        Transcription.document_id == document_id,
+                        Transcription.kind == TranscriptionKind.model,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        with_rows = [state for state in states if "model_rows" in state]
+        if with_rows and model_layers:
+            await session.execute(
+                delete(LineTranscription).where(
+                    LineTranscription.line_id.in_([UUID(state["id"]) for state in with_rows]),
+                    LineTranscription.transcription_id.in_(model_layers),
+                )
+            )
+            for state in with_rows:
+                for row in state["model_rows"]:
+                    if UUID(row["transcription_id"]) not in model_layers:
+                        continue
+                    session.add(
+                        LineTranscription(
+                            line_id=UUID(state["id"]),
+                            transcription_id=UUID(row["transcription_id"]),
+                            text=row["text"],
+                            confidence=row["confidence"],
+                            character_confidences=row["character_confidences"],
+                        )
+                    )
+        if any("paired_text_line_ids" in state for state in states):
+            paired_to = {
+                text_line_id: UUID(state["id"])
+                for state in states
+                for text_line_id in state.get("paired_text_line_ids", [])
+            }
+            text_lines = (
+                (
+                    await session.execute(
+                        select(PageTranscriptionLine).where(
+                            PageTranscriptionLine.part_id == part_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for text_line in text_lines:
+                text_line.paired_line_id = paired_to.get(str(text_line.id))
+        await session.commit()
+        session.expire_all()
+        return await self._documents.list_part_lines(session, part_id)
+
+    @staticmethod
+    async def _pairings(session: AsyncSession, part_id: UUID) -> dict[UUID, list[str]]:
+        """The page-text lines paired to each line of the part."""
+        rows = await session.execute(
+            select(PageTranscriptionLine.id, PageTranscriptionLine.paired_line_id).where(
+                PageTranscriptionLine.part_id == part_id,
+                PageTranscriptionLine.paired_line_id.is_not(None),
+            )
+        )
+        pairings: dict[UUID, list[str]] = {}
+        for text_line_id, line_id in rows.all():
+            pairings.setdefault(line_id, []).append(str(text_line_id))
+        return pairings
 
     async def _require_part(
         self,
@@ -173,7 +268,9 @@ class AnnotationHistoryService:
                 )
             )
 
-    def _line_state(self, line: Line) -> SnapshotLineState:
+    def _line_state(
+        self, line: Line, pairings: dict[UUID, list[str]] | None = None
+    ) -> SnapshotLineState:
         ground_truth = next(
             (
                 transcription
@@ -201,4 +298,15 @@ class AnnotationHistoryService:
                 str(line.segmentation_run_id) if line.segmentation_run_id is not None else None
             ),
             "run_external_id": line.run_external_id,
+            "model_rows": [
+                {
+                    "transcription_id": str(entry.transcription_id),
+                    "text": entry.text,
+                    "confidence": entry.confidence,
+                    "character_confidences": entry.character_confidences,
+                }
+                for entry in line.transcriptions
+                if entry.transcription.kind == TranscriptionKind.model
+            ],
+            "paired_text_line_ids": (pairings or {}).get(line.id, []),
         }

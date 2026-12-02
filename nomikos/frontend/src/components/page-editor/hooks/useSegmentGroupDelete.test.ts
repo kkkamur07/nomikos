@@ -61,7 +61,7 @@ describe("useSegmentGroupDelete", () => {
       ["a", "b"],
     );
     expect(view.setLines).toHaveBeenCalledWith([{ id: "c", order: 0 }]);
-    expect(view.onDeleted).toHaveBeenCalledWith(["a", "b"]);
+    expect(view.onDeleted).toHaveBeenCalledWith(["a", "b"], null);
   });
 
   it("refuses more than the cap without asking the server", async () => {

@@ -5,6 +5,7 @@ import { useTranscriptDraftResets } from "../PageEditorTranscriptEditor";
 import { inPageOrder } from "../segmentSelection";
 import type { SetState } from "./editorHookTypes";
 import type { usePairingState } from "./usePairingState";
+import { useEditUndoOffer } from "./useEditUndoOffer";
 import { useSegmentGroupDelete } from "./useSegmentGroupDelete";
 import { useSegmentMerge } from "./useSegmentMerge";
 import { useSegmentSplit } from "./useSegmentSplit";
@@ -23,6 +24,8 @@ type SegmentEditsInput = {
   pairing: ReturnType<typeof usePairingState>;
   /** The line list was replaced: per-vertex selection no longer applies. */
   onLinesReplaced: () => void;
+  /** The canvas undo revision; a newer recorded edit retires the Undo offer. */
+  editRevision: number;
 };
 
 /**
@@ -42,6 +45,7 @@ export function useSegmentEdits({
   setLineError,
   pairing,
   onLinesReplaced,
+  editRevision,
 }: SegmentEditsInput) {
   const { draftResets, discardDrafts } = useTranscriptDraftResets();
   const { selectMergedSurvivor, selectedSegmentIds, selectedSegmentId } =
@@ -55,34 +59,59 @@ export function useSegmentEdits({
     setPairingProgress,
   };
 
+  const undoOffer = useEditUndoOffer({
+    ...page,
+    editRevision,
+    onError: setLineError,
+    onRestored: (restored) => {
+      selectMergedSurvivor(null);
+      discardDrafts([
+        ...lines.map((line) => line.id),
+        ...restored.map((line) => line.id),
+      ]);
+      onLinesReplaced();
+    },
+  });
+  const { takeUndoPoint, offerUndo } = undoOffer;
+
   const merge = useSegmentMerge({
     ...page,
+    takeUndoPoint,
     // The survivor stays selected so the strip shows the joined text.
-    onMerged: (survivor, mergedIds) => {
+    onMerged: (survivor, mergedIds, undoPointId) => {
       selectMergedSurvivor(survivor);
       discardDrafts(mergedIds);
       onLinesReplaced();
+      offerUndo(undoPointId, `Merged ${mergedIds.length} segments.`);
     },
   });
 
   const split = useSegmentSplit({
     ...page,
     // The first piece keeps the id and stays selected.
-    onSplit: (firstPiece, splitLineId) => {
+    onSplit: (firstPiece, splitLineId, undoPointId) => {
+      const number = lines.findIndex((line) => line.id === splitLineId) + 1;
       selectMergedSurvivor(firstPiece);
       discardDrafts([splitLineId]);
       onLinesReplaced();
+      offerUndo(
+        undoPointId,
+        number > 0 ? `Split line ${number}.` : "Split the line.",
+      );
     },
+    takeUndoPoint,
     onError: setLineError,
   });
 
   const groupDelete = useSegmentGroupDelete({
     ...page,
-    onDeleted: (deletedIds) => {
+    onDeleted: (deletedIds, undoPointId) => {
       selectMergedSurvivor(null);
       discardDrafts(deletedIds);
       onLinesReplaced();
+      offerUndo(undoPointId, `Deleted ${deletedIds.length} segments.`);
     },
+    takeUndoPoint,
     onError: setLineError,
   });
 
@@ -115,6 +144,7 @@ export function useSegmentEdits({
   };
 
   return {
+    undoOffer,
     merge,
     split,
     groupDelete,

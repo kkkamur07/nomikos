@@ -26,7 +26,16 @@ type UseSegmentSplitArgs = {
    * After the split lands: the first piece (it keeps the original id) as the
    * server returned it, so drafts of the old line can be replaced by its text.
    */
-  onSplit: (firstPiece: LineResponse | null, splitLineId: string) => void;
+  onSplit: (
+    firstPiece: LineResponse | null,
+    splitLineId: string,
+    undoPointId: string | null,
+  ) => void;
+  /**
+   * Saves an undo point before the write and answers its id, or null when it
+   * could not, in which case nothing is written.
+   */
+  takeUndoPoint?: () => Promise<string | null>;
   /** Where a refusal is shown; null clears it. */
   onError: (message: string | null) => void;
 };
@@ -45,6 +54,7 @@ export function useSegmentSplit({
   setPairingProgress,
   onSplit,
   onError,
+  takeUndoPoint,
 }: UseSegmentSplitArgs) {
   const [splitting, setSplitting] = useState(false);
   const { begin } = usePageRequestGuard(projectId, documentId, partId);
@@ -62,6 +72,8 @@ export function useSegmentSplit({
       const stillOnPage = begin();
       setSplitting(true);
       try {
+        const undoPointId = takeUndoPoint ? await takeUndoPoint() : null;
+        if (takeUndoPoint && undoPointId === null) return false;
         const lines = await api.splitPartLine(
           projectId,
           documentId,
@@ -80,7 +92,11 @@ export function useSegmentSplit({
           setPairingProgress,
           afterApply: () => {
             onError(null);
-            onSplit(lines.find((line) => line.id === lineId) ?? null, lineId);
+            onSplit(
+              lines.find((line) => line.id === lineId) ?? null,
+              lineId,
+              undoPointId,
+            );
           },
         });
       } catch (err) {
@@ -100,6 +116,7 @@ export function useSegmentSplit({
       setPairingProgress,
       onSplit,
       onError,
+      takeUndoPoint,
     ],
   );
 

@@ -4786,9 +4786,23 @@
           "mask": {
             "title": "Mask"
           },
+          "model_rows": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotModelRow"
+            },
+            "title": "Model Rows",
+            "type": "array"
+          },
           "order": {
             "title": "Order",
             "type": "integer"
+          },
+          "paired_text_line_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paired Text Line Ids",
+            "type": "array"
           },
           "points": {
             "title": "Points"
@@ -4835,6 +4849,52 @@
           "approved_text"
         ],
         "title": "SnapshotLineState",
+        "type": "object"
+      },
+      "SnapshotModelRow": {
+        "description": "One model-layer transcription of a line, as a snapshot keeps it.",
+        "properties": {
+          "character_confidences": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character Confidences"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "transcription_id": {
+            "title": "Transcription Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "transcription_id",
+          "text",
+          "confidence",
+          "character_confidences"
+        ],
+        "title": "SnapshotModelRow",
         "type": "object"
       },
       "SnapshotState": {

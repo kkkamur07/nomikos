@@ -21,15 +21,21 @@ type UseSegmentGroupDeleteArgs = {
     total_lines: number;
     percent: number;
   }) => void;
-  onDeleted: (deletedIds: string[]) => void;
+  onDeleted: (deletedIds: string[], undoPointId: string | null) => void;
+  /**
+   * Saves an undo point before the write and answers its id, or null when it
+   * could not, in which case nothing is written.
+   */
+  takeUndoPoint?: () => Promise<string | null>;
   onError: (message: string | null) => void;
 };
 
 /**
- * Deleting a group of segments in one request. No confirm and no undo entry,
- * for the merge's reason (see useSegmentMerge): replaying many deletions one
- * press at a time would bring lines back with new ids and no pairings. The
- * single-segment delete keeps its confirm and its undo.
+ * Deleting a group of segments in one request. No confirm and no canvas undo
+ * entry: replaying many deletions one press at a time would bring lines back
+ * with new ids and no pairings. Its way back is the history snapshot taken
+ * first (``takeUndoPoint``, see useEditUndoOffer). The single-segment delete
+ * keeps its confirm and its undo.
  */
 export function useSegmentGroupDelete({
   projectId,
@@ -40,6 +46,7 @@ export function useSegmentGroupDelete({
   setPairingProgress,
   onDeleted,
   onError,
+  takeUndoPoint,
 }: UseSegmentGroupDeleteArgs) {
   const [deleting, setDeleting] = useState(false);
   const { begin } = usePageRequestGuard(projectId, documentId, partId);
@@ -57,6 +64,8 @@ export function useSegmentGroupDelete({
       const stillOnPage = begin();
       setDeleting(true);
       try {
+        const undoPointId = takeUndoPoint ? await takeUndoPoint() : null;
+        if (takeUndoPoint && undoPointId === null) return false;
         const lines = await api.deletePartLines(
           projectId,
           documentId,
@@ -74,7 +83,7 @@ export function useSegmentGroupDelete({
           setPairingProgress,
           afterApply: () => {
             onError(null);
-            onDeleted(lineIds);
+            onDeleted(lineIds, undoPointId);
           },
         });
       } catch (err) {
@@ -95,6 +104,7 @@ export function useSegmentGroupDelete({
       setPairingProgress,
       onDeleted,
       onError,
+      takeUndoPoint,
     ],
   );
 

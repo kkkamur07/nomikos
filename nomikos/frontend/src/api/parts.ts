@@ -252,6 +252,29 @@ export const partsApi = {
       { method: "POST", body: { line_id: lineId, cut } },
     ),
 
+  /** Save the page's lines (geometry, all text layers, pairings) as an undo point. */
+  createPartHistorySnapshot: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+  ) =>
+    apiRequest<{ id: string }>(
+      `${partPath(projectId, documentId, partId)}/history`,
+      { method: "POST" },
+    ),
+
+  /** Put the page back as a snapshot saved it; answers with the whole list. */
+  restorePartHistorySnapshot: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+    snapshotId: string,
+  ) =>
+    apiRequest<LineResponse[]>(
+      `${partPath(projectId, documentId, partId)}/history/${encodeURIComponent(snapshotId)}/restore`,
+      { method: "POST" },
+    ),
+
   /** Delete many lines in one request; answers with the renumbered list. */
   deletePartLines: (
     projectId: string,

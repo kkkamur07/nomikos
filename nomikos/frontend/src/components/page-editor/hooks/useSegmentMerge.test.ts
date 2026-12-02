@@ -77,7 +77,11 @@ describe("useSegmentMerge", () => {
       [FIRST, SECOND],
     );
     expect(view.setLines).toHaveBeenCalledWith([line(FIRST)]);
-    expect(view.onMerged).toHaveBeenCalledWith(line(FIRST), [FIRST, SECOND]);
+    expect(view.onMerged).toHaveBeenCalledWith(
+      line(FIRST),
+      [FIRST, SECOND],
+      null,
+    );
   });
 
   it("re-reads the pairing, because the merge released the deleted lines'", async () => {

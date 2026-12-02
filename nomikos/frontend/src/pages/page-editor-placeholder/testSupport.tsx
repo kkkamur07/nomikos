@@ -50,6 +50,8 @@ vi.mock("../../api/client", async (importOriginal) => {
     mergePartLines: vi.fn(),
     splitPartLine: vi.fn(),
     deletePartLines: vi.fn(),
+    createPartHistorySnapshot: vi.fn(),
+    restorePartHistorySnapshot: vi.fn(),
     updateLineGeometry: vi.fn(),
     resetPartLayout: vi.fn(),
     generateTranscriptionPdf: vi.fn(),
@@ -312,6 +314,7 @@ export function resetPageEditorApiMocks() {
   mockedApi.getPartLayout.mockResolvedValue({ blocks: [], lines: [] });
   mockedApi.listPartLines.mockReset();
   mockedApi.listPartLines.mockResolvedValue([]);
+  mockedApi.createPartHistorySnapshot.mockResolvedValue({ id: "snapshot-1" });
   mockedApi.listTranscriptions.mockResolvedValue([
     {
       id: "ground-truth-1",

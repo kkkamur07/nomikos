@@ -176,4 +176,60 @@ describe("PageEditorPlaceholderPage merge", () => {
       expect(screen.queryByRole("button", { name: /^Merge \(/ })).toBeNull();
     });
   });
+
+  it("saves an undo point first and offers Undo, which restores it", async () => {
+    mockedApi.deletePartLines.mockResolvedValue([THREE[2]]);
+    mockedApi.restorePartHistorySnapshot.mockResolvedValue(THREE);
+    renderPageEditor();
+    await selectTwoSegments();
+    await screen.findByRole("button", { name: "Merge (2)" });
+
+    fireEvent.keyDown(window, { key: "Delete" });
+
+    await screen.findByText("Deleted 2 segments.");
+    expect(
+      mockedApi.createPartHistorySnapshot.mock.invocationCallOrder[0],
+    ).toBeLessThan(mockedApi.deletePartLines.mock.invocationCallOrder[0]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    await waitFor(() => {
+      expect(mockedApi.restorePartHistorySnapshot).toHaveBeenCalledWith(
+        "project-1",
+        "doc-1",
+        "part-1",
+        "snapshot-1",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Deleted 2 segments.")).toBeNull();
+    });
+  });
+
+  it("Cmd+Z takes the Undo offer while it shows", async () => {
+    mockedApi.mergePartLines.mockResolvedValue([THREE[0], THREE[2]]);
+    mockedApi.restorePartHistorySnapshot.mockResolvedValue(THREE);
+    renderPageEditor();
+    await selectTwoSegments();
+    fireEvent.click(await screen.findByRole("button", { name: "Merge (2)" }));
+    await screen.findByText("Merged 2 segments.");
+
+    fireEvent.keyDown(window, { key: "z", metaKey: true });
+
+    await waitFor(() => {
+      expect(mockedApi.restorePartHistorySnapshot).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("writes nothing when the undo point cannot be saved", async () => {
+    mockedApi.createPartHistorySnapshot.mockRejectedValue(new Error("down"));
+    renderPageEditor();
+    await selectTwoSegments();
+    await screen.findByRole("button", { name: "Merge (2)" });
+
+    fireEvent.keyDown(window, { key: "Delete" });
+
+    await screen.findByText(/Could not save an undo point/);
+    expect(mockedApi.deletePartLines).not.toHaveBeenCalled();
+  });
 });

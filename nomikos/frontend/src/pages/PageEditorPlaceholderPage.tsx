@@ -247,7 +247,9 @@ export function PageEditorPlaceholderPage() {
     setLineError,
     pairing,
     onLinesReplaced: () => setSelectedVertexIndex(null),
+    editRevision: layoutMutations.editUndoRevision,
   });
+  const undoOffer = segmentEdits.undoOffer;
   const segmentMerge = segmentEdits.merge;
   const groupSize = pairing.selectedSegmentIds.length;
 
@@ -398,7 +400,10 @@ export function PageEditorPlaceholderPage() {
     onDeleteGroup: segmentEdits.deleteSelectedGroup,
     onEscape: selection.clearSelection,
     onMerge: groupSize >= 2 ? segmentEdits.mergeSelected : undefined,
-    onUndo: () => void layoutMutations.undoEdit(),
+    // The Undo line stands only until a newer edit is recorded, so while it
+    // shows it is the latest thing to take back.
+    onUndo: () =>
+      void (undoOffer.offer ? undoOffer.undo() : layoutMutations.undoEdit()),
     onRedo: () => void layoutMutations.redoEdit(),
     canCompletePolygon: draw.canCompletePolygon,
     onCompletePolygon: completeDraftPolygon,
@@ -431,6 +436,9 @@ export function PageEditorPlaceholderPage() {
     pairingError,
     layoutError,
     lineError,
+    undoOffer: undoOffer.offer
+      ? { text: undoOffer.offer.text, onUndo: () => void undoOffer.undo() }
+      : null,
   };
 
   function handleDocumentWorkflowChange(workflow: DocumentWorkflow) {
