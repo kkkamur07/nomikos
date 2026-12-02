@@ -10,6 +10,8 @@ type EditorShortcutsInput = {
   /** Segments in the group (0 when there is no group). */
   segmentGroupSize: number;
   onPickDrawMode: (mode: DrawTool) => void;
+  /** Exactly one segment selected, so the Cut tool has something to cut. */
+  canCut: boolean;
   onRemoveSelectedVertex: () => void;
   onRemoveSelectedVertices: () => void;
   onDeleteSelection: () => void;
@@ -59,6 +61,7 @@ export function useEditorShortcuts(input: EditorShortcutsInput) {
   useKeyboardShortcuts({
     onDrawBox: () => input.onPickDrawMode("rectangle"),
     onDrawPolygon: () => input.onPickDrawMode("polygon"),
+    onCut: input.canCut ? () => input.onPickDrawMode("cut") : undefined,
     onDelete: deleteHandler(input),
     onEscape: input.onEscape,
     onMerge: input.onMerge,

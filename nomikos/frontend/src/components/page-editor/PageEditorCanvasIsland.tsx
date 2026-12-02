@@ -219,8 +219,9 @@ export function PageEditorCanvasIsland({
         className={toolClass(tool === "cut")}
         aria-pressed={tool === "cut"}
         disabled={!canCut && tool !== "cut"}
-        aria-label="Cut segment in two"
-        title={`Cut segment in two: drag a line across the selected segment, Esc cancels. In text, ${PAGE_EDITOR_SHORTCUTS.SPLIT} splits at the caret.`}
+        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.CUT}
+        aria-label={`Cut segment in two (${PAGE_EDITOR_SHORTCUTS.CUT})`}
+        title={`Cut segment in two (${PAGE_EDITOR_SHORTCUTS.CUT}): drag a line across the selected segment, Esc cancels. In text, ${PAGE_EDITOR_SHORTCUTS.SPLIT} splits at the caret.`}
         onClick={() => onPickDrawMode("cut")}
       >
         <CutIcon />

@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 interface ShortcutHandlers {
   onDrawBox?: () => void;
   onDrawPolygon?: () => void;
+  onCut?: () => void;
   onMerge?: () => void;
   onDelete?: () => void;
   onEscape?: () => void;
@@ -35,6 +36,8 @@ const SHORTCUTS: readonly Shortcut[] = [
   },
   { handler: "onDrawBox", matches: (key, ctrl) => key === "b" && !ctrl },
   { handler: "onDrawPolygon", matches: (key, ctrl) => key === "p" && !ctrl },
+  // X arms the Cut tool (scissors). Cmd/Ctrl+X stays the browser's.
+  { handler: "onCut", matches: (key, ctrl) => key === "x" && !ctrl },
   // M merges the selected segments. Free: nothing else in the editor binds it.
   { handler: "onMerge", matches: (key, ctrl) => key === "m" && !ctrl },
   {

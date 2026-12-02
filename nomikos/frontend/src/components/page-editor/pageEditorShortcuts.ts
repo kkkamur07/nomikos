@@ -6,6 +6,7 @@ export const PAGE_EDITOR_SHORTCUTS = {
   TRANSCRIPT: "T",
   DELETE: "⌫",
   MERGE: "M",
+  CUT: "X",
   /** Split the line at the caret, in the strip or a transcript row. */
   SPLIT: "⇧⌘↵",
 } as const;

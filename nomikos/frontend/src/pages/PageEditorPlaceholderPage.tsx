@@ -391,6 +391,7 @@ export function PageEditorPlaceholderPage() {
     selectedVertexCount: selection.selectedVertexIndices.length,
     segmentGroupSize: groupSize,
     onPickDrawMode: pickDrawMode,
+    canCut: Boolean(selectedSegmentId) && groupSize === 0,
     onRemoveSelectedVertex: selection.removeSelectedVertex,
     onRemoveSelectedVertices: selection.removeSelectedVertices,
     onDeleteSelection: selection.deleteSelection,

@@ -14,6 +14,7 @@ collinear points removed, so the outline keeps every real corner it had.
 from __future__ import annotations
 
 import math
+import unicodedata
 
 from shapely import make_valid
 from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, Polygon
@@ -24,7 +25,6 @@ from shapely.ops import unary_union
 from backend.annotation.application.line_geometry import default_baseline_from_polygon
 from backend.annotation.application.segment_health.geometry import clip_baseline, clip_half
 from backend.core.exceptions import ValidationError
-from backend.document.application.script_detection import detect_script, is_rtl
 
 Points = list[list[float]]
 
@@ -197,8 +197,14 @@ def union_polygon_group(pieces: list[Points]) -> Points:
 
 
 def reads_rtl(text: str) -> bool:
-    """Right to left by the same script rule the exports and the layout use."""
-    return is_rtl(detect_script(text))
+    """Right to left when the first strong character is R or AL (Syriac, Hebrew, Arabic)."""
+    for char in text:
+        kind = unicodedata.bidirectional(char)
+        if kind in ("R", "AL"):
+            return True
+        if kind == "L":
+            return False
+    return False
 
 
 def offset_cut_x(polygon: Points, baseline: Points, ratio: float, *, rtl: bool) -> float:

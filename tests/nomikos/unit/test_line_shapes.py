@@ -10,6 +10,7 @@ from backend.annotation.application.line_shapes import (
     CutError,
     offset_cut_x,
     piece_baseline,
+    reads_rtl,
     simplify_ring,
     split_at_x,
     split_by_line,
@@ -163,3 +164,21 @@ class TestPieceBaseline:
         baseline = piece_baseline([[0, 38], [100, 38]], upper)
 
         assert [point[1] for point in baseline] == [20, 20]
+
+
+class TestReadsRtl:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("ܐܒܓܕ", True),  # Syriac
+            ("שלום עולם", True),  # Hebrew
+            ("مرحبا بالعالم", True),  # Arabic
+            ("alpha beta", False),
+            ("12 שלום", True),  # digits are weak, the first strong letter decides
+            ("Fol. 3 ܐܒ", False),
+            ("12 . ,", False),
+            ("", False),
+        ],
+    )
+    def test_the_first_strong_character_decides(self, text: str, expected: bool) -> None:
+        assert reads_rtl(text) is expected

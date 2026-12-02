@@ -33,7 +33,7 @@ are removed.
 - `text_offset`: a caret in the text. The base text is `cut.text`, else the line's ground truth,
   else its first model layer. The cut is vertical at `offset / len(text)` along the baseline's
   x span (the outline's when there is no baseline), measured from the right for right-to-left
-  script (`script_detection`). The first piece in reading order (left, or right for rtl) gets
+  text (the first strong bidi character is R or AL: Syriac, Hebrew, Arabic). The first piece in reading order (left, or right for rtl) gets
   `text[:offset]`, the second `text[offset:]`, as ground truth when the base was given or was
   ground truth; text taken from a model layer is not promoted to ground truth.
 - `line`: two points of a stroke drawn on the canvas, extended past the outline. It must divide

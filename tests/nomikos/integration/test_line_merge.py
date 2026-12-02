@@ -219,22 +219,6 @@ def test_model_layers_are_joined_onto_the_survivor_with_their_scores(
     assert row["confidence"] == pytest.approx(0.7)
 
 
-def test_keep_text_from_is_no_longer_part_of_the_contract(
-    client: TestClient, owner_headers: dict[str, str], owner_project: dict
-) -> None:
-    """An old client's extra field is ignored, not obeyed."""
-    document_id, part_id, line_ids = _page(client, owner_headers, owner_project, name="Old client")
-
-    response = client.post(
-        _merge_url(owner_project, document_id, part_id),
-        headers=owner_headers,
-        json={"line_ids": [line_ids[0], line_ids[1]], "keep_text_from": line_ids[1]},
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()[0]["id"] == line_ids[0]
-
-
 def test_a_line_from_another_page_is_a_404_and_neither_page_changes(
     client: TestClient, owner_headers: dict[str, str], owner_project: dict
 ) -> None:

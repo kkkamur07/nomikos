@@ -13,6 +13,7 @@ function input(overrides: Partial<Input> = {}): Input {
     selectedVertexCount: 0,
     segmentGroupSize: 0,
     onPickDrawMode: vi.fn(),
+    canCut: false,
     onRemoveSelectedVertex: vi.fn(),
     onRemoveSelectedVertices: vi.fn(),
     onDeleteSelection: vi.fn(),
@@ -66,5 +67,22 @@ describe("useEditorShortcuts Delete", () => {
     pressDelete();
     expect(single.onDeleteSelection).toHaveBeenCalledTimes(1);
     expect(single.onDeleteGroup).not.toHaveBeenCalled();
+  });
+});
+
+describe("useEditorShortcuts X", () => {
+  it("arms the Cut tool only while one segment can be cut", () => {
+    const idle = input();
+    const first = renderHook(() => useEditorShortcuts(idle));
+    fireEvent.keyDown(window, { key: "x" });
+    expect(idle.onPickDrawMode).not.toHaveBeenCalled();
+    first.unmount();
+
+    const ready = input({ selectedSegmentId: "a", canCut: true });
+    renderHook(() => useEditorShortcuts(ready));
+    fireEvent.keyDown(window, { key: "X" });
+    expect(ready.onPickDrawMode).toHaveBeenCalledWith("cut");
+    fireEvent.keyDown(window, { key: "x", metaKey: true });
+    expect(ready.onPickDrawMode).toHaveBeenCalledTimes(1);
   });
 });
