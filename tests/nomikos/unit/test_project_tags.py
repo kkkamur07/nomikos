@@ -12,8 +12,10 @@ from backend.project.application.tags import (
     InvalidTagNameError,
     TagKind,
     canonical_tag_key,
+    join_text_tags,
     page_region_type,
     shift_text_tags,
+    split_text_tags,
     tag_display_name,
     validate_text_tags,
 )
@@ -201,3 +203,34 @@ def test_shift_replacement_starting_at_a_span_start_does_not_join_it() -> None:
 
 def test_shift_replacing_exactly_a_span_drops_it() -> None:
     assert shift_text_tags("ab cd ef", "ab XYZ ef", [span(3, 2)]) == []
+
+
+# --- Spans through a caret split and a merge (ADR 0014) ---
+
+
+def _s(tag: str, offset: int, length: int) -> dict:
+    return {"tag_id": tag, "offset": offset, "length": length}
+
+
+def test_split_partitions_spans_at_the_cut_and_skips_the_trimmed_space() -> None:
+    text = "alpha beta gamma"
+    first, second = split_text_tags(
+        text, 10, [_s("a", 0, 5), _s("c", 6, 7), _s("b", 11, 5), _s("s", 10, 1)]
+    )
+    assert first == [_s("a", 0, 5), _s("c", 6, 4)]
+    # The space at 10 is trimmed off both pieces, so a span of only it is gone.
+    assert second == [_s("c", 0, 2), _s("b", 0, 5)]
+
+
+def test_split_counts_code_points() -> None:
+    first, second = split_text_tags("𝔄b cd", 2, [_s("x", 0, 5)])
+    assert first == [_s("x", 0, 2)]
+    assert second == [_s("x", 0, 2)]
+
+
+def test_join_moves_spans_by_each_piece_start_and_strip() -> None:
+    joined = join_text_tags(
+        [("alpha", [_s("p", 1, 3)]), ("  beta ", [_s("q", 0, 4), _s("r", 2, 4)]), ("g", [])]
+    )
+    # "alpha beta g": the second piece starts at 6, its two leading spaces dropped.
+    assert joined == [_s("p", 1, 3), _s("q", 6, 2), _s("r", 6, 4)]

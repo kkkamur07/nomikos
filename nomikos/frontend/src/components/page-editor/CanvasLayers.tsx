@@ -320,6 +320,8 @@ type VertexHandlesProps = {
   segmentId: string;
   vertexPoints: LinePoint[];
   selectedVertexIndex: number | null;
+  /** Vertices a Shift+drag box picked; drawn as selected too. */
+  selectedVertexIndices?: readonly number[];
   dragging: boolean;
   stroke: (base: number) => number;
   handleRadius: (base: number) => number;
@@ -338,14 +340,16 @@ export function VertexHandles({
   segmentId,
   vertexPoints,
   selectedVertexIndex,
+  selectedVertexIndices,
   dragging,
   stroke,
   handleRadius,
   onPointerDown,
   onSelectVertex,
 }: VertexHandlesProps) {
+  const boxed = new Set(selectedVertexIndices ?? []);
   return vertexPoints.map(([x, y], index) => {
-    const selectedVertex = selectedVertexIndex === index;
+    const selectedVertex = selectedVertexIndex === index || boxed.has(index);
     return (
       <circle
         key={`segment-vertex-${segmentId}-${index}`}
@@ -374,4 +378,45 @@ export function VertexHandles({
       />
     );
   });
+}
+
+type DragOverlayProps = {
+  kind: "box" | "vertexBox" | "cut";
+  start: LinePoint;
+  end: LinePoint;
+  stroke: (base: number) => number;
+};
+
+/** The rubber band of a Shift+drag, or the Cut tool's line. */
+export function DragOverlay({ kind, start, end, stroke }: DragOverlayProps) {
+  if (kind === "cut") {
+    return (
+      <line
+        aria-label="Cut line"
+        x1={start[0]}
+        y1={start[1]}
+        x2={end[0]}
+        y2={end[1]}
+        stroke="var(--red, #b40000)"
+        strokeWidth={stroke(2)}
+        strokeDasharray={`${stroke(6)},${stroke(3)}`}
+        strokeLinecap="round"
+        pointerEvents="none"
+      />
+    );
+  }
+  return (
+    <rect
+      aria-label="Selection box"
+      x={Math.min(start[0], end[0])}
+      y={Math.min(start[1], end[1])}
+      width={Math.abs(end[0] - start[0])}
+      height={Math.abs(end[1] - start[1])}
+      fill="rgba(13, 31, 60, 0.08)"
+      stroke="rgba(13, 31, 60, 0.75)"
+      strokeWidth={stroke(1.4)}
+      strokeDasharray={`${stroke(5)},${stroke(3)}`}
+      pointerEvents="none"
+    />
+  );
 }

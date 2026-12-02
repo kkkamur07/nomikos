@@ -11,6 +11,12 @@ import {
   textareaSelection,
   type CodePointSelection,
 } from "./PageEditorTextTags";
+import {
+  caretSplitsText,
+  isSplitChord,
+  PAGE_EDITOR_SHORTCUTS,
+  SPLIT_ARIA_KEYSHORTCUTS,
+} from "./pageEditorShortcuts";
 import type { TextSpan } from "./textSpans";
 
 type StripEditBoxProps = {
@@ -27,6 +33,8 @@ type StripEditBoxProps = {
   spans?: TextSpan[];
   /** The textarea's selection, in code points, whenever it changes. */
   onSelectionChange?: (selection: CodePointSelection) => void;
+  /** Cmd/Ctrl+Shift+Enter: split the line at the caret, with the box's text. */
+  onSplitAtCaret?: (offset: number, text: string) => void;
 };
 
 /**
@@ -51,6 +59,7 @@ export function StripEditBox({
   onKeyDown,
   spans,
   onSelectionChange,
+  onSplitAtCaret,
 }: StripEditBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -138,7 +147,23 @@ export function StripEditBox({
                 onSelectionChange(textareaSelection(event.currentTarget))
             : undefined
         }
-        onKeyDown={onKeyDown}
+        aria-keyshortcuts={onSplitAtCaret ? SPLIT_ARIA_KEYSHORTCUTS : undefined}
+        title={
+          onSplitAtCaret
+            ? `${PAGE_EDITOR_SHORTCUTS.SPLIT} splits the line at the caret`
+            : undefined
+        }
+        onKeyDown={(event) => {
+          if (onSplitAtCaret && isSplitChord(event)) {
+            event.preventDefault();
+            const { selectionStart, selectionEnd, value } = event.currentTarget;
+            if (caretSplitsText(value, selectionStart, selectionEnd)) {
+              onSplitAtCaret(selectionStart, value);
+            }
+            return;
+          }
+          onKeyDown(event);
+        }}
       />
     </div>
   );

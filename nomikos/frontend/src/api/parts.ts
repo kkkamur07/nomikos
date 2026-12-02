@@ -31,6 +31,11 @@ import type {
   UpdateLineGeometryRequest,
 } from "./types";
 
+/** Where to cut a line: at a caret in its text, or along a drawn line. */
+export type LineSplitCut =
+  | { kind: "text_offset"; offset: number; text?: string | null }
+  | { kind: "line"; points: [[number, number], [number, number]] };
+
 export const partsApi = {
   getPartLayout: (projectId: string, documentId: string, partId: string) =>
     apiRequest<PartLayoutResponse>(
@@ -213,26 +218,76 @@ export const partsApi = {
 
   /**
    * Fold the segments a human picked into one. Not a segment-health fix: the
-   * server is told which lines, never which polygon, and it offers nothing of
-   * its own. A 409 here means several of them carry text or a pairing, and its
-   * `error.line_ids` is what the caller shows before asking again with
-   * `keepTextFrom`.
+   * server is told which lines, never which polygon. The outline is the union
+   * of the pieces and their texts are joined in reading order, so there is no
+   * question to ask back.
    */
   mergePartLines: (
     projectId: string,
     documentId: string,
     partId: string,
     lineIds: string[],
-    keepTextFrom?: string,
   ) =>
     apiRequest<LineResponse[]>(
       `${partPath(projectId, documentId, partId)}/lines/merge`,
-      {
-        method: "POST",
-        body: keepTextFrom
-          ? { line_ids: lineIds, keep_text_from: keepTextFrom }
-          : { line_ids: lineIds },
-      },
+      { method: "POST", body: { line_ids: lineIds } },
+    ),
+
+  /**
+   * Cut one line in two. A `text_offset` cut splits the text at a caret and
+   * the outline at the matching share of its width (from the right for a
+   * right-to-left line); `text` is the line's text as the editor holds it,
+   * written as ground truth on both pieces. A `line` cut splits the outline
+   * along a straight line in page coordinates. Answers with the whole list.
+   */
+  splitPartLine: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+    lineId: string,
+    cut: LineSplitCut,
+  ) =>
+    apiRequest<LineResponse[]>(
+      `${partPath(projectId, documentId, partId)}/lines/split`,
+      { method: "POST", body: { line_id: lineId, cut } },
+    ),
+
+  /**
+   * Save the page's lines (geometry, all text layers, pairings) as an undo
+   * point. Undo points are kept apart from the history panel's snapshots.
+   */
+  createPartHistorySnapshot: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+  ) =>
+    apiRequest<{ id: string }>(
+      `${partPath(projectId, documentId, partId)}/history?purpose=undo`,
+      { method: "POST" },
+    ),
+
+  /** Put the page back as a snapshot saved it; answers with the whole list. */
+  restorePartHistorySnapshot: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+    snapshotId: string,
+  ) =>
+    apiRequest<LineResponse[]>(
+      `${partPath(projectId, documentId, partId)}/history/${encodeURIComponent(snapshotId)}/restore`,
+      { method: "POST" },
+    ),
+
+  /** Delete many lines in one request; answers with the renumbered list. */
+  deletePartLines: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+    lineIds: string[],
+  ) =>
+    apiRequest<LineResponse[]>(
+      `${partPath(projectId, documentId, partId)}/lines/bulk-delete`,
+      { method: "POST", body: { line_ids: lineIds } },
     ),
 
   getSegmentHealth: (projectId: string, documentId: string, partId: string) =>

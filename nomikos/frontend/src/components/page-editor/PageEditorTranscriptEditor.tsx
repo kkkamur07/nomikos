@@ -42,6 +42,11 @@ import {
   shiftTextSpans,
   type TextSpan,
 } from "./textSpans";
+import {
+  caretSplitsText,
+  isSplitChord,
+  SPLIT_ARIA_KEYSHORTCUTS,
+} from "./pageEditorShortcuts";
 
 const BASE_FONT_SIZE = 16;
 const EMPTY_REGIONS: Region[] = [];
@@ -95,6 +100,17 @@ export type PageEditorTranscriptEditorProps = {
   takeFocusOnOpen?: () => boolean;
   /** Hide the side-by-side pane through the same settings path as the gear. */
   onClose: () => void;
+  /**
+   * Cmd/Ctrl+Shift+Enter: split a row's line at the caret, sending the row's
+   * text as it stands. Resolves true once the split landed.
+   */
+  onSplitLine?: (
+    lineId: string,
+    offset: number,
+    text: string,
+  ) => Promise<boolean>;
+  /** Bumped per line by useTranscriptDraftResets: that row starts over. */
+  draftResets?: ReadonlyMap<string, number>;
 };
 
 type RowError = {
@@ -162,6 +178,26 @@ function clearStoredDraft(lineId: string): void {
   } catch {
     // Nothing to clear when storage is blocked.
   }
+}
+
+/**
+ * Rows whose line a merge or split rewrote on the server. ``discardDrafts``
+ * drops their stored drafts and bumps a counter the editor keys those rows
+ * on, so they mount again from the server's text.
+ */
+export function useTranscriptDraftResets() {
+  const [draftResets, setDraftResets] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const discardDrafts = useCallback((lineIds: readonly string[]) => {
+    lineIds.forEach(clearStoredDraft);
+    setDraftResets((current) => {
+      const next = new Map(current);
+      for (const id of lineIds) next.set(id, (next.get(id) ?? 0) + 1);
+      return next;
+    });
+  }, []);
+  return { draftResets, discardDrafts };
 }
 
 /** True when any of these lines holds a draft that has not been saved. */
@@ -321,6 +357,11 @@ type TranscriptRowProps = {
     lineId: string,
   ) => Promise<{ seed: string; base: string; spans: TextSpan[] } | null>;
   onReturnToCanvas?: (lineId: string) => void;
+  onSplitAtCaret?: (
+    lineId: string,
+    offset: number,
+    text: string,
+  ) => Promise<boolean>;
   onFocusId: (lineId: string) => void;
   registerTextarea: (lineId: string, el: HTMLTextAreaElement | null) => void;
   registerRow: (lineId: string, el: HTMLDivElement | null) => void;
@@ -346,6 +387,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     onCommitText,
     onReloadRow,
     onReturnToCanvas,
+    onSplitAtCaret,
     onFocusId,
     registerTextarea,
     registerRow,
@@ -384,6 +426,9 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
   const errorRef = useRef(error);
   errorRef.current = error;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  // While a split is out the row's text is already on its way to the server;
+  // a save now would write the whole text back over the first piece.
+  const splittingRef = useRef(false);
 
   // Inline tags: the stored spans, shifted locally as the text is typed and
   // sent with the next save. ``spansVersion`` counts tag edits, so a save
@@ -514,6 +559,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
   // A commit asked for while a save is out is queued: it runs once with the
   // latest draft when that save returns, and only then reports its result.
   const commitNow = useCallback((): Promise<boolean> => {
+    if (splittingRef.current) return Promise.resolve(false);
     // Sending the same text again cannot succeed while the server holds
     // other text or no line at all; only "Reload row" moves such a row on.
     const blocked = errorRef.current?.kind;
@@ -630,6 +676,9 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
                   : "start",
           }}
           aria-label={`Segment ${number} text`}
+          aria-keyshortcuts={
+            onSplitAtCaret ? SPLIT_ARIA_KEYSHORTCUTS : undefined
+          }
           value={draft}
           onChange={(event) => {
             const value = event.target.value;
@@ -668,6 +717,21 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
               const range = textareaSelection(event.currentTarget);
               setSelection(range);
               if (range.end > range.start) setTagPickerOpen(true);
+            } else if (isSplitChord(event)) {
+              event.preventDefault();
+              const { selectionStart, selectionEnd } = event.currentTarget;
+              const text = draftRef.current;
+              if (
+                !onSplitAtCaret ||
+                splittingRef.current ||
+                !caretSplitsText(text, selectionStart, selectionEnd)
+              ) {
+                return;
+              }
+              splittingRef.current = true;
+              void onSplitAtCaret(line.id, selectionStart, text).finally(() => {
+                splittingRef.current = false;
+              });
             } else if (
               event.key === "Enter" &&
               (event.ctrlKey || event.metaKey)
@@ -786,6 +850,8 @@ export function PageEditorTranscriptEditor(
     onReturnToCanvas,
     takeFocusOnOpen,
     onClose,
+    onSplitLine,
+    draftResets,
   } = props;
 
   // Rows follow the stored Segment order, the same sequence the canvas numbers.
@@ -839,6 +905,34 @@ export function PageEditorTranscriptEditor(
     },
     [centerRow],
   );
+
+  // After a split the first piece's row mounts again (its draft was reset);
+  // focus follows it there once the new textarea is in place.
+  const pendingFocusRef = useRef<{
+    id: string;
+    stale: HTMLTextAreaElement | undefined;
+  } | null>(null);
+  const focusPending = useCallback(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    const element = textareaEls.current.get(pending.id);
+    if (!element || element === pending.stale) return;
+    pendingFocusRef.current = null;
+    element.focus({ preventScroll: true });
+  }, []);
+  useEffect(focusPending);
+  const splitAtCaret = useMemo(() => {
+    if (!onSplitLine) return undefined;
+    return async (id: string, offset: number, text: string) => {
+      const stale = textareaEls.current.get(id);
+      const ok = await onSplitLine(id, offset, text);
+      if (ok) {
+        pendingFocusRef.current = { id, stale };
+        focusPending();
+      }
+      return ok;
+    };
+  }, [onSplitLine, focusPending]);
 
   // A reloaded row reads its text the same way the seeds above do.
   const reloadRow = useCallback(
@@ -968,6 +1062,7 @@ export function PageEditorTranscriptEditor(
               </div>
             ) : null}
             <TranscriptRow
+              key={draftResets?.get(line.id) ?? 0}
               line={line}
               number={numbers.get(line.id) ?? index + 1}
               seedText={seeds.get(line.id)?.text ?? ""}
@@ -986,6 +1081,7 @@ export function PageEditorTranscriptEditor(
               onCommitText={onCommitText}
               onReloadRow={reloadRow}
               onReturnToCanvas={onReturnToCanvas}
+              onSplitAtCaret={splitAtCaret}
               onFocusId={focusId}
               registerTextarea={registerTextarea}
               registerRow={registerRow}

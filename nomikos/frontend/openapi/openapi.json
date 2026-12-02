@@ -2432,88 +2432,40 @@
         "title": "LineCreateRequest",
         "type": "object"
       },
+      "LineCutRequest": {
+        "description": "Cut along the straight line through two points drawn on the canvas.",
+        "properties": {
+          "kind": {
+            "const": "line",
+            "title": "Kind",
+            "type": "string"
+          },
+          "points": {
+            "description": "The stroke's two endpoints, in page coordinates",
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": ["kind", "points"],
+        "title": "LineCutRequest",
+        "type": "object"
+      },
       "LineGeometryKind": {
         "enum": ["polygon", "rectangle"],
         "title": "LineGeometryKind",
         "type": "string"
       },
-      "LineMergeConflictDetail": {
-        "description": "The 409 body, which has to name the lines so the client can offer a choice.",
-        "properties": {
-          "code": {
-            "description": "Stable machine-readable error code",
-            "title": "Code",
-            "type": "string"
-          },
-          "line_ids": {
-            "description": "The selected lines that carry transcribed text or a pairing",
-            "items": {
-              "format": "uuid",
-              "type": "string"
-            },
-            "title": "Line Ids",
-            "type": "array"
-          },
-          "message": {
-            "description": "Allowlisted user-safe error message",
-            "title": "Message",
-            "type": "string"
-          },
-          "ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Correlation id for support / log lookup",
-            "title": "Ref"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Short user-safe cause of a server error. In production an allowlisted reason plus the root exception type, e.g. `database schema out of date (UndefinedColumnError)`, never the exception text; elsewhere a redacted first line. Never carries SQL, parameters, credentials, paths or tracebacks",
-            "title": "Summary"
-          }
-        },
-        "required": ["code", "message"],
-        "title": "LineMergeConflictDetail",
-        "type": "object"
-      },
-      "LineMergeConflictResponse": {
-        "properties": {
-          "error": {
-            "$ref": "#/components/schemas/LineMergeConflictDetail"
-          }
-        },
-        "required": ["error"],
-        "title": "LineMergeConflictResponse",
-        "type": "object"
-      },
       "LineMergeRequest": {
         "description": "Merge the lines a human picked on the canvas, not a pair a detector offered.",
         "properties": {
-          "keep_text_from": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Which line's text and pairing to keep. Required only after a 409, and only ever one of the ids the 409 listed.",
-            "title": "Keep Text From"
-          },
           "line_ids": {
             "description": "Two or more lines of this part, in any order",
             "items": {
@@ -2731,6 +2683,36 @@
         "enum": ["manual", "kraken", "model"],
         "title": "LineSource",
         "type": "string"
+      },
+      "LineSplitRequest": {
+        "properties": {
+          "cut": {
+            "discriminator": {
+              "mapping": {
+                "line": "#/components/schemas/LineCutRequest",
+                "text_offset": "#/components/schemas/TextOffsetCutRequest"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TextOffsetCutRequest"
+              },
+              {
+                "$ref": "#/components/schemas/LineCutRequest"
+              }
+            ],
+            "title": "Cut"
+          },
+          "line_id": {
+            "format": "uuid",
+            "title": "Line Id",
+            "type": "string"
+          }
+        },
+        "required": ["line_id", "cut"],
+        "title": "LineSplitRequest",
+        "type": "object"
       },
       "LineTranscriptionPatchRequest": {
         "properties": {
@@ -2965,6 +2947,24 @@
         },
         "required": ["order", "points"],
         "title": "LineUpsertRequest",
+        "type": "object"
+      },
+      "LinesBulkDeleteRequest": {
+        "properties": {
+          "line_ids": {
+            "description": "Distinct lines of this part",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Line Ids",
+            "type": "array"
+          }
+        },
+        "required": ["line_ids"],
+        "title": "LinesBulkDeleteRequest",
         "type": "object"
       },
       "LinesReplaceRequest": {
@@ -4996,9 +4996,23 @@
           "mask": {
             "title": "Mask"
           },
+          "model_rows": {
+            "items": {
+              "$ref": "#/components/schemas/SnapshotModelRow"
+            },
+            "title": "Model Rows",
+            "type": "array"
+          },
           "order": {
             "title": "Order",
             "type": "integer"
+          },
+          "paired_text_line_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paired Text Line Ids",
+            "type": "array"
           },
           "points": {
             "title": "Points"
@@ -5073,6 +5087,52 @@
         "title": "SnapshotLineState",
         "type": "object"
       },
+      "SnapshotModelRow": {
+        "description": "One model-layer transcription of a line, as a snapshot keeps it.",
+        "properties": {
+          "character_confidences": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character Confidences"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "transcription_id": {
+            "title": "Transcription Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "transcription_id",
+          "text",
+          "confidence",
+          "character_confidences"
+        ],
+        "title": "SnapshotModelRow",
+        "type": "object"
+      },
       "SnapshotState": {
         "description": "The restorable page state stored on a history snapshot row.",
         "properties": {
@@ -5082,6 +5142,10 @@
             },
             "title": "Lines",
             "type": "array"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
           }
         },
         "required": ["lines"],
@@ -5219,6 +5283,37 @@
         "enum": ["structure", "text"],
         "title": "TagKind",
         "type": "string"
+      },
+      "TextOffsetCutRequest": {
+        "description": "Cut where a caret placed in the line's text falls along the line.",
+        "properties": {
+          "kind": {
+            "const": "text_offset",
+            "title": "Kind",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Characters of the text before the cut",
+            "title": "Offset",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The text the offset counts in; defaults to the line's ground truth",
+            "title": "Text"
+          }
+        },
+        "required": ["kind", "offset"],
+        "title": "TextOffsetCutRequest",
+        "type": "object"
       },
       "TextTagSpan": {
         "description": "One inline tag: ``length`` code points of the ground-truth text from ``offset``.",
@@ -13272,6 +13367,7 @@
     },
     "/projects/{project_id}/documents/{document_id}/parts/{part_id}/history": {
       "get": {
+        "description": "The part's snapshots of one purpose, newest first; manual unless asked.",
         "operationId": "list_history_snapshots_projects__project_id__documents__document_id__parts__part_id__history_get",
         "parameters": [
           {
@@ -13301,6 +13397,17 @@
             "schema": {
               "format": "uuid",
               "title": "Part Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "manual",
+              "enum": ["manual", "undo"],
+              "title": "Purpose",
               "type": "string"
             }
           }
@@ -13400,6 +13507,7 @@
         "tags": ["annotation-history"]
       },
       "post": {
+        "description": "Save the page; ``purpose=undo`` is the editor's undo point, pruned apart from manual ones.",
         "operationId": "create_history_snapshot_projects__project_id__documents__document_id__parts__part_id__history_post",
         "parameters": [
           {
@@ -13429,6 +13537,17 @@
             "schema": {
               "format": "uuid",
               "title": "Part Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "default": "manual",
+              "enum": ["manual", "undo"],
+              "title": "Purpose",
               "type": "string"
             }
           }
@@ -14328,9 +14447,150 @@
         "tags": ["documents"]
       }
     },
+    "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/bulk-delete": {
+      "post": {
+        "description": "Delete several of this part's lines at once, or none if any id is not on it.",
+        "operationId": "bulk_delete_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_bulk_delete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "part_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Part Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinesBulkDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LineResponse"
+                  },
+                  "title": "Response Bulk Delete Part Lines Projects  Project Id  Documents  Document Id  Parts  Part Id  Lines Bulk Delete Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not authorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bulk Delete Part Lines",
+        "tags": ["documents"]
+      }
+    },
     "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/merge": {
       "post": {
-        "description": "Fold two or more of this part's lines into one, and answer with the whole list.\n\nThe whole list, rather than the merged row, because the merge renumbers the\nrows below it: the editor already reloads this shape after a history restore\nand after every segment-health fix, so a client can replace its state rather\nthan reconcile a partial answer against orders it cannot recompute.",
+        "description": "Fold two or more of this part's lines into one, and answer with the whole list.\n\nThe outline is the union of the pieces and every text layer is joined onto\nthe surviving row (ADR 0014). The whole list, because the merge renumbers\nthe rows below it.",
         "operationId": "merge_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_merge_post",
         "parameters": [
           {
@@ -14423,11 +14683,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LineMergeConflictResponse"
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             },
-            "description": "Several selected lines carry text or a pairing"
+            "description": "Conflict with current state"
           },
           "422": {
             "content": {
@@ -14466,6 +14726,147 @@
           }
         ],
         "summary": "Merge Part Lines",
+        "tags": ["documents"]
+      }
+    },
+    "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/split": {
+      "post": {
+        "description": "Cut one line in two at a text offset or along a drawn stroke (ADR 0014).",
+        "operationId": "split_part_line_projects__project_id__documents__document_id__parts__part_id__lines_split_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "part_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Part Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LineSplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LineResponse"
+                  },
+                  "title": "Response Split Part Line Projects  Project Id  Documents  Document Id  Parts  Part Id  Lines Split Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Not authorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Split Part Line",
         "tags": ["documents"]
       }
     },

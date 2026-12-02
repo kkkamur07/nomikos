@@ -51,7 +51,10 @@ function line(spans: TextSpan[]): LineResponse {
   } as unknown as LineResponse;
 }
 
-function renderEditor(spans: TextSpan[]) {
+function renderEditor(
+  spans: TextSpan[],
+  onSplitLine?: PageEditorTranscriptEditorProps["onSplitLine"],
+) {
   const onCommitText = vi.fn<PageEditorTranscriptEditorProps["onCommitText"]>(
     () => Promise.resolve(),
   );
@@ -66,6 +69,7 @@ function renderEditor(spans: TextSpan[]) {
         onFocusSegment={() => {}}
         onCommitText={onCommitText}
         onClose={() => {}}
+        onSplitLine={onSplitLine}
       />
     </TagsContext.Provider>,
   );
@@ -123,5 +127,33 @@ describe("PageEditorTranscriptEditor inline tags", () => {
 
     await waitFor(() => expect(onCommitText).toHaveBeenCalledTimes(1));
     expect(onCommitText).toHaveBeenCalledWith("line-a", TEXT, TEXT, []);
+  });
+});
+
+describe("PageEditorTranscriptEditor tags beside the caret split", () => {
+  it("keeps Cmd+Shift+Enter splitting and Cmd+K tagging in one row", async () => {
+    const onSplitLine = vi.fn(() => Promise.resolve(true));
+    const { box } = renderEditor(
+      [{ tag_id: "t-person", offset: 4, length: 3 }],
+      onSplitLine,
+    );
+    expect(
+      document.querySelector(".pe-tag-mirror .pe-tag-run")?.textContent,
+    ).toBe("def");
+    box.focus();
+    box.setSelectionRange(5, 8);
+    fireEvent.select(box);
+    fireEvent.keyDown(box, { key: "k", code: "KeyK", metaKey: true });
+    expect(
+      screen.getByRole("combobox", { name: "Tag the selected text" }),
+    ).toBeTruthy();
+    expect(onSplitLine).not.toHaveBeenCalled();
+
+    box.focus();
+    box.setSelectionRange(4, 4);
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true, shiftKey: true });
+    await waitFor(() =>
+      expect(onSplitLine).toHaveBeenCalledWith("line-a", 4, TEXT),
+    );
   });
 });

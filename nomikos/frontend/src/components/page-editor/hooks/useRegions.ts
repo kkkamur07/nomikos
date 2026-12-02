@@ -156,6 +156,7 @@ export function useRegions({
               id: region.id,
               box: region.box,
               label: region.label ?? null,
+              tagId: region.tag_id ?? null,
             },
             lineIds,
           });

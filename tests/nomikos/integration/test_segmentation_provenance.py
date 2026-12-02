@@ -430,6 +430,31 @@ def test_splitting_a_spanning_segment_gives_both_pieces_the_same_origin(
     assert diff["deleted"] == []
 
 
+def test_a_manual_split_gives_both_pieces_the_origin_and_the_editor(
+    client: TestClient, owner_headers: dict[str, str], owner_project: dict
+) -> None:
+    document_id, part_id, _run_id = _segmented_page(
+        client, owner_headers, owner_project, name="Manual split page"
+    )
+    l1_id = str(next(row.id for row in _stored_lines(part_id) if row.run_external_id == "l1"))
+
+    response = client.post(
+        f"{documents_url(owner_project['id'])}/{document_id}/parts/{part_id}/lines/split",
+        headers=owner_headers,
+        json={"line_id": l1_id, "cut": {"kind": "line", "points": [[50, 0], [50, 40]]}},
+    )
+    assert response.status_code == 200, response.text
+
+    diff = _diff(client, owner_headers, owner_project, document_id, part_id)
+    corrected = {item["external_id"]: item for item in diff["corrected"]}
+    assert len(corrected["l1"]["line_ids"]) == 2
+    assert diff["added"] == []
+    assert diff["deleted"] == []
+    pieces = [row for row in _stored_lines(part_id) if row.run_external_id == "l1"]
+    assert len(pieces) == 2
+    assert all(row.updated_by is not None for row in pieces)
+
+
 def test_trimming_two_overlapping_lines_keeps_both_origins(
     client: TestClient, owner_headers: dict[str, str], owner_project: dict
 ) -> None:

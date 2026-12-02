@@ -32,6 +32,13 @@ from backend.document.infrastructure.orm_models import (
 from backend.project.application.tags import shift_text_tags
 
 
+class _Keep:
+    """Marks a write that leaves the row's inline tags to follow the text."""
+
+
+KEEP_TEXT_TAGS = _Keep()
+
+
 class GroundTruthText:
     def __init__(self, documents: DocumentRepository | None = None) -> None:
         self._documents = documents or DocumentRepository()
@@ -71,8 +78,13 @@ class GroundTruthText:
         line: Line,
         ground_truth: Transcription,
         text: str | None,
+        text_tags: list[dict] | None | _Keep = KEEP_TEXT_TAGS,
     ) -> None:
-        """Upsert ``text`` on ``line`` in ``ground_truth``; ``None`` removes the row."""
+        """Upsert ``text`` on ``line`` in ``ground_truth``; ``None`` removes the row.
+
+        ``text_tags`` left out, stored inline tags follow the text edit; given, they
+        replace the row's (already placed against ``text``, ADR 0015).
+        """
         existing = next(
             (
                 transcription
@@ -93,10 +105,13 @@ class GroundTruthText:
                     text=text,
                     confidence=None,
                     character_confidences=None,
+                    text_tags=None if isinstance(text_tags, _Keep) else (text_tags or None),
                 )
             )
             return
-        if existing.text_tags and existing.text != text:
+        if not isinstance(text_tags, _Keep):
+            existing.text_tags = text_tags or None
+        elif existing.text_tags and existing.text != text:
             # Inline tags index this text by code point (ADR 0015): they follow the edit.
             existing.text_tags = shift_text_tags(existing.text, text, existing.text_tags) or None
         existing.text = text

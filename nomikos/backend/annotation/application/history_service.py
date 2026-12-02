@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -18,6 +18,8 @@ from backend.document.infrastructure.orm_models import (
     LineGeometryKind,
     LineSource,
     LineTranscription,
+    PageTranscriptionLine,
+    Transcription,
     TranscriptionKind,
 )
 from backend.project.application.tags import TagKind
@@ -25,6 +27,16 @@ from backend.project.infrastructure.orm_models import ProjectTag
 from backend.users.infrastructure.orm_models import User
 
 HISTORY_RETENTION_LIMIT = 5
+
+#: Who a snapshot is for. "manual" ones are the history panel's; "undo" ones are
+#: the editor's way back from a merge, split or group delete (ADR 0014). Each
+#: purpose keeps its own newest ``HISTORY_RETENTION_LIMIT``, so undo points never
+#: push a manual snapshot out. Stored in the state JSON; no key means manual.
+SNAPSHOT_PURPOSES = ("manual", "undo")
+
+
+def _purpose_is(purpose: str):
+    return func.coalesce(AnnotationHistorySnapshot.state["purpose"].astext, "manual") == purpose
 
 
 class AnnotationHistoryService:
@@ -43,11 +55,15 @@ class AnnotationHistoryService:
         project_id: UUID,
         document_id: UUID,
         part_id: UUID,
+        purpose: str = "manual",
     ) -> AnnotationHistorySnapshot:
         await self._require_part(session, user, project_id, document_id, part_id)
         await self._documents.lock_part(session, part_id)
         lines = await self._documents.list_part_lines(session, part_id)
-        state = {"lines": [self._line_state(line) for line in lines]}
+        pairings = await self._pairings(session, part_id)
+        state = {"lines": [self._line_state(line, pairings) for line in lines]}
+        if purpose != "manual":
+            state["purpose"] = purpose
         snapshot = AnnotationHistorySnapshot(
             part_id=part_id,
             state=state,
@@ -60,7 +76,7 @@ class AnnotationHistoryService:
         )
         session.add(snapshot)
         await session.flush()
-        await self._prune_snapshots(session, part_id)
+        await self._prune_snapshots(session, part_id, purpose)
         await session.commit()
         await session.refresh(snapshot)
         return snapshot
@@ -72,6 +88,7 @@ class AnnotationHistoryService:
         project_id: UUID,
         document_id: UUID,
         part_id: UUID,
+        purpose: str = "manual",
     ) -> list[AnnotationHistorySnapshot]:
         await self._require_part(session, user, project_id, document_id, part_id)
         result = await session.execute(
@@ -85,7 +102,7 @@ class AnnotationHistoryService:
                     AnnotationHistorySnapshot.created_at,
                 )
             )
-            .where(AnnotationHistorySnapshot.part_id == part_id)
+            .where(AnnotationHistorySnapshot.part_id == part_id, _purpose_is(purpose))
             .order_by(
                 AnnotationHistorySnapshot.created_at.desc(), AnnotationHistorySnapshot.id.desc()
             )
@@ -137,9 +154,12 @@ class AnnotationHistoryService:
             allow_new_ids=True,
             restore_origin=True,
         )
-        return await self._restore_tags(
-            session, project_id, part_id, restored, snapshot.state["lines"]
-        )
+        states = snapshot.state["lines"]
+        if any("model_rows" in line or "paired_text_line_ids" in line for line in states):
+            restored = await self._restore_layers_and_pairings(
+                session, document_id, part_id, states
+            )
+        return await self._restore_tags(session, project_id, part_id, restored, states)
 
     async def _restore_tags(
         self,
@@ -183,7 +203,91 @@ class AnnotationHistoryService:
                 ]
                 ground_truth.text_tags = spans or None
         await session.commit()
+        session.expire_all()
         return await self._documents.list_part_lines(session, part_id)
+
+    async def _restore_layers_and_pairings(
+        self,
+        session: AsyncSession,
+        document_id: UUID,
+        part_id: UUID,
+        states: list[SnapshotLineState],
+    ) -> list[Line]:
+        """Put back what ``replace_part_lines`` does not write: model text and pairings.
+
+        A separate transaction after the line replace, under the same part lock. A
+        model layer deleted since the snapshot is skipped rather than recreated.
+        """
+        await self._documents.lock_part(session, part_id)
+        model_layers = set(
+            (
+                await session.execute(
+                    select(Transcription.id).where(
+                        Transcription.document_id == document_id,
+                        Transcription.kind == TranscriptionKind.model,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        with_rows = [state for state in states if "model_rows" in state]
+        if with_rows and model_layers:
+            await session.execute(
+                delete(LineTranscription).where(
+                    LineTranscription.line_id.in_([UUID(state["id"]) for state in with_rows]),
+                    LineTranscription.transcription_id.in_(model_layers),
+                )
+            )
+            for state in with_rows:
+                for row in state["model_rows"]:
+                    if UUID(row["transcription_id"]) not in model_layers:
+                        continue
+                    session.add(
+                        LineTranscription(
+                            line_id=UUID(state["id"]),
+                            transcription_id=UUID(row["transcription_id"]),
+                            text=row["text"],
+                            confidence=row["confidence"],
+                            character_confidences=row["character_confidences"],
+                        )
+                    )
+        if any("paired_text_line_ids" in state for state in states):
+            paired_to = {
+                text_line_id: UUID(state["id"])
+                for state in states
+                for text_line_id in state.get("paired_text_line_ids", [])
+            }
+            text_lines = (
+                (
+                    await session.execute(
+                        select(PageTranscriptionLine).where(
+                            PageTranscriptionLine.part_id == part_id
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for text_line in text_lines:
+                text_line.paired_line_id = paired_to.get(str(text_line.id))
+        await session.commit()
+        session.expire_all()
+        return await self._documents.list_part_lines(session, part_id)
+
+    @staticmethod
+    async def _pairings(session: AsyncSession, part_id: UUID) -> dict[UUID, list[str]]:
+        """The page-text lines paired to each line of the part."""
+        rows = await session.execute(
+            select(PageTranscriptionLine.id, PageTranscriptionLine.paired_line_id).where(
+                PageTranscriptionLine.part_id == part_id,
+                PageTranscriptionLine.paired_line_id.is_not(None),
+            )
+        )
+        pairings: dict[UUID, list[str]] = {}
+        for text_line_id, line_id in rows.all():
+            pairings.setdefault(line_id, []).append(str(text_line_id))
+        return pairings
 
     async def _require_part(
         self,
@@ -206,10 +310,12 @@ class AnnotationHistoryService:
             raise NotFoundError("History snapshot not found")
         return snapshot
 
-    async def _prune_snapshots(self, session: AsyncSession, part_id: UUID) -> None:
+    async def _prune_snapshots(
+        self, session: AsyncSession, part_id: UUID, purpose: str = "manual"
+    ) -> None:
         result = await session.execute(
             select(AnnotationHistorySnapshot.id)
-            .where(AnnotationHistorySnapshot.part_id == part_id)
+            .where(AnnotationHistorySnapshot.part_id == part_id, _purpose_is(purpose))
             .order_by(
                 AnnotationHistorySnapshot.created_at.desc(), AnnotationHistorySnapshot.id.desc()
             )
@@ -234,7 +340,9 @@ class AnnotationHistoryService:
             None,
         )
 
-    def _line_state(self, line: Line) -> SnapshotLineState:
+    def _line_state(
+        self, line: Line, pairings: dict[UUID, list[str]] | None = None
+    ) -> SnapshotLineState:
         ground_truth = self._ground_truth_row(line)
         state: SnapshotLineState = {
             "id": str(line.id),
@@ -255,6 +363,17 @@ class AnnotationHistoryService:
                 str(line.segmentation_run_id) if line.segmentation_run_id is not None else None
             ),
             "run_external_id": line.run_external_id,
+            "model_rows": [
+                {
+                    "transcription_id": str(entry.transcription_id),
+                    "text": entry.text,
+                    "confidence": entry.confidence,
+                    "character_confidences": entry.character_confidences,
+                }
+                for entry in line.transcriptions
+                if entry.transcription.kind == TranscriptionKind.model
+            ],
+            "paired_text_line_ids": (pairings or {}).get(line.id, []),
         }
         # Only when set, so a page without tags snapshots exactly as before (ADR 0015).
         if line.tag_id is not None:

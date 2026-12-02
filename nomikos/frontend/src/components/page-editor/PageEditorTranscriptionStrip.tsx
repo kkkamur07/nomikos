@@ -41,6 +41,8 @@ type PageEditorTranscriptionStripProps = {
   onApproveModelReading: () => Promise<boolean>;
   onRunSegmentOcr: () => void;
   onNavigateSegment: (direction: -1 | 1) => void;
+  /** Split the open segment at the caret (Cmd/Ctrl+Shift+Enter). */
+  onSplitAtCaret?: (lineId: string, offset: number, text: string) => void;
   onDismiss: () => void;
   lines: LineResponse[];
   selectedSegmentId: string | null;
@@ -265,6 +267,8 @@ export function PageEditorTranscriptionStrip(
       return;
     }
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    // Shift is the split chord, handled by the box.
+    if (event.shiftKey) return;
     event.preventDefault();
     if (!accept || !acceptEnabled) return;
     const savedSegmentId = selectedSegmentId;
@@ -322,6 +326,12 @@ export function PageEditorTranscriptionStrip(
             onKeyDown={onEditKeyDown}
             spans={tagging ? textTags.spans : undefined}
             onSelectionChange={tagging ? textTags.setSelection : undefined}
+            onSplitAtCaret={
+              props.onSplitAtCaret && selectedSegmentId
+                ? (offset, text) =>
+                    props.onSplitAtCaret?.(selectedSegmentId, offset, text)
+                : undefined
+            }
           />
         </div>
 

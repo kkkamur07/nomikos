@@ -1,12 +1,11 @@
 """Merging the lines a human picked, rather than the pair a detector offered.
 
-Two things are asserted here and nowhere else. The geometry: one outline that
-covers every piece, one baseline read left to right, and the flag that stops a
-re-segment from undoing the whole thing. And the identity rule, which is the
-dangerous half: which row keeps its id, and therefore which transcriptions and
-which pairing survive. All four cases of that rule are here, because the one
-that is easy to get wrong (several lines carrying work, no choice named) is the
-one where getting it wrong deletes somebody's ground truth.
+Three things are asserted here. The geometry: one outline that covers every
+piece, one baseline read left to right, and the flag that stops a re-segment
+from undoing the whole thing. The identity rule: which row keeps its id, and
+therefore which pairing survives. And the text rule (ADR 0014): every layer's
+text on the selection is joined onto the survivor, so nothing is discarded and
+there is no conflict to ask about.
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ import pytest
 from backend.annotation.application.line_merge_service import (
     MAX_MERGE_LINES,
     LineMergeService,
-    LineMergeTextConflict,
 )
 from backend.core.exceptions import NotFoundError, ValidationError
 from backend.document.application.reading_order import block_ranks, region_sequence
@@ -116,6 +114,9 @@ def _line(
     text: str = "",
     kind: TranscriptionKind = TranscriptionKind.ground_truth,
     baseline: bool = True,
+    layer: Transcription | None = None,
+    confidence: float | None = None,
+    scores: list[float] | None = None,
 ) -> Line:
     top, bottom = y - height / 2, y + height / 2
     line = Line(
@@ -128,11 +129,28 @@ def _line(
     )
     line.transcriptions = []
     if text:
-        layer = Transcription(id=uuid.uuid4(), document_id=uuid.uuid4(), name="Layer", kind=kind)
-        entry = LineTranscription(id=uuid.uuid4(), line_id=line.id, text=text)
+        layer = layer or Transcription(
+            id=uuid.uuid4(), document_id=uuid.uuid4(), name="Layer", kind=kind
+        )
+        entry = LineTranscription(
+            id=uuid.uuid4(),
+            line_id=line.id,
+            transcription_id=layer.id,
+            text=text,
+            confidence=confidence,
+            character_confidences=scores,
+        )
         entry.transcription = layer
         line.transcriptions = [entry]
     return line
+
+
+def _layer(kind: TranscriptionKind) -> Transcription:
+    return Transcription(id=uuid.uuid4(), document_id=uuid.uuid4(), name="Layer", kind=kind)
+
+
+def _row(line: Line, layer: Transcription) -> LineTranscription | None:
+    return next((row for row in line.transcriptions if row.transcription is layer), None)
 
 
 def _service(lines: list[Line]):
@@ -142,7 +160,7 @@ def _service(lines: list[Line]):
     return service, repo, part, _Session(repo)
 
 
-async def _merge(service, part, session, line_ids, keep_text_from=None):
+async def _merge(service, part, session, line_ids):
     return await service.merge_lines(
         session,
         _USER,
@@ -150,7 +168,6 @@ async def _merge(service, part, session, line_ids, keep_text_from=None):
         uuid.uuid4(),
         part.id,
         line_ids,
-        keep_text_from,
     )
 
 
@@ -307,40 +324,149 @@ class TestSurvivor:
         assert [line.id for line in lines] == [first.id]
 
     @pytest.mark.asyncio
-    async def test_several_lines_carrying_work_are_refused_with_the_ids_on_the_error(self) -> None:
-        first = _line(300.0, 600.0, 500.0, order=0, text="alpha")
-        middle = _line(700.0, 900.0, 500.0, order=1)
-        last = _line(1000.0, 1100.0, 500.0, order=2, text="beta")
-        service, _repo, part, session = _service([first, middle, last])
+    async def test_a_paired_line_survives_ahead_of_an_earlier_line_with_ground_truth(
+        self,
+    ) -> None:
+        written = _line(300.0, 600.0, 500.0, order=0, text="alpha")
+        paired = _line(700.0, 900.0, 500.0, order=1)
+        service, repo, part, session = _service([written, paired])
+        repo.paired = {paired.id}
 
-        with pytest.raises(LineMergeTextConflict) as raised:
-            await _merge(service, part, session, [first.id, middle.id, last.id])
+        lines = await _merge(service, part, session, [written.id, paired.id])
 
-        assert raised.value.line_ids == [first.id, last.id]
-        assert session.deleted == []
-        assert session.commits == 0
+        assert [line.id for line in lines] == [paired.id]
 
     @pytest.mark.asyncio
-    async def test_naming_one_of_them_lets_the_merge_through_and_deletes_the_rest(self) -> None:
-        first = _line(300.0, 600.0, 500.0, order=0, text="alpha")
-        last = _line(1000.0, 1100.0, 500.0, order=1, text="beta")
+    async def test_with_several_written_lines_the_first_in_reading_order_survives(self) -> None:
+        first = _line(300.0, 600.0, 500.0, order=0)
+        second = _line(700.0, 900.0, 500.0, order=1, text="alpha")
+        third = _line(1000.0, 1100.0, 500.0, order=2, text="beta")
+        service, _repo, part, session = _service([first, second, third])
+
+        lines = await _merge(service, part, session, [third.id, first.id, second.id])
+
+        assert [line.id for line in lines] == [second.id]
+        assert session.deleted == [first, third]
+
+
+class TestTextJoin:
+    @pytest.mark.asyncio
+    async def test_ground_truth_is_joined_in_reading_order_with_one_space(self) -> None:
+        truth = _layer(TranscriptionKind.ground_truth)
+        first = _line(300.0, 600.0, 500.0, order=0, text="alpha ", layer=truth)
+        blank = _line(700.0, 900.0, 500.0, order=1, text="   ", layer=truth)
+        last = _line(1000.0, 1100.0, 500.0, order=2, text=" gamma", layer=truth)
+        service, _repo, part, session = _service([first, blank, last])
+
+        await _merge(service, part, session, [last.id, blank.id, first.id])
+
+        rows = [row for row in first.transcriptions if row.transcription is truth]
+        assert len(rows) == 1
+        assert rows[0].text == "alpha gamma"
+        assert rows[0].id == first.transcriptions[0].id
+
+    @pytest.mark.asyncio
+    async def test_ground_truth_lands_on_a_paired_survivor_that_had_none(self) -> None:
+        truth = _layer(TranscriptionKind.ground_truth)
+        first = _line(300.0, 600.0, 500.0, order=0, text="alpha", layer=truth)
+        paired = _line(700.0, 900.0, 500.0, order=1)
+        last = _line(1000.0, 1100.0, 500.0, order=2, text="gamma", layer=truth)
+        service, repo, part, session = _service([first, paired, last])
+        repo.paired = {paired.id}
+
+        await _merge(service, part, session, [first.id, paired.id, last.id])
+
+        assert _row(paired, truth).text == "alpha gamma"
+
+    @pytest.mark.asyncio
+    async def test_the_survivors_accepted_from_reference_is_kept(self) -> None:
+        truth = _layer(TranscriptionKind.ground_truth)
+        seed = uuid.uuid4()
+        first = _line(300.0, 600.0, 500.0, order=0, text="alpha", layer=truth)
+        first.transcriptions[0].seeded_from_transcription_id = seed
+        last = _line(1000.0, 1100.0, 500.0, order=1, text="gamma", layer=truth)
         service, _repo, part, session = _service([first, last])
 
-        lines = await _merge(service, part, session, [first.id, last.id], last.id)
+        await _merge(service, part, session, [first.id, last.id])
 
-        assert [line.id for line in lines] == [last.id]
-        assert session.deleted == [first]
+        assert _row(first, truth).seeded_from_transcription_id == seed
 
     @pytest.mark.asyncio
-    async def test_keeping_the_text_of_a_line_that_has_none_is_refused(self) -> None:
-        """Honouring it would delete every line that does carry work."""
-        blank = _line(300.0, 600.0, 500.0, order=0)
-        written = _line(700.0, 900.0, 500.0, order=1, text="alpha")
-        other = _line(1000.0, 1100.0, 500.0, order=2, text="beta")
-        service, _repo, part, session = _service([blank, written, other])
+    async def test_each_model_layer_is_joined_with_scores_and_a_weighted_confidence(
+        self,
+    ) -> None:
+        model = _layer(TranscriptionKind.model)
+        first = _line(
+            300.0,
+            600.0,
+            500.0,
+            order=0,
+            text="ab",
+            layer=model,
+            confidence=0.9,
+            scores=[0.9, 0.8],
+        )
+        last = _line(
+            700.0,
+            900.0,
+            500.0,
+            order=1,
+            text="cdef",
+            layer=model,
+            confidence=0.6,
+            scores=[0.7, 0.6, 0.5, 0.6],
+        )
+        service, _repo, part, session = _service([first, last])
 
-        with pytest.raises(ValidationError):
-            await _merge(service, part, session, [blank.id, written.id, other.id], blank.id)
+        await _merge(service, part, session, [first.id, last.id])
+
+        row = _row(first, model)
+        assert row.text == "ab cdef"
+        assert row.character_confidences == [0.9, 0.8, 0.7, 0.7, 0.6, 0.5, 0.6]
+        assert row.confidence == pytest.approx((0.9 * 2 + 0.6 * 4) / 6)
+
+    @pytest.mark.asyncio
+    async def test_a_piece_without_scores_leaves_the_joined_scores_null(self) -> None:
+        model = _layer(TranscriptionKind.model)
+        first = _line(300.0, 600.0, 500.0, order=0, text="ab", layer=model, scores=[0.9, 0.8])
+        last = _line(700.0, 900.0, 500.0, order=1, text="cd", layer=model, confidence=0.5)
+        service, _repo, part, session = _service([first, last])
+
+        await _merge(service, part, session, [first.id, last.id])
+
+        row = _row(first, model)
+        assert row.text == "ab cd"
+        assert row.character_confidences is None
+        assert row.confidence == 0.5
+
+    @pytest.mark.asyncio
+    async def test_a_model_layer_only_on_a_removed_line_is_carried_to_the_survivor(
+        self,
+    ) -> None:
+        truth = _layer(TranscriptionKind.ground_truth)
+        model = _layer(TranscriptionKind.model)
+        survivor = _line(300.0, 600.0, 500.0, order=0, text="alpha", layer=truth)
+        other = _line(
+            700.0,
+            900.0,
+            500.0,
+            order=1,
+            text="beta",
+            layer=model,
+            confidence=0.4,
+            scores=[0.4, 0.4, 0.4, 0.4],
+        )
+        service, _repo, part, session = _service([survivor, other])
+
+        await _merge(service, part, session, [survivor.id, other.id])
+
+        row = _row(survivor, model)
+        assert (row.text, row.confidence, row.character_confidences) == (
+            "beta",
+            0.4,
+            [0.4, 0.4, 0.4, 0.4],
+        )
+        assert _row(survivor, truth).text == "alpha"
 
 
 # -- ordering and guards -------------------------------------------------
@@ -435,15 +561,6 @@ class TestOrderAndGuards:
 
         assert session.deleted == []
         assert session.commits == 0
-
-    @pytest.mark.asyncio
-    async def test_keep_text_from_has_to_name_a_line_that_is_being_merged(self) -> None:
-        first = _line(300.0, 600.0, 500.0, order=0)
-        second = _line(700.0, 900.0, 500.0, order=1)
-        service, _repo, part, session = _service([first, second])
-
-        with pytest.raises(ValidationError):
-            await _merge(service, part, session, [first.id, second.id], uuid.uuid4())
 
     @pytest.mark.asyncio
     async def test_the_access_check_runs_before_the_lock_is_taken(self) -> None:

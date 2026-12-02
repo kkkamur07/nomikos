@@ -243,6 +243,62 @@ def shift_text_tags(old_text: str, new_text: str, spans: Iterable[Mapping]) -> l
     return _normalized(shifted)
 
 
+def _clipped(tag_id: object, start: int, end: int, shift: int, limit: int) -> dict | None:
+    """``[start, end)`` moved by ``-shift`` and cut to ``[0, limit)``, or None if empty."""
+    start, end = max(start - shift, 0), min(end - shift, limit)
+    return _span(tag_id, start, end - start) if end > start else None
+
+
+def split_text_tags(
+    text: str, offset: int, spans: Iterable[Mapping]
+) -> tuple[list[dict], list[dict]]:
+    """Partition spans on ``text`` between the two pieces of a cut at ``offset``.
+
+    The pieces are ``text[:offset].rstrip()`` and ``text[offset:].lstrip()``, the
+    halves a caret split writes (ADR 0014). A span wholly on one side stays with that
+    piece (moved to the second piece's start when it is on the right); a span across
+    the cut becomes two, one per piece. Characters lost to the trim are dropped from
+    the spans, and a span left with none is gone. Offsets are code points.
+    """
+    first_length = len(text[:offset].rstrip())
+    right = text[offset:]
+    second_start = offset + len(right) - len(right.lstrip())
+    second_length = len(right.lstrip())
+    first: list[dict] = []
+    second: list[dict] = []
+    for span in spans:
+        start = int(span["offset"])
+        end = start + int(span["length"])
+        if (piece := _clipped(span["tag_id"], start, end, 0, first_length)) is not None:
+            first.append(piece)
+        if (piece := _clipped(span["tag_id"], start, end, second_start, second_length)) is not None:
+            second.append(piece)
+    return _normalized(first), _normalized(second)
+
+
+def join_text_tags(pieces: Iterable[tuple[str, Iterable[Mapping]]]) -> list[dict]:
+    """Spans of texts joined as ``" ".join(text.strip() for text in texts)``.
+
+    Each piece's spans move by that piece's start in the joined text (the single
+    spaces included) less the whitespace its strip removed; characters lost to the
+    strip are dropped from the spans. Offsets are code points.
+    """
+    joined: list[dict] = []
+    position = 0
+    for text, spans in pieces:
+        stripped = text.strip()
+        lead = len(text) - len(text.lstrip())
+        for span in spans:
+            start = int(span["offset"])
+            end = start + int(span["length"])
+            piece = _clipped(span["tag_id"], start, end, lead, len(stripped))
+            if piece is not None:
+                piece["offset"] += position
+                joined.append(piece)
+        position += len(stripped) + 1
+    return _normalized(joined)
+
+
 def validate_text_tags(
     text: str, spans: Iterable[Mapping], allowed_tag_ids: Iterable[UUID | str]
 ) -> list[dict]:

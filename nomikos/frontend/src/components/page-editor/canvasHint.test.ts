@@ -79,7 +79,7 @@ describe("canvasHintFor", () => {
     [
       "nothing selected",
       {},
-      "Drag to pan · scroll to zoom · Page Up/Down for pages · select a segment to edit it",
+      "Drag to pan · Shift+drag to box select · scroll to zoom · Page Up/Down for pages",
     ],
     [
       "a selected vertex",

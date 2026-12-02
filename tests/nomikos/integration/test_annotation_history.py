@@ -92,6 +92,8 @@ def test_member_can_create_and_list_compact_history_snapshots(
             "approved_text": "alpha",
             "segmentation_run_id": None,
             "run_external_id": None,
+            "model_rows": [],
+            "paired_text_line_ids": [],
         },
         {
             "id": line_ids[1],
@@ -107,6 +109,8 @@ def test_member_can_create_and_list_compact_history_snapshots(
             "approved_text": None,
             "segmentation_run_id": None,
             "run_external_id": None,
+            "model_rows": [],
+            "paired_text_line_ids": [],
         },
     ]
     assert "image_key" not in snapshot["state"]
