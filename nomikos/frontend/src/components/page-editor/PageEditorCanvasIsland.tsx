@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type KeyboardEvent } from "react";
 
+import { CutIcon } from "./EditorIcons";
 import { PAGE_EDITOR_SHORTCUTS } from "./pageEditorShortcuts";
 
 /**
@@ -16,15 +17,17 @@ import { PAGE_EDITOR_SHORTCUTS } from "./pageEditorShortcuts";
  * over one canvas is one too many.
  */
 
-export type CanvasTool = "none" | "rectangle" | "polygon" | "region";
+export type CanvasTool = "none" | "rectangle" | "polygon" | "region" | "cut";
 
-/** The tools that draw: two kinds of Segment and a region (ADR 0011). */
+/** The tools that draw: two kinds of Segment, a region (ADR 0011), a cut. */
 export type DrawTool = Exclude<CanvasTool, "none">;
 
 type PageEditorCanvasIslandProps = {
   tool: CanvasTool;
   onSelectTool: () => void;
   onPickDrawMode: (mode: DrawTool) => void;
+  /** Exactly one segment selected: the Cut tool has something to cut. */
+  canCut?: boolean;
   canDelete: boolean;
   onDeleteSelected: () => void;
   zoomPercent: number;
@@ -46,14 +49,16 @@ function toolClass(active: boolean): string {
  * canvas would put the page image eight presses away for anyone working from
  * the keyboard.
  */
-const ISLAND_BUTTON_COUNT = 9;
-/** The one button that can be disabled, and so the one that can lose focus. */
-const DELETE_BUTTON_INDEX = 4;
+const ISLAND_BUTTON_COUNT = 10;
+/** The buttons that can be disabled, and so the ones that can lose focus. */
+const CUT_BUTTON_INDEX = 4;
+const DELETE_BUTTON_INDEX = 5;
 
 export function PageEditorCanvasIsland({
   tool,
   onSelectTool,
   onPickDrawMode,
+  canCut = false,
   canDelete,
   onDeleteSelected,
   zoomPercent,
@@ -67,8 +72,10 @@ export function PageEditorCanvasIsland({
   const [focusIndex, setFocusIndex] = useState(0);
 
   const isFocusable = useCallback(
-    (index: number) => index !== DELETE_BUTTON_INDEX || canDelete,
-    [canDelete],
+    (index: number) =>
+      (index !== DELETE_BUTTON_INDEX || canDelete) &&
+      (index !== CUT_BUTTON_INDEX || canCut || tool === "cut"),
+    [canDelete, canCut, tool],
   );
   // Delete greys out with nothing selected. Were the tab stop left sitting on
   // it the island would have no reachable stop at all, so it falls back to
@@ -209,6 +216,21 @@ export function PageEditorCanvasIsland({
       <button
         type="button"
         {...rove(4)}
+        className={toolClass(tool === "cut")}
+        aria-pressed={tool === "cut"}
+        disabled={!canCut && tool !== "cut"}
+        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.CUT}
+        aria-label={`Cut segment in two (${PAGE_EDITOR_SHORTCUTS.CUT})`}
+        title={`Cut segment in two (${PAGE_EDITOR_SHORTCUTS.CUT}): drag a line across the selected segment, Esc cancels. In text, ${PAGE_EDITOR_SHORTCUTS.SPLIT} splits at the caret.`}
+        onClick={() => onPickDrawMode("cut")}
+      >
+        <CutIcon />
+        <span className="pe-island__label">Cut</span>
+      </button>
+
+      <button
+        type="button"
+        {...rove(5)}
         className="pe-island__btn"
         disabled={!canDelete}
         aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.DELETE}
@@ -233,7 +255,7 @@ export function PageEditorCanvasIsland({
 
       <button
         type="button"
-        {...rove(5)}
+        {...rove(6)}
         className="pe-island__btn pe-island__btn--icon"
         onClick={onZoomOut}
         aria-label="Zoom out"
@@ -252,7 +274,7 @@ export function PageEditorCanvasIsland({
       </button>
       <button
         type="button"
-        {...rove(6)}
+        {...rove(7)}
         className="pe-island__zoom"
         onClick={onResetZoom}
         aria-label={`Zoom ${zoomPercent}%. Reset to 100%`}
@@ -262,7 +284,7 @@ export function PageEditorCanvasIsland({
       </button>
       <button
         type="button"
-        {...rove(7)}
+        {...rove(8)}
         className="pe-island__btn pe-island__btn--icon"
         onClick={onZoomIn}
         aria-label="Zoom in"
@@ -281,7 +303,7 @@ export function PageEditorCanvasIsland({
       </button>
       <button
         type="button"
-        {...rove(8)}
+        {...rove(9)}
         className="pe-island__btn pe-island__btn--icon"
         onClick={onFitToView}
         aria-label="Fit page to view"

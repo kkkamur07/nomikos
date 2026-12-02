@@ -7,3 +7,6 @@ export { usePairingState } from "./usePairingState";
 export { useSegmentHealth } from "./useSegmentHealth";
 export { useRegions } from "./useRegions";
 export { useSegmentMerge } from "./useSegmentMerge";
+export { useSegmentSplit } from "./useSegmentSplit";
+export { useSegmentGroupDelete } from "./useSegmentGroupDelete";
+export { useSegmentEdits } from "./useSegmentEdits";

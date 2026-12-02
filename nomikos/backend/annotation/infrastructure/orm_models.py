@@ -12,6 +12,15 @@ from typing_extensions import TypedDict
 from infrastructure.db import Base
 
 
+class SnapshotModelRow(TypedDict):
+    """One model-layer transcription of a line, as a snapshot keeps it."""
+
+    transcription_id: str
+    text: str
+    confidence: float | None
+    character_confidences: list[float] | None
+
+
 class SnapshotLineState(TypedDict):
     """One line as stored in a history snapshot's ``lines`` list."""
 
@@ -30,12 +39,18 @@ class SnapshotLineState(TypedDict):
     # recorded, like the geometry keys above.
     segmentation_run_id: NotRequired[str | None]
     run_external_id: NotRequired[str | None]
+    # Model-layer rows and the page-text lines paired here (ADR 0014). Absent from
+    # older snapshots, which then restore ground truth only, as before.
+    model_rows: NotRequired[list[SnapshotModelRow]]
+    paired_text_line_ids: NotRequired[list[str]]
 
 
 class SnapshotState(TypedDict):
     """The restorable page state stored on a history snapshot row."""
 
     lines: list[SnapshotLineState]
+    # "undo" for the editor's undo points; absent on manual snapshots.
+    purpose: NotRequired[str]
 
 
 class AnnotationHistorySnapshot(Base):

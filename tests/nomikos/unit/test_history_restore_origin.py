@@ -73,12 +73,19 @@ def test_a_snapshot_records_the_lines_origin() -> None:
 async def test_a_restore_hands_the_origin_back_on_the_trusted_path() -> None:
     run_id = uuid.uuid4()
     service = AnnotationHistoryService(documents=_Documents(), document_service=_DocumentService())
-    with_origin = service._line_state(_line(run_id, "l1"))
+    # Model rows and pairings are restored in a second step against the database;
+    # this test is about the origin columns only, so it leaves those keys out.
+    with_origin = {
+        key: value
+        for key, value in service._line_state(_line(run_id, "l1")).items()
+        if key not in {"model_rows", "paired_text_line_ids"}
+    }
     # A snapshot taken before runs were recorded has no origin keys at all.
     legacy = {
         key: value
         for key, value in service._line_state(_line(None, None)).items()
-        if key not in {"segmentation_run_id", "run_external_id"}
+        if key
+        not in {"segmentation_run_id", "run_external_id", "model_rows", "paired_text_line_ids"}
     }
     part_id = uuid.uuid4()
     snapshot = SimpleNamespace(part_id=part_id, state={"lines": [with_origin, legacy]})

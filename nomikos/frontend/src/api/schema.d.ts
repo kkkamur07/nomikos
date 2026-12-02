@@ -1156,10 +1156,16 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List History Snapshots */
+    /**
+     * List History Snapshots
+     * @description The part's snapshots of one purpose, newest first; manual unless asked.
+     */
     get: operations["list_history_snapshots_projects__project_id__documents__document_id__parts__part_id__history_get"];
     put?: never;
-    /** Create History Snapshot */
+    /**
+     * Create History Snapshot
+     * @description Save the page; ``purpose=undo`` is the editor's undo point, pruned apart from manual ones.
+     */
     post: operations["create_history_snapshot_projects__project_id__documents__document_id__parts__part_id__history_post"];
     delete?: never;
     options?: never;
@@ -1237,6 +1243,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/bulk-delete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Bulk Delete Part Lines
+     * @description Delete several of this part's lines at once, or none if any id is not on it.
+     */
+    post: operations["bulk_delete_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_bulk_delete_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/merge": {
     parameters: {
       query?: never;
@@ -1250,12 +1276,31 @@ export interface paths {
      * Merge Part Lines
      * @description Fold two or more of this part's lines into one, and answer with the whole list.
      *
-     *     The whole list, rather than the merged row, because the merge renumbers the
-     *     rows below it: the editor already reloads this shape after a history restore
-     *     and after every segment-health fix, so a client can replace its state rather
-     *     than reconcile a partial answer against orders it cannot recompute.
+     *     The outline is the union of the pieces and every text layer is joined onto
+     *     the surviving row (ADR 0014). The whole list, because the merge renumbers
+     *     the rows below it.
      */
     post: operations["merge_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_merge_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/split": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Split Part Line
+     * @description Cut one line in two at a text offset or along a drawn stroke (ADR 0014).
+     */
+    post: operations["split_part_line_projects__project_id__documents__document_id__parts__part_id__lines_split_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -3075,55 +3120,31 @@ export interface components {
       points: number[][];
     };
     /**
+     * LineCutRequest
+     * @description Cut along the straight line through two points drawn on the canvas.
+     */
+    LineCutRequest: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "line";
+      /**
+       * Points
+       * @description The stroke's two endpoints, in page coordinates
+       */
+      points: number[][];
+    };
+    /**
      * LineGeometryKind
      * @enum {string}
      */
     LineGeometryKind: "polygon" | "rectangle";
     /**
-     * LineMergeConflictDetail
-     * @description The 409 body, which has to name the lines so the client can offer a choice.
-     */
-    LineMergeConflictDetail: {
-      /**
-       * Code
-       * @description Stable machine-readable error code
-       */
-      code: string;
-      /**
-       * Line Ids
-       * @description The selected lines that carry transcribed text or a pairing
-       */
-      line_ids?: string[];
-      /**
-       * Message
-       * @description Allowlisted user-safe error message
-       */
-      message: string;
-      /**
-       * Ref
-       * @description Correlation id for support / log lookup
-       */
-      ref?: string | null;
-      /**
-       * Summary
-       * @description Short user-safe cause of a server error. In production an allowlisted reason plus the root exception type, e.g. `database schema out of date (UndefinedColumnError)`, never the exception text; elsewhere a redacted first line. Never carries SQL, parameters, credentials, paths or tracebacks
-       */
-      summary?: string | null;
-    };
-    /** LineMergeConflictResponse */
-    LineMergeConflictResponse: {
-      error: components["schemas"]["LineMergeConflictDetail"];
-    };
-    /**
      * LineMergeRequest
      * @description Merge the lines a human picked on the canvas, not a pair a detector offered.
      */
     LineMergeRequest: {
-      /**
-       * Keep Text From
-       * @description Which line's text and pairing to keep. Required only after a 409, and only ever one of the ids the 409 listed.
-       */
-      keep_text_from?: string | null;
       /**
        * Line Ids
        * @description Two or more lines of this part, in any order
@@ -3204,6 +3225,18 @@ export interface components {
      * @enum {string}
      */
     LineSource: "manual" | "kraken" | "model";
+    /** LineSplitRequest */
+    LineSplitRequest: {
+      /** Cut */
+      cut:
+        | components["schemas"]["TextOffsetCutRequest"]
+        | components["schemas"]["LineCutRequest"];
+      /**
+       * Line Id
+       * Format: uuid
+       */
+      line_id: string;
+    };
     /** LineTranscriptionPatchRequest */
     LineTranscriptionPatchRequest: {
       /** Previous Text */
@@ -3264,6 +3297,14 @@ export interface components {
       source_metadata?: {
         [key: string]: unknown;
       } | null;
+    };
+    /** LinesBulkDeleteRequest */
+    LinesBulkDeleteRequest: {
+      /**
+       * Line Ids
+       * @description Distinct lines of this part
+       */
+      line_ids: string[];
     };
     /** LinesReplaceRequest */
     LinesReplaceRequest: {
@@ -4139,8 +4180,12 @@ export interface components {
       kraken_ceiling: unknown;
       /** Mask */
       mask?: unknown;
+      /** Model Rows */
+      model_rows?: components["schemas"]["SnapshotModelRow"][];
       /** Order */
       order: number;
+      /** Paired Text Line Ids */
+      paired_text_line_ids?: string[];
       /** Points */
       points: unknown;
       /** Run External Id */
@@ -4153,12 +4198,28 @@ export interface components {
       source_metadata: unknown;
     };
     /**
+     * SnapshotModelRow
+     * @description One model-layer transcription of a line, as a snapshot keeps it.
+     */
+    SnapshotModelRow: {
+      /** Character Confidences */
+      character_confidences: number[] | null;
+      /** Confidence */
+      confidence: number | null;
+      /** Text */
+      text: string;
+      /** Transcription Id */
+      transcription_id: string;
+    };
+    /**
      * SnapshotState
      * @description The restorable page state stored on a history snapshot row.
      */
     SnapshotState: {
       /** Lines */
       lines: components["schemas"]["SnapshotLineState"][];
+      /** Purpose */
+      purpose?: string;
     };
     /** TableStats */
     TableStats: {
@@ -4178,6 +4239,27 @@ export interface components {
       total_bytes: number;
       /** Updates */
       updates: number;
+    };
+    /**
+     * TextOffsetCutRequest
+     * @description Cut where a caret placed in the line's text falls along the line.
+     */
+    TextOffsetCutRequest: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      kind: "text_offset";
+      /**
+       * Offset
+       * @description Characters of the text before the cut
+       */
+      offset: number;
+      /**
+       * Text
+       * @description The text the offset counts in; defaults to the line's ground truth
+       */
+      text?: string | null;
     };
     /** TokenResponse */
     TokenResponse: {
@@ -9979,7 +10061,9 @@ export interface operations {
   };
   list_history_snapshots_projects__project_id__documents__document_id__parts__part_id__history_get: {
     parameters: {
-      query?: never;
+      query?: {
+        purpose?: "manual" | "undo";
+      };
       header?: never;
       path: {
         project_id: string;
@@ -10066,7 +10150,9 @@ export interface operations {
   };
   create_history_snapshot_projects__project_id__documents__document_id__parts__part_id__history_post: {
     parameters: {
-      query?: never;
+      query?: {
+        purpose?: "manual" | "undo";
+      };
       header?: never;
       path: {
         project_id: string;
@@ -10686,6 +10772,97 @@ export interface operations {
       };
     };
   };
+  bulk_delete_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_bulk_delete_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        document_id: string;
+        part_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LinesBulkDeleteRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineResponse"][];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
   merge_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_merge_post: {
     parameters: {
       query?: never;
@@ -10739,13 +10916,104 @@ export interface operations {
           "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
-      /** @description Several selected lines carry text or a pairing */
+      /** @description Conflict with current state */
       409: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["LineMergeConflictResponse"];
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  split_part_line_projects__project_id__documents__document_id__parts__part_id__lines_split_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        document_id: string;
+        part_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LineSplitRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineResponse"][];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
         };
       };
       /** @description Validation error */

@@ -11,26 +11,19 @@ the server decides nothing about *whether* to merge and everything about *how*.
 What is kept from the segment-health path, because these are the parts that
 make a destructive edit safe:
 
-**The server computes the geometry.** The request carries ids and one optional
-choice, never a polygon, so a tab open since before somebody else edited the
-page cannot write an outline measured against a page that no longer exists.
+**The server computes the geometry.** The request carries ids only, never a
+polygon, so a tab open since before somebody else edited the page cannot write
+an outline measured against a page that no longer exists. The outline is the
+union of the pieces, gaps bridged (``line_shapes.union_polygon_group``).
 
 **The part is locked before anything is read.** Every other writer of a part's
 lines takes the same row first (see ``DocumentRepository.lock_part``), so a
 re-segment or a line edit landing between the read and the commit waits instead
 of interleaving.
 
-**Nothing that carries human work is destroyed without being asked.** Here that
-rule is stricter than a refusal: the line carrying the work is the one that
-survives, keeping its id and therefore its transcriptions and its pairing. Only
-when more than one of the selection carries work is there a real choice to make,
-and then the caller is asked rather than guessed at.
-
-"Human work" is ground-truth text or a pairing, not any text at all. A page that
-has been through OCR has machine text on every line, so treating that as work
-would make every merge a conflict. The machine text on the lines that do not
-survive goes with them, which is the point: a prediction measured against a
-polygon that no longer exists is not worth keeping.
+**No text is discarded** (ADR 0014). The survivor keeps its id, so its pairing
+and its rows; every layer's text on the selected lines is joined onto it in
+reading order. There is therefore nothing to ask the caller, and no 409.
 """
 
 from __future__ import annotations
@@ -39,10 +32,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.annotation.application import line_work, segment_health
+from backend.annotation.application import line_text, segment_health
 from backend.annotation.application.line_geometry import geometry_points
-from backend.core.exceptions import ConflictError, NotFoundError, ValidationError
+from backend.annotation.application.line_shapes import union_polygon_group
+from backend.core.exceptions import NotFoundError, ValidationError
 from backend.document.application.document_service import DocumentService
+from backend.document.application.ground_truth import GroundTruthText
 from backend.document.application.reading_order import block_ranks, renumber
 from backend.document.infrastructure.document_repository import DocumentRepository
 from backend.document.infrastructure.orm_models import DocumentPart, Line
@@ -54,29 +49,16 @@ from backend.users.infrastructure.orm_models import User
 MAX_MERGE_LINES = 20
 
 
-class LineMergeTextConflict(ConflictError):
-    """More than one of the chosen lines carries work, so the caller must choose.
-
-    Carries the ids rather than only a sentence, because the client has to show
-    the reviewer what each of them says before they can answer.
-    """
-
-    def __init__(self, line_ids: list[UUID]) -> None:
-        self.line_ids = line_ids
-        super().__init__(
-            "More than one of the selected lines carries transcribed text or a pairing. "
-            "Name the one to keep with keep_text_from, or merge them in smaller steps."
-        )
-
-
 class LineMergeService:
     def __init__(
         self,
         documents: DocumentRepository | None = None,
         document_service: DocumentService | None = None,
+        ground_truth: GroundTruthText | None = None,
     ) -> None:
         self._documents = documents or DocumentRepository()
         self._document_service = document_service or DocumentService(documents=self._documents)
+        self._ground_truth = ground_truth or GroundTruthText(documents=self._documents)
 
     async def merge_lines(
         self,
@@ -86,10 +68,9 @@ class LineMergeService:
         document_id: UUID,
         part_id: UUID,
         line_ids: list[UUID],
-        keep_text_from: UUID | None = None,
     ) -> list[Line]:
         """Fold every named line into one, and answer with the part's whole list."""
-        self._check_request(line_ids, keep_text_from)
+        self._check_request(line_ids)
         # Access first, lock second: locking first would let any signed-in caller
         # hold a row on a part they cannot read just by naming its id.
         await self._require_part(session, user, project_id, document_id, part_id)
@@ -107,10 +88,11 @@ class LineMergeService:
         # Reading order, taken from the list the repository already sorted, so
         # "the first" means the same thing here as it does on the canvas.
         selected = [line for line in lines if line.id in chosen]
-        survivor = self._survivor(selected, paired_ids, keep_text_from)
+        survivor = self._survivor(selected, paired_ids)
         removed = [line for line in selected if line.id != survivor.id]
 
-        survivor.points = segment_health.merge_polygon_group(
+        await line_text.join_onto(session, self._ground_truth, survivor, selected)
+        survivor.points = union_polygon_group(
             [[list(point) for point in (line.points or [])] for line in selected]
         )
         survivor.baseline = {
@@ -149,7 +131,7 @@ class LineMergeService:
     # -- internals -------------------------------------------------------
 
     @staticmethod
-    def _check_request(line_ids: list[UUID], keep_text_from: UUID | None) -> None:
+    def _check_request(line_ids: list[UUID]) -> None:
         """The guards that need no database, so a bad request costs no lock."""
         if len(line_ids) < 2:
             raise ValidationError("Merging needs at least two lines")
@@ -157,27 +139,20 @@ class LineMergeService:
             raise ValidationError("Line ids must be distinct")
         if len(line_ids) > MAX_MERGE_LINES:
             raise ValidationError(f"Cannot merge more than {MAX_MERGE_LINES} lines at once")
-        if keep_text_from is not None and keep_text_from not in set(line_ids):
-            raise ValidationError("keep_text_from must be one of the lines being merged")
 
     @staticmethod
-    def _survivor(selected: list[Line], paired_ids: set[UUID], keep_text_from: UUID | None) -> Line:
-        """Which row keeps its id, and therefore its text and its pairing."""
-        worked = [line for line in selected if line_work.is_paired(line, paired_ids)]
-        if keep_text_from is not None:
-            keeper = next(line for line in selected if line.id == keep_text_from)
-            if worked and keeper not in worked:
-                # Honouring this would delete every line that does carry work and
-                # keep the one that does not: the exact loss the 409 exists to stop.
-                raise ValidationError(
-                    "keep_text_from must name a line that carries transcribed text or a pairing"
-                )
-            return keeper
-        if len(worked) > 1:
-            raise LineMergeTextConflict([line.id for line in worked])
-        if worked:
-            return worked[0]
-        return selected[0]
+    def _survivor(selected: list[Line], paired_ids: set[UUID]) -> Line:
+        """Which row keeps its id: the first paired, else the first with ground truth.
+
+        A pairing lives on the row id, so the paired line has to be the one that
+        stays or the pairing is released. Text needs no such care: it is joined
+        onto whichever row survives.
+        """
+        paired = next((line for line in selected if line.id in paired_ids), None)
+        if paired is not None:
+            return paired
+        written = next((line for line in selected if line_text.ground_truth_text(line)), None)
+        return written or selected[0]
 
     @staticmethod
     def _renumber(
@@ -231,4 +206,4 @@ class LineMergeService:
         return part
 
 
-__all__ = ["MAX_MERGE_LINES", "LineMergeService", "LineMergeTextConflict"]
+__all__ = ["MAX_MERGE_LINES", "LineMergeService"]

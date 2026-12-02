@@ -16,6 +16,8 @@ import {
   type DrawTool,
 } from "./PageEditorCanvasIsland";
 import { PageEditorMergeBar } from "./PageEditorMergeBar";
+import { useCanvasDragGesture } from "./useCanvasDragGesture";
+import { useShiftHeld } from "./useShiftHeld";
 import { useSmoothWheelZoom } from "./useSmoothWheelZoom";
 import { useSpacePan } from "./useSpacePan";
 import { useStableCallback } from "./useStableCallback";
@@ -74,12 +76,23 @@ type PageEditorCanvasProps = Omit<
   | "onDraftPolygonCursor"
   | "onSelectVertex"
   | "panOverride"
+  | "dragGesture"
+  | "onDragStart"
+  | "onDragMove"
 > & {
   /** Tool controls for the on-canvas island. */
   onSelectTool: () => void;
   onPickDrawMode: (mode: DrawTool) => void;
   /** The Region tool is armed: the rectangle drag draws a region, not a Segment. */
   drawingRegion?: boolean;
+  /** Exactly one segment is selected, so the Cut tool has something to cut. */
+  canCut?: boolean;
+  /** A cut line dragged across the selected segment, in page coordinates. */
+  onCutDrawn?: (points: [LinePoint, LinePoint]) => void;
+  /** Shift+drag box over segments: every one it touched, to add to the group. */
+  onBoxSelectSegments?: (lineIds: string[]) => void;
+  /** Shift+drag box inside the selected segment: the vertices it caught. */
+  onBoxSelectVertices?: (indices: number[]) => void;
   canDelete: boolean;
   onDeleteSelected: () => void;
   /** Merge bar, shown only while two or more segments are picked. */
@@ -116,6 +129,7 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
     drawingRectangle: drawingSegmentRectangle,
     drawingRegion = false,
     drawingPolygon,
+    drawingCut = false,
     settings,
     segmentVertexEditEnabled,
     viewportRef,
@@ -127,6 +141,7 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
   const drawingRectangle = drawingSegmentRectangle || drawingRegion;
   const [zoomLevel, setZoomLevel] = useState(1);
   const spaceHeld = useSpacePan();
+  const shiftHeld = useShiftHeld();
   const { transforming, markTransforming } = useZoomLayerHint();
   const [draftEnd, setDraftEnd] = useState<LinePoint | null>(null);
   const [draftPolygonCursor, setDraftPolygonCursor] =
@@ -137,7 +152,7 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
   const panMovedRef = useRef(false);
   const canvasWidth = imageWidth;
   const canvasHeight = imageHeight;
-  const isDrawing = drawingRectangle || drawingPolygon;
+  const isDrawing = drawingRectangle || drawingPolygon || drawingCut;
   const vertex = useVertexEdit({
     lines,
     selectedSegmentId,
@@ -146,6 +161,23 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
     commitSignal: props.commitSignal,
     onSelectedVertexChange: props.onSelectedVertexChange,
     onSegmentPointsChange: props.onSegmentPointsChange,
+  });
+
+  const selectToolActive = !isDrawing;
+  const drag = useCanvasDragGesture({
+    zoomLevel,
+    panOverride: spaceHeld,
+    selectToolActive,
+    drawingCut,
+    cutSegmentId: props.canCut ? selectedSegmentId : null,
+    vertexBoxPoints:
+      segmentVertexEditEnabled && props.selectedSegmentIds.length === 0
+        ? vertex.vertexEditPoints
+        : null,
+    lines,
+    onCut: (points) => props.onCutDrawn?.(points),
+    onBoxSegments: (ids) => props.onBoxSelectSegments?.(ids),
+    onBoxVertices: (indices) => props.onBoxSelectVertices?.(indices),
   });
 
   // The memoised surface only skips a render when every callback it gets
@@ -270,12 +302,14 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
       // below turns it into a drag.
       onPointerDownCapture={() => {
         panMovedRef.current = false;
+        drag.swallowClickRef.current = false;
       }}
       // A drag that panned the page ends in a click on whatever is under the
       // pointer; swallow it so releasing over a segment does not select it.
       onClickCapture={(event) => {
-        if (!panMovedRef.current) return;
+        if (!panMovedRef.current && !drag.swallowClickRef.current) return;
         panMovedRef.current = false;
+        drag.swallowClickRef.current = false;
         event.stopPropagation();
       }}
     >
@@ -299,8 +333,11 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
           // A held Space outranks the drawing lockout: that is the whole point
           // of the override. Vertex dragging still wins over both, or the page
           // would slide while a handle is being moved.
+          // Shift with the Select tool is a box drag, so the left button is
+          // the box's before the press reaches the pan library.
           disabled:
-            (isDrawing && !spaceHeld) ||
+            ((isDrawing || (shiftHeld && selectToolActive)) && !spaceHeld) ||
+            drag.gesture !== null ||
             vertex.isVertexInteracting ||
             vertex.vertexInteractingRef.current,
           velocityDisabled: false,
@@ -380,8 +417,11 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
                     ? "rectangle"
                     : drawingPolygon
                       ? "polygon"
-                      : "none"
+                      : drawingCut
+                        ? "cut"
+                        : "none"
               }
+              canCut={Boolean(props.canCut)}
               onSelectTool={props.onSelectTool}
               onPickDrawMode={props.onPickDrawMode}
               canDelete={props.canDelete}
@@ -423,6 +463,10 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
                 onHoverSegment={onHoverSegment}
                 drawingRectangle={drawingRectangle}
                 drawingPolygon={drawingPolygon}
+                drawingCut={drawingCut}
+                dragGesture={drag.gesture}
+                onDragStart={drag.start}
+                onDragMove={drag.move}
                 draftStart={props.draftStart}
                 draftEnd={draftEnd}
                 draftPolygon={props.draftPolygon}
@@ -446,6 +490,7 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
                 draggedVertexIndex={vertex.draggedVertexIndex}
                 pendingVertexIndex={vertex.pendingVertexIndex}
                 selectedVertexIndex={props.selectedVertexIndex}
+                selectedVertexIndices={props.selectedVertexIndices}
                 onSelectVertex={vertex.selectVertex}
                 onVertexPointerDown={vertex.onVertexPointerDown}
                 onVertexPointerMove={vertex.onVertexPointerMove}

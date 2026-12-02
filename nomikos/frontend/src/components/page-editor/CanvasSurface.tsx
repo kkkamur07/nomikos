@@ -22,6 +22,7 @@ import {
 } from "./canvasGeometry";
 import {
   BaselineLayer,
+  DragOverlay,
   DraftPolygonLayer,
   RegionLayer,
   SegmentShape,
@@ -31,6 +32,7 @@ import {
 import type { PageEditorCanvasSettings } from "./pageEditorSettings";
 import { isAdditiveClick } from "./segmentSelection";
 import { segmentNumbersById, segmentsInNumberOrder } from "./segmentNumbering";
+import type { DragGesture } from "./useCanvasDragGesture";
 import { useStableCallback } from "./useStableCallback";
 
 export type CanvasSurfaceProps = {
@@ -48,6 +50,16 @@ export type CanvasSurfaceProps = {
   onHoverSegment?: (lineId: string | null) => void;
   drawingRectangle: boolean;
   drawingPolygon: boolean;
+  /** The Cut tool is armed: segment clicks are swallowed, the drag cuts. */
+  drawingCut?: boolean;
+  /** A canvas-owned drag in progress (box select or cut), for drawing. */
+  dragGesture?: DragGesture | null;
+  /** A press the canvas may own; true when it started a drag. */
+  onDragStart?: (
+    point: LinePoint,
+    event: { button: number; shiftKey: boolean },
+  ) => boolean;
+  onDragMove?: (point: LinePoint) => void;
   draftStart: LinePoint | null;
   draftEnd: LinePoint | null;
   draftPolygon: LinePoint[];
@@ -78,6 +90,7 @@ export type CanvasSurfaceProps = {
   draggedVertexIndex: number | null;
   pendingVertexIndex: number | null;
   selectedVertexIndex: number | null;
+  selectedVertexIndices?: readonly number[];
   onVertexPointerDown: (
     vertexIndex: number,
     event: PointerEvent<SVGCircleElement>,
@@ -165,12 +178,15 @@ function surfaceCursor(
     | "panOverride"
     | "drawingRectangle"
     | "drawingPolygon"
+    | "drawingCut"
     | "segmentVertexEditEnabled"
   >,
   vertexInteracting: boolean,
 ): string {
   if (props.panOverride) return "grab";
-  if (props.drawingRectangle || props.drawingPolygon) return "crosshair";
+  if (props.drawingRectangle || props.drawingPolygon || props.drawingCut) {
+    return "crosshair";
+  }
   if (vertexInteracting) return "grabbing";
   return props.segmentVertexEditEnabled ? "default" : "grab";
 }
@@ -208,12 +224,26 @@ function useDrawingHandlers(
   const drawsPolygon = !panOverride && drawingPolygon;
   return {
     onPointerDown: (event: PointerEvent<SVGSVGElement>) => {
-      if (!drawsRectangle) return;
+      if (drawsRectangle) {
+        event.stopPropagation();
+        props.onDraftStart(toPoint(event));
+        return;
+      }
+      if (panOverride || !props.onDragStart?.(toPoint(event), event)) return;
       event.stopPropagation();
-      props.onDraftStart(toPoint(event));
     },
     onPointerMove: (event: PointerEvent<SVGSVGElement>) => {
       if (panOverride) return;
+      if (props.dragGesture) {
+        event.stopPropagation();
+        // Captured only once it is a drag: a captured press would send its
+        // click to the canvas, and a Shift+click must still reach the segment.
+        if (props.dragGesture.moved) {
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+        }
+        props.onDragMove?.(toPoint(event));
+        return;
+      }
       if (drawingPolygon) props.onDraftPolygonCursor(toPoint(event));
       if (vertexInteracting) {
         event.stopPropagation();
@@ -348,6 +378,8 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
       event: MouseEvent<SVGPolygonElement>,
     ) => {
       event.stopPropagation();
+      // The Cut tool owns the press; the click it ends in selects nothing.
+      if (props.drawingCut) return;
       // A modified click is always about the group. Without this an additive
       // click on the segment already selected would insert a vertex instead of
       // dropping it back out of the group.
@@ -419,7 +451,11 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
           <RegionLayer
             blocks={props.layout.blocks}
             selectedRegionId={props.selectedRegionId ?? null}
-            selectable={!props.drawingRectangle && !props.drawingPolygon}
+            selectable={
+              !props.drawingRectangle &&
+              !props.drawingPolygon &&
+              !props.drawingCut
+            }
             panOverride={props.panOverride}
             canvasMax={canvasMax}
             stroke={scale.stroke}
@@ -472,11 +508,20 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
           />
         )}
         <DraftLayer props={props} scale={scale} />
+        {props.dragGesture?.moved && (
+          <DragOverlay
+            kind={props.dragGesture.kind}
+            start={props.dragGesture.start}
+            end={props.dragGesture.end}
+            stroke={scale.stroke}
+          />
+        )}
         {segmentVertexEditEnabled && selectedSegmentId && vertexEditPoints && (
           <VertexHandles
             segmentId={selectedSegmentId}
             vertexPoints={vertexEditPoints}
             selectedVertexIndex={props.selectedVertexIndex}
+            selectedVertexIndices={props.selectedVertexIndices}
             dragging={draggedVertexIndex !== null}
             stroke={scale.stroke}
             handleRadius={scale.handle}

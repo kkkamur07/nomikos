@@ -1,4 +1,5 @@
 import { PAGE_EDITOR_SHORTCUTS } from "./pageEditorShortcuts";
+import { MAX_MERGE_SEGMENTS } from "./segmentSelection";
 
 /**
  * The merge action, on screen only while a group is selected.
@@ -26,6 +27,10 @@ export function PageEditorMergeBar({
   onClear,
 }: PageEditorMergeBarProps) {
   if (count < 2) return null;
+  // A box can pick more than a merge takes; the group is still good for Delete.
+  const overCap = count > MAX_MERGE_SEGMENTS;
+  const shownError =
+    error ?? (overCap ? `Merge takes at most ${MAX_MERGE_SEGMENTS}` : null);
 
   return (
     <div className="pe-merge-bar" role="status" aria-live="polite">
@@ -34,7 +39,7 @@ export function PageEditorMergeBar({
         type="button"
         className="pe-merge-bar__btn pe-merge-bar__btn--primary"
         onClick={onMerge}
-        disabled={busy}
+        disabled={busy || overCap}
         aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.MERGE}
         title={`Merge the selected segments into one (${PAGE_EDITOR_SHORTCUTS.MERGE})`}
       >
@@ -43,7 +48,9 @@ export function PageEditorMergeBar({
       <button type="button" className="pe-merge-bar__btn" onClick={onClear}>
         Clear
       </button>
-      {error ? <span className="pe-merge-bar__error">{error}</span> : null}
+      {shownError ? (
+        <span className="pe-merge-bar__error">{shownError}</span>
+      ) : null}
     </div>
   );
 }

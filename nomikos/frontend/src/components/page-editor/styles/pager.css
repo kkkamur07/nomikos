@@ -108,11 +108,14 @@
   color: var(--red, #b40000);
 }
 
-/* One choice per conflicting segment, with its text on the same line as the
-   radio: the words are what is being chosen between, not the numbers. */
-.pe-merge-choice {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 4px 0;
+/* The one-step Undo after a merge, split or group delete, in the status bar. */
+.pe-status-undo {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
