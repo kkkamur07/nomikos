@@ -2,16 +2,26 @@
 
 The service's unit tests hand it a fake repository, so they prove which row it
 decides to keep and nothing about what the database then does with the rows it
-deletes. Three things can only be checked here: that a pairing pointing at a
-deleted line is released rather than raising a foreign key error, that a caller
-without access to the project is refused, and that ids from another page are a
-404 instead of a merge across pages.
+deletes. Checked here: that a pairing pointing at a deleted line is released
+rather than raising a foreign key error, that the joined text is what a reader
+gets back, that a caller without access to the project is refused, and that ids
+from another page are a 404 instead of a merge across pages.
 """
 
 from __future__ import annotations
 
+import uuid
+
+import pytest
 from fastapi.testclient import TestClient
 
+import infrastructure.models  # noqa: F401 - register all ORM mappers
+from backend.document.infrastructure.orm_models import (
+    LineTranscription,
+    Transcription,
+    TranscriptionKind,
+)
+from infrastructure.db import sync_system_session
 from tests.nomikos.integration.helpers import (  # noqa: F401
     assert_api_error,
     documents_url,
@@ -121,37 +131,108 @@ def test_the_line_carrying_the_pairing_survives_and_the_others_release_theirs(
     assert paired_to[1] == line_ids[1]
 
 
-def test_two_paired_lines_are_refused_with_both_ids_until_one_is_named(
+def test_two_paired_lines_merge_with_their_text_joined_and_no_conflict(
     client: TestClient, owner_headers: dict[str, str], owner_project: dict
 ) -> None:
+    """ADR 0014: no 409. The first paired line survives and carries both texts."""
     document_id, part_id, line_ids = _page(
         client, owner_headers, owner_project, name="Two paired page"
     )
     _pair(client, owner_headers, owner_project, document_id, part_id, line_ids[0], 0)
-    client.post(
+    second = client.post(
         f"{documents_url(owner_project['id'])}/{document_id}/parts/{part_id}/pairings",
         headers=owner_headers,
         json={"line_id": line_ids[1], "text_line_order": 1},
     )
+    assert second.status_code == 200, second.text
 
-    refused = client.post(
+    response = client.post(
+        _merge_url(owner_project, document_id, part_id),
+        headers=owner_headers,
+        json={"line_ids": [line_ids[1], line_ids[0]]},
+    )
+
+    assert response.status_code == 200, response.text
+    lines = response.json()
+    assert [line["id"] for line in lines] == [line_ids[0], line_ids[2]]
+    truth = [
+        row["text"]
+        for row in lines[0]["line_transcriptions"]
+        if row["transcription_kind"] == "ground_truth"
+    ]
+    assert truth == ["alpha beta"]
+    pairing = client.get(
+        f"{documents_url(owner_project['id'])}/{document_id}/parts/{part_id}/pairing",
+        headers=owner_headers,
+    )
+    paired_to = {
+        text_line["order"]: text_line["paired_line_id"]
+        for text_line in pairing.json()["text_lines"]
+    }
+    assert paired_to[0] == line_ids[0]
+    assert paired_to[1] is None
+
+
+def test_model_layers_are_joined_onto_the_survivor_with_their_scores(
+    client: TestClient, owner_headers: dict[str, str], owner_project: dict
+) -> None:
+    document_id, part_id, line_ids = _page(
+        client, owner_headers, owner_project, name="Model merge page"
+    )
+    with sync_system_session() as session:
+        layer = Transcription(
+            document_id=uuid.UUID(document_id), name="Model", kind=TranscriptionKind.model
+        )
+        session.add(layer)
+        session.flush()
+        for line_id, text, scores in (
+            (line_ids[0], "ab", [0.9, 0.8]),
+            (line_ids[1], "cd", [0.5, 0.6]),
+        ):
+            session.add(
+                LineTranscription(
+                    line_id=uuid.UUID(line_id),
+                    transcription_id=layer.id,
+                    text=text,
+                    confidence=sum(scores) / 2,
+                    character_confidences=scores,
+                )
+            )
+        session.commit()
+
+    response = client.post(
         _merge_url(owner_project, document_id, part_id),
         headers=owner_headers,
         json={"line_ids": [line_ids[0], line_ids[1]]},
     )
 
-    assert refused.status_code == 409, refused.text
-    error = refused.json()["error"]
-    assert error["code"] == "MERGE_TEXT_CONFLICT"
-    assert set(error["line_ids"]) == {line_ids[0], line_ids[1]}
+    assert response.status_code == 200, response.text
+    (row,) = response.json()[0]["line_transcriptions"]
+    assert row["text"] == "ab cd"
+    assert [entry["confidence"] for entry in row["character_confidences"]] == [
+        0.9,
+        0.8,
+        0.5,
+        0.5,
+        0.6,
+    ]
+    assert row["confidence"] == pytest.approx(0.7)
 
-    answered = client.post(
+
+def test_keep_text_from_is_no_longer_part_of_the_contract(
+    client: TestClient, owner_headers: dict[str, str], owner_project: dict
+) -> None:
+    """An old client's extra field is ignored, not obeyed."""
+    document_id, part_id, line_ids = _page(client, owner_headers, owner_project, name="Old client")
+
+    response = client.post(
         _merge_url(owner_project, document_id, part_id),
         headers=owner_headers,
         json={"line_ids": [line_ids[0], line_ids[1]], "keep_text_from": line_ids[1]},
     )
-    assert answered.status_code == 200, answered.text
-    assert [line["id"] for line in answered.json()] == [line_ids[1], line_ids[2]]
+
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["id"] == line_ids[0]
 
 
 def test_a_line_from_another_page_is_a_404_and_neither_page_changes(
