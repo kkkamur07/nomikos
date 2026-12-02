@@ -16,7 +16,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [
     { name = "Krrish Agarwalla", email = "krrish.agarwalla@campus.lmu.de" },
-    { name = "Astha Gupta" },
+    { name = "Astha Gupta", email = "astha.gupta@campus.lmu.de" },
 ]
 maintainers = [{ name = "Krrish Agarwalla", email = "krrishmof07@gmail.com" }]
 keywords = [
