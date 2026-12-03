@@ -30,6 +30,7 @@ import {
   type SegmentLook,
 } from "./CanvasLayers";
 import type { PageEditorCanvasSettings } from "./pageEditorSettings";
+import { takePress } from "./pressTaken";
 import { isAdditiveClick, translatePoints } from "./segmentSelection";
 import { segmentNumbersById, segmentsInNumberOrder } from "./segmentNumbering";
 import {
@@ -244,9 +245,7 @@ function useDrawingHandlers(
       };
       if (!props.onDragStart?.(toPoint(event), press)) return;
       event.stopPropagation();
-      // A cancelled pointerdown sends no mousedown, which is where the pan
-      // library would otherwise start dragging the page under this gesture.
-      event.preventDefault();
+      takePress(event);
     },
     onPointerMove: (event: PointerEvent<SVGSVGElement>) => {
       if (panOverride) return;
@@ -528,7 +527,6 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
               hovered={line.id === props.hoveredSegmentId}
               hoverStrokeWidth={hoverStrokeWidth}
               editable={selected && segmentVertexEditEnabled}
-              movable={(selected || grouped) && !segmentVertexEditEnabled}
               onClick={onSegmentClick}
               onDoubleClick={onSegmentDoubleClick}
               onActivate={props.onSelectSegment}
@@ -562,6 +560,7 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
             dragging={draggedVertexIndex !== null}
             stroke={scale.stroke}
             handleRadius={scale.handle}
+            panOverride={props.panOverride}
             onPointerDown={props.onVertexPointerDown}
             onClickVertex={props.onVertexClick}
             onSelectVertex={props.onSelectVertex}

@@ -104,18 +104,22 @@ function browserDrag(
   target: Element,
   from: [number, number],
   to: [number, number],
-  init: { shiftKey?: boolean } = {},
+  init: { shiftKey?: boolean; button?: number; space?: boolean } = {},
 ) {
-  const start = { button: 0, clientX: from[0], clientY: from[1], ...init };
-  const end = { button: 0, clientX: to[0], clientY: to[1], ...init };
-  if (init.shiftKey) fireEvent.keyDown(window, { key: "Shift" });
+  const { space = false, button = 0, shiftKey } = init;
+  const keys = shiftKey === undefined ? {} : { shiftKey };
+  const start = { button, clientX: from[0], clientY: from[1], ...keys };
+  const end = { button, clientX: to[0], clientY: to[1], ...keys };
+  if (space) fireEvent.keyDown(window, { key: " ", code: "Space" });
+  if (shiftKey) fireEvent.keyDown(window, { key: "Shift" });
   const mouse = fireEvent.pointerDown(target, start);
   if (mouse) fireEvent.mouseDown(target, start);
   fireEvent.pointerMove(canvas(), end);
   if (mouse) fireEvent.mouseMove(window, end);
   fireEvent.pointerUp(window, end);
   if (mouse) fireEvent.mouseUp(window, end);
-  if (init.shiftKey) fireEvent.keyUp(window, { key: "Shift" });
+  if (shiftKey) fireEvent.keyUp(window, { key: "Shift" });
+  if (space) fireEvent.keyUp(window, { key: " ", code: "Space" });
 }
 
 /** Where the page was last moved to, or null if it never moved. */
@@ -320,6 +324,77 @@ describe("PageEditorCanvas plain drag pans", () => {
 
     expect(onBoxSelectVertices).toHaveBeenCalledWith([1, 2], true);
     expect(lastPan(onTransformed)).toBeNull();
+  });
+});
+
+describe("PageEditorCanvas Space and middle drag pan from a selected item", () => {
+  function selectedBox() {
+    const onMoveSegments = vi.fn();
+    const onTransformed = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "C",
+          onMoveSegments,
+          onTransformed,
+        })}
+      />,
+    );
+    return { onMoveSegments, onTransformed };
+  }
+
+  function pickedPoint() {
+    const onSegmentPointsChange = vi.fn();
+    const onTransformed = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+          selectedVertexIndices: [1, 2],
+          onSegmentPointsChange,
+          onTransformed,
+        })}
+      />,
+    );
+    const handle = screen.getByRole("button", { name: /^Segment vertex 2/ });
+    return { handle, onSegmentPointsChange, onTransformed };
+  }
+
+  it("Space+drag on a selected box pans and does not move it", () => {
+    const { onMoveSegments, onTransformed } = selectedBox();
+
+    browserDrag(segmentShape("C"), [50, 210], [60, 240], { space: true });
+
+    expect(lastPan(onTransformed)).toEqual([10, 30]);
+    expect(onMoveSegments).not.toHaveBeenCalled();
+  });
+
+  it("a middle drag on a selected box pans and does not move it", () => {
+    const { onMoveSegments, onTransformed } = selectedBox();
+
+    browserDrag(segmentShape("C"), [50, 210], [60, 240], { button: 1 });
+
+    expect(lastPan(onTransformed)).toEqual([10, 30]);
+    expect(onMoveSegments).not.toHaveBeenCalled();
+  });
+
+  it("at point level Space+drag on a picked point pans and does not move it", () => {
+    const { handle, onSegmentPointsChange, onTransformed } = pickedPoint();
+
+    browserDrag(handle, [90, 10], [70, 40], { space: true });
+
+    expect(lastPan(onTransformed)).toEqual([-20, 30]);
+    expect(onSegmentPointsChange).not.toHaveBeenCalled();
+  });
+
+  it("at point level a middle drag on a picked point pans and does not move it", () => {
+    const { handle, onSegmentPointsChange, onTransformed } = pickedPoint();
+
+    browserDrag(handle, [90, 10], [70, 40], { button: 1 });
+
+    expect(lastPan(onTransformed)).toEqual([-20, 30]);
+    expect(onSegmentPointsChange).not.toHaveBeenCalled();
   });
 });
 

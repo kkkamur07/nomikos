@@ -19,6 +19,7 @@ import { PageEditorMergeBar } from "./PageEditorMergeBar";
 import { useCanvasDragGesture } from "./useCanvasDragGesture";
 import { useSmoothWheelZoom } from "./useSmoothWheelZoom";
 import { useShiftHeld } from "./useShiftHeld";
+import { PRESS_TAKEN_CLASS } from "./pressTaken";
 import { useSpacePan } from "./useSpacePan";
 import { useStableCallback } from "./useStableCallback";
 import { useVertexEdit } from "./useVertexEdit";
@@ -382,20 +383,18 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
           wheelPanning: false,
           // A plain left drag pans, from empty space or from a box that is
           // not selected: a page is nearly all boxes. Shift+drag (above) and
-          // a press on a selected item (excluded below) are the canvas's.
+          // a plain press on a selected item (excluded below) are the canvas's.
           allowLeftClickPan: true,
           // Middle-drag is the mouse convention for panning. The right button
           // is left free for the context menu.
           allowMiddleClickPan: true,
           allowRightClickPan: false,
-          // A press on a selected box or point moves the selection. The
-          // library decides on mousedown, so the selected ones carry a class
-          // it can see. The click that ends a pan is swallowed above, so
-          // releasing over a segment does not also select it.
-          excluded: [
-            "pe-segment-shape--selected",
-            "pe-vertex-handle--selected",
-          ],
+          // A plain left press on a selected box or picked point moves the
+          // selection; the canvas marks that press, and only that press, so
+          // Space+drag and middle-drag still pan from on top of one. The
+          // click that ends a pan is swallowed above, so releasing over a
+          // segment does not also select it.
+          excluded: [PRESS_TAKEN_CLASS],
         }}
         zoomAnimation={{
           disabled: false,

@@ -11,6 +11,7 @@ import type {
 } from "../../api/client";
 import { normalizeGeometryPoints, points } from "./canvasGeometry";
 import { regionName } from "./regions";
+import { takePress } from "./pressTaken";
 import { isAdditiveClick } from "./segmentSelection";
 import { tagColour } from "./PageEditorTagPicker";
 import { useTagsContext } from "./tagsContext";
@@ -47,11 +48,6 @@ type SegmentShapeProps = {
   hoverStrokeWidth: number;
   /** Selected with vertex editing on: a click may insert a vertex. */
   editable: boolean;
-  /**
-   * Selected at page level: a drag on it moves the selection. The class it
-   * gets keeps the pan library off it, which decides on mousedown.
-   */
-  movable?: boolean;
   onClick: (
     lineId: string,
     segmentPoints: LinePoint[],
@@ -79,7 +75,6 @@ export const SegmentShape = memo(function SegmentShape({
   hovered,
   hoverStrokeWidth,
   editable,
-  movable = false,
   onClick,
   onDoubleClick,
   onActivate,
@@ -88,9 +83,7 @@ export const SegmentShape = memo(function SegmentShape({
   return (
     <polygon
       data-line-id={line.id}
-      className={`pe-segment-shape${movable ? " pe-segment-shape--selected" : ""}${
-        hovered ? " is-hovered" : ""
-      }`}
+      className={`pe-segment-shape${hovered ? " is-hovered" : ""}`}
       role="button"
       tabIndex={0}
       aria-label={`Segment ${segmentNumber}${paired ? ", paired" : ""}${grouped ? ", selected for merge" : ""}`}
@@ -345,6 +338,8 @@ type VertexHandlesProps = {
     vertexIndex: number,
     event: PointerEvent<SVGCircleElement>,
   ) => void;
+  /** Space is held: every press pans, none moves a point. */
+  panOverride: boolean;
   /** A click that the handle's own press did not settle. */
   onClickVertex: (vertexIndex: number, event: MouseEvent<SVGElement>) => void;
   onSelectVertex: (vertexIndex: number) => void;
@@ -361,6 +356,7 @@ export function VertexHandles({
   dragging,
   stroke,
   handleRadius,
+  panOverride,
   onPointerDown,
   onClickVertex,
   onSelectVertex,
@@ -371,7 +367,7 @@ export function VertexHandles({
     return (
       <circle
         key={`segment-vertex-${segmentId}-${index}`}
-        className={`pe-vertex-handle${selectedVertex ? " pe-vertex-handle--selected" : ""}`}
+        className="pe-vertex-handle"
         cx={x}
         cy={y}
         r={handleRadius(selectedVertex ? 3.1 : 2.4)}
@@ -386,12 +382,15 @@ export function VertexHandles({
         tabIndex={0}
         aria-label={`Segment vertex ${index + 1}${selectedVertex ? ", selected" : ""} · drag to move · Delete to remove`}
         aria-current={selectedVertex ? "true" : undefined}
-        // Only a plain press on a picked point is the handle's: it moves the
-        // picked points. Any other press reaches the canvas, where Shift
-        // draws a rectangle and a plain drag pans.
+        // Only a plain left press on a picked point is the handle's: it
+        // moves the picked points. Any other press reaches the canvas, where
+        // Shift draws a rectangle and a plain drag, Space+drag or a middle
+        // drag pans.
         onPointerDown={(event) => {
           if (!selectedVertex || isAdditiveClick(event)) return;
+          if (panOverride || event.button !== 0) return;
           event.stopPropagation();
+          takePress(event);
           onPointerDown(index, event);
         }}
         // The click must not reach the canvas, where it would read as empty
