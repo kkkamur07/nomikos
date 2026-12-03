@@ -89,6 +89,13 @@ type PageEditorInferenceBannerProps = {
   hasLocalCapacity: boolean;
   loading: boolean;
   /**
+   * Whether `preferLocalInference` and `hasLocalCapacity` come from a
+   * successful read of the account. While false (still reading, or the read
+   * failed) they are defaults or a stale answer, so a saved dismissal is kept
+   * and the line it hid stays hidden.
+   */
+  settled: boolean;
+  /**
    * The account-level **host preference**, read only. The one control that
    * changes it lives in editor settings; a second copy here would read as a
    * per-run choice, which is exactly what ADR 0002 refuses to have.
@@ -140,6 +147,7 @@ function writeDismissed(state: RememberedState | null) {
 export function PageEditorInferenceBanner({
   hasLocalCapacity,
   loading,
+  settled,
   preferLocalInference,
   onRetry,
   onUseCloudInstead,
@@ -177,19 +185,23 @@ export function PageEditorInferenceBanner({
    */
   useEffect(() => {
     // Only a settled answer can contradict a dismissal: while the account is
-    // being read the line says "hint" or "checking" by default, not by fact.
-    if (loading || dismissed === undefined || dismissed === null) return;
+    // being read, or after the read failed, the line says "hint" or "checking"
+    // or "not running" by default, not by fact. A network blip must not bring
+    // back a line the reader hid when nothing actually changed.
+    if (!settled || loading || dismissed === undefined || dismissed === null) {
+      return;
+    }
     if (state !== dismissed) {
       setDismissed(null);
       writeDismissed(null);
     }
-  }, [loading, state, dismissed]);
+  }, [settled, loading, state, dismissed]);
 
   const hidden =
     dismissed === undefined ||
-    // With a dismissal on record, wait for the answer rather than flash a
-    // default line that the settled state may hide again a moment later.
-    (loading && dismissed !== null) ||
+    // With a dismissal on record, wait for a settled answer rather than flash
+    // a default line that the real state may hide again a moment later.
+    ((loading || !settled) && dismissed !== null) ||
     (state === "checking" && checkingDismissed) ||
     state === dismissed;
 

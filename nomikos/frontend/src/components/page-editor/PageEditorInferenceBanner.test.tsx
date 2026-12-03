@@ -6,6 +6,7 @@ import { PageEditorInferenceBanner } from "./PageEditorInferenceBanner";
 type BannerProps = {
   hasLocalCapacity: boolean;
   loading: boolean;
+  settled: boolean;
   preferLocalInference: boolean;
   onRetry: () => void;
   onUseCloudInstead: () => void;
@@ -15,6 +16,7 @@ function renderBanner(overrides: Partial<BannerProps> = {}) {
   const props: BannerProps = {
     hasLocalCapacity: false,
     loading: false,
+    settled: true,
     preferLocalInference: true,
     onRetry: vi.fn(),
     onUseCloudInstead: vi.fn(),
@@ -64,6 +66,7 @@ describe("PageEditorInferenceBanner", () => {
         <PageEditorInferenceBanner
           hasLocalCapacity={false}
           loading={false}
+          settled={true}
           preferLocalInference={false}
           onRetry={vi.fn()}
           onUseCloudInstead={vi.fn()}
@@ -104,6 +107,7 @@ describe("PageEditorInferenceBanner", () => {
       <PageEditorInferenceBanner
         hasLocalCapacity={false}
         loading={false}
+        settled={true}
         preferLocalInference={true}
         onRetry={vi.fn()}
         onUseCloudInstead={vi.fn()}
@@ -113,6 +117,48 @@ describe("PageEditorInferenceBanner", () => {
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
     expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
       null,
+    );
+  });
+
+  it("keeps a dismissed running line hidden when the preference read fails", async () => {
+    window.localStorage.setItem("nomikos.agentStatusDismissed", "running");
+    // A failed read leaves the hook's defaults: no preference, so "hint".
+    renderBanner({ settled: false, preferLocalInference: false });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("group", { name: /where inference runs/i }),
+      ).toBeNull();
+    });
+    expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
+      "running",
+    );
+  });
+
+  it("keeps a dismissed running line hidden when the capacity read fails", async () => {
+    window.localStorage.setItem("nomikos.agentStatusDismissed", "running");
+    // The preference is known from an earlier read, but the refresh that
+    // would report capacity failed, so "not running" is a default, not news.
+    const { rerender } = renderBanner({ hasLocalCapacity: true });
+    rerender(
+      <PageEditorInferenceBanner
+        hasLocalCapacity={false}
+        loading={false}
+        settled={false}
+        preferLocalInference={true}
+        onRetry={vi.fn()}
+        onUseCloudInstead={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText(/jobs go to the cloud/i)).toBeNull();
+    });
+    expect(
+      screen.queryByText(/the agent is running on this computer/i),
+    ).toBeNull();
+    expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
+      "running",
     );
   });
 
@@ -207,6 +253,7 @@ describe("PageEditorInferenceBanner", () => {
       <PageEditorInferenceBanner
         hasLocalCapacity={true}
         loading={false}
+        settled={true}
         preferLocalInference={true}
         onRetry={vi.fn()}
         onUseCloudInstead={vi.fn()}

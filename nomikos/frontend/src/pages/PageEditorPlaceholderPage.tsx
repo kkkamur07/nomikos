@@ -718,6 +718,7 @@ export function PageEditorPlaceholderPage() {
         <PageEditorInferenceBanner
           hasLocalCapacity={hostPreference.hasLocalCapacity}
           loading={hostPreference.loading}
+          settled={hostPreference.settled}
           preferLocalInference={hostPreference.preferLocalInference}
           onRetry={() => void hostPreference.refresh()}
           onUseCloudInstead={preferCloudInferencePermanently}

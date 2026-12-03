@@ -36,6 +36,14 @@ interface HostPreference {
    */
   hasLocalCapacity: boolean;
   loading: boolean;
+  /**
+   * Whether `preferLocalInference` and `hasLocalCapacity` are the server's
+   * latest answer: true only once a read (or a save, which returns the same
+   * state) has succeeded and no read has failed since. A failed read leaves the
+   * defaults, or a stale earlier answer, in place, which is not a fact anything
+   * should be undone on.
+   */
+  settled: boolean;
   saving: boolean;
   error: string | null;
   setPreferLocalInference: (preferLocal: boolean) => Promise<void>;
@@ -54,6 +62,7 @@ export function useHostPreference(): HostPreference {
   const [preference, setPreference] =
     useState<ExecutionPreferenceResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [answered, setAnswered] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -70,9 +79,11 @@ export function useHostPreference(): HostPreference {
       const value = await api.getExecutionPreference({ signal });
       if (readSettled(signal, mountedRef.current)) return;
       setPreference(value);
+      setAnswered(true);
       setError(null);
     } catch (failure) {
       if (readSettled(signal, mountedRef.current)) return;
+      setAnswered(false);
       setError(userFacingMessage(failure, "Could not read your host setting."));
     } finally {
       if (!readSettled(signal, mountedRef.current)) setLoading(false);
@@ -117,6 +128,7 @@ export function useHostPreference(): HostPreference {
       const saved = await api.setExecutionPreference(preferLocal);
       if (!mountedRef.current) return;
       setPreference(saved);
+      setAnswered(true);
       setError(null);
     } catch (failure) {
       if (!mountedRef.current) return;
@@ -134,6 +146,7 @@ export function useHostPreference(): HostPreference {
     preferLocalInference: preference?.prefer_local_inference ?? false,
     hasLocalCapacity: preference?.available_targets.includes("local") ?? false,
     loading,
+    settled: answered && !loading,
     saving,
     error,
     setPreferLocalInference,
