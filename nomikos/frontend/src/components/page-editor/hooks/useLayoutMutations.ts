@@ -109,8 +109,9 @@ export function useLayoutMutations({
   linesRef.current = lines;
   // The tail of the queued group moves; see moveSegments.
   const moveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  // Per box with queued moves: the position the server last confirmed and how
-  // many moves are still queued. A box leaves the map once its queue drains.
+  // Per box with queued moves: the position the last saved move left and how
+  // many moves are still queued, the rollback when a failed move's re-read
+  // fails too. A box leaves the map once its queue drains.
   const moveSavedRef = useRef(new Map<string, SavedMovePosition>());
   // Per box: bumped when a queued move fails, so the moves queued behind it
   // for that box are dropped rather than written over the rollback.
@@ -323,8 +324,8 @@ export function useLayoutMutations({
   /**
    * Several segments moved by one offset, outline and baseline together, as
    * a single undo step. One request per segment (there is no batch geometry
-   * route); a segment whose write fails goes back to the last position the
-   * server confirmed, and only the ones the server took are recorded.
+   * route); a segment whose write fails is re-read and shows what the server
+   * holds, and only the ones the server took are recorded.
    */
   async function moveSegments(segmentIds: string[], delta: LinePoint) {
     if (!projectId || !documentId || !partId) return;
@@ -422,10 +423,26 @@ export function useLayoutMutations({
       }
     });
     if (failed.size > 0) {
+      // Another write (a vertex save, say) may have landed while this move
+      // was pending, so the failed boxes show what the server now holds.
+      // Without that read, the last position a move saved is the best guess.
+      let serverLines: Map<string, LineResponse> | null = null;
+      try {
+        const fresh = await api.listPartLines(projectId, documentId, partId);
+        serverLines = new Map(fresh.map((line) => [line.id, line]));
+      } catch {
+        serverLines = null;
+      }
       applyLocalLines(
         linesRef.current.map((line) => {
+          if (!failed.has(line.id)) return line;
+          const server = serverLines?.get(line.id);
+          if (server) {
+            const { points, baseline, source } = server;
+            return { ...line, points, baseline, source };
+          }
           const saved = moveSavedRef.current.get(line.id);
-          return saved && failed.has(line.id)
+          return saved
             ? { ...line, ...saved.geometry, source: saved.source }
             : line;
         }),

@@ -1,12 +1,13 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LineResponse } from "../../../api/client";
+import type { LinePoint, LineResponse } from "../../../api/client";
 import type { api } from "../../../api/client";
 import { useLayoutMutations } from "./useLayoutMutations";
 
 const patchPartLine = vi.fn();
 const getPagePairing = vi.fn();
+const listPartLines = vi.fn();
 
 vi.mock("../../../api/client", () => ({
   api: {
@@ -14,6 +15,8 @@ vi.mock("../../../api/client", () => ({
       patchPartLine(...args),
     getPagePairing: (...args: Parameters<typeof api.getPagePairing>) =>
       getPagePairing(...args),
+    listPartLines: (...args: Parameters<typeof api.listPartLines>) =>
+      listPartLines(...args),
   },
 }));
 
@@ -29,6 +32,15 @@ function line(id: string, top: number): LineResponse {
     baseline: { type: "LineString", coordinates: [[0, top + 4]] },
     source: "machine",
   } as unknown as LineResponse;
+}
+
+/** What the server holds: a saved write lands here, the re-read reads it. */
+let server = new Map<string, LineResponse>();
+
+function serve(id: string, body: Partial<LineResponse>) {
+  const saved = { ...server.get(id), ...body, source: "manual" };
+  server.set(id, saved as LineResponse);
+  return Promise.resolve(saved);
 }
 
 function setup() {
@@ -63,8 +75,14 @@ function setup() {
 describe("useLayoutMutations moveSegments", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    server = new Map(
+      [line("a", 0), line("b", 10), line("c", 20)].map((l) => [l.id, l]),
+    );
+    listPartLines.mockImplementation(() =>
+      Promise.resolve([...server.values()]),
+    );
     patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
-      Promise.resolve({ id, ...body }),
+      serve(id, body),
     );
     getPagePairing.mockResolvedValue({ text_lines: [], progress: null });
   });
@@ -204,12 +222,57 @@ describe("useLayoutMutations moveSegments", () => {
     expect(patchPartLine).not.toHaveBeenCalled();
   });
 
+  it("falls back to the last saved position when the re-read fails too", async () => {
+    const { view, current } = setup();
+    patchPartLine.mockRejectedValue(new Error("nope"));
+    listPartLines.mockRejectedValue(new Error("offline"));
+
+    await act(() => view.result.current.moveSegments(["a"], [5, 0]));
+
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([0, 0]);
+    expect(current().find((l) => l.id === "a")?.source).toBe("machine");
+  });
+
+  it("a failed move keeps a vertex edit the server took while it was pending", async () => {
+    const { view, current, setLineError } = setup();
+    let failMove!: () => void;
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      body.baseline
+        ? new Promise((_resolve, reject) => {
+            failMove = () => reject(new Error("nope"));
+          })
+        : serve(id, body),
+    );
+
+    let move!: Promise<void>;
+    act(() => {
+      move = view.result.current.moveSegments(["a"], [5, 0]);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const edited: LinePoint[] = [
+      [5, 0],
+      [20, 0],
+      [15, 5],
+    ];
+    await act(() => view.result.current.updateSegmentPoints("a", edited));
+    expect(current().find((l) => l.id === "a")?.points).toEqual(edited);
+
+    await act(async () => {
+      failMove();
+      await move;
+    });
+
+    expect(listPartLines).toHaveBeenCalledTimes(1);
+    expect(current().find((l) => l.id === "a")?.points).toEqual(edited);
+    expect(setLineError).toHaveBeenLastCalledWith(expect.any(String));
+  });
+
   it("a failed move after a saved one goes back to the saved position", async () => {
     const { view, current, setLineError } = setup();
     patchPartLine
-      .mockImplementationOnce((_p, _d, _part, id, body) =>
-        Promise.resolve({ id, ...body }),
-      )
+      .mockImplementationOnce((_p, _d, _part, id, body) => serve(id, body))
       .mockImplementationOnce(() => Promise.reject(new Error("nope")));
 
     let first!: Promise<void>;
