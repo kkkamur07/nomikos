@@ -19,15 +19,34 @@ import { HOST_PREFERENCE_HINT } from "../../inference/hostPreference";
  * on the account (a device seen recently), the same fact submission uses to
  * fix an **execution target**. A loopback probe could disagree with it.
  */
-function agentStatusText(
+function agentStatusText(state: AgentStatusState): string {
+  switch (state) {
+    case "hint":
+      return HOST_PREFERENCE_HINT;
+    case "checking":
+      return "Checking whether the nomikos agent is running…";
+    case "running":
+      return "The agent is running on this computer.";
+    case "not_running":
+      return "The agent is not running on this computer, so jobs go to the cloud.";
+  }
+}
+
+/** Which of the four lines the banner shows; also what a dismissal hides. */
+type AgentStatusState = "hint" | "checking" | "running" | "not_running";
+
+/** The states a dismissal is remembered for. "checking" is never one of them. */
+type RememberedState = Exclude<AgentStatusState, "checking">;
+
+function agentStatusState(
   preferLocalInference: boolean,
   loading: boolean,
   hasLocalCapacity: boolean,
-): string {
-  if (!preferLocalInference) return HOST_PREFERENCE_HINT;
-  if (loading) return "Checking whether the nomikos agent is running…";
-  if (hasLocalCapacity) return "The agent is running on this computer.";
-  return "The agent is not running on this computer, so jobs go to the cloud.";
+): AgentStatusState {
+  if (!preferLocalInference) return "hint";
+  if (loading) return "checking";
+  if (hasLocalCapacity) return "running";
+  return "not_running";
 }
 
 type AgentStep = {
@@ -70,6 +89,13 @@ type PageEditorInferenceBannerProps = {
   hasLocalCapacity: boolean;
   loading: boolean;
   /**
+   * Whether `preferLocalInference` and `hasLocalCapacity` come from a
+   * successful read of the account. While false (still reading, or the read
+   * failed) they are defaults or a stale answer, so a saved dismissal is kept
+   * and the line it hid stays hidden.
+   */
+  settled: boolean;
+  /**
    * The account-level **host preference**, read only. The one control that
    * changes it lives in editor settings; a second copy here would read as a
    * per-run choice, which is exactly what ADR 0002 refuses to have.
@@ -80,27 +106,48 @@ type PageEditorInferenceBannerProps = {
 };
 
 /**
- * Where a viewer's dismissal of the idle hint is remembered.
+ * Where a viewer's dismissal of the status line is remembered, as the state it
+ * hid ("hint", "running" or "not_running").
  *
  * Per browser rather than on the account: it carries no meaning for anyone
  * else, and a round trip to store "I have read one sentence" would be a
  * strange thing to spend a request on.
  */
-const HINT_DISMISSED_KEY = "nomikos.inferenceHintDismissed";
+const DISMISSED_KEY = "nomikos.agentStatusDismissed";
 
-function readHintDismissed(): boolean {
+/** The key the idle hint used before every state could be dismissed. */
+const LEGACY_HINT_DISMISSED_KEY = "nomikos.inferenceHintDismissed";
+
+function readDismissed(): RememberedState | null {
   try {
-    return window.localStorage.getItem(HINT_DISMISSED_KEY) === "1";
+    const value = window.localStorage.getItem(DISMISSED_KEY);
+    if (value === "hint" || value === "running" || value === "not_running") {
+      return value;
+    }
+    return window.localStorage.getItem(LEGACY_HINT_DISMISSED_KEY) === "1"
+      ? "hint"
+      : null;
   } catch {
     // A private window, or a browser set to block site data. Not knowing means
-    // showing the hint, which is the state a first-time reader gets anyway.
-    return false;
+    // showing the line, which is the state a first-time reader gets anyway.
+    return null;
+  }
+}
+
+function writeDismissed(state: RememberedState | null) {
+  try {
+    window.localStorage.removeItem(LEGACY_HINT_DISMISSED_KEY);
+    if (state === null) window.localStorage.removeItem(DISMISSED_KEY);
+    else window.localStorage.setItem(DISMISSED_KEY, state);
+  } catch {
+    // Applies to this page either way; it just will not be remembered.
   }
 }
 
 export function PageEditorInferenceBanner({
   hasLocalCapacity,
   loading,
+  settled,
   preferLocalInference,
   onRetry,
   onUseCloudInstead,
@@ -110,36 +157,67 @@ export function PageEditorInferenceBanner({
   const [modalOpen, setModalOpen] = useState(false);
   // Read on mount, not during the first render: the server has no
   // `localStorage`, and reading it inline would hydrate to different markup.
-  // `null` means "not read yet" so the banner is withheld for that first frame
-  // rather than shown and then yanked, which shifted the whole editor column.
-  const [hintDismissed, setHintDismissed] = useState<boolean | null>(null);
+  // `undefined` means "not read yet" so the banner is withheld for that first
+  // frame rather than shown and then yanked, which shifted the whole editor
+  // column.
+  const [dismissed, setDismissed] = useState<
+    RememberedState | null | undefined
+  >(undefined);
+  const [checkingDismissed, setCheckingDismissed] = useState(false);
 
   useEffect(() => {
-    setHintDismissed(readHintDismissed());
+    setDismissed(readDismissed());
   }, []);
 
-  const shouldPrompt = !loading && !hasLocalCapacity && preferLocalInference;
+  const state = agentStatusState(
+    preferLocalInference,
+    loading,
+    hasLocalCapacity,
+  );
+  const shouldPrompt = state === "not_running";
 
   /**
-   * Only the idle hint can be dismissed. With the preference on, this line is
-   * live status - whether the agent is up, and a Retry beside it - and hiding
-   * that would leave a researcher wondering where their jobs went.
+   * Every state can be dismissed, but a dismissal lasts only until the state
+   * it hid changes: once the agent starts or stops, or the preference flips,
+   * the line comes back. A researcher who hid "running" therefore still learns
+   * that their jobs now go to the cloud. "Checking" is transient, so hiding it
+   * lasts for this page view only and is never stored.
    */
-  const dismissable = !preferLocalInference;
+  useEffect(() => {
+    // Only a settled answer can contradict a dismissal: while the account is
+    // being read, or after the read failed, the line says "hint" or "checking"
+    // or "not running" by default, not by fact. A network blip must not bring
+    // back a line the reader hid when nothing actually changed.
+    if (!settled || loading || dismissed === undefined || dismissed === null) {
+      return;
+    }
+    if (state !== dismissed) {
+      setDismissed(null);
+      writeDismissed(null);
+    }
+  }, [settled, loading, state, dismissed]);
 
-  function handleDismissHint() {
+  const hidden =
+    dismissed === undefined ||
+    // With a dismissal on record, wait for a settled answer rather than flash
+    // a default line that the real state may hide again a moment later.
+    ((loading || !settled) && dismissed !== null) ||
+    (state === "checking" && checkingDismissed) ||
+    state === dismissed;
+
+  function handleDismiss() {
     // The button is about to unmount with the banner around it, so focus would
     // fall to <body> and the next Tab would restart from the top of the editor.
     // The banner is a *sibling* of the editor's main region, not a descendant,
     // so this looks across rather than up - `closest("main")` finds nothing.
     const shell = bannerRef.current?.parentElement;
     shell?.querySelector<HTMLElement>("main.pe-main")?.focus();
-    setHintDismissed(true);
-    try {
-      window.localStorage.setItem(HINT_DISMISSED_KEY, "1");
-    } catch {
-      // Dismissed for this page either way; it just will not be remembered.
+    if (state === "checking") {
+      setCheckingDismissed(true);
+      return;
     }
+    setDismissed(state);
+    writeDismissed(state);
   }
 
   useEffect(() => {
@@ -231,7 +309,7 @@ export function PageEditorInferenceBanner({
           </div>
         </div>
       ) : null}
-      {dismissable && hintDismissed !== false ? null : (
+      {hidden ? null : (
         <div
           ref={bannerRef}
           className="pe-inference-banner"
@@ -239,8 +317,8 @@ export function PageEditorInferenceBanner({
           aria-label="Where inference runs"
         >
           <span className="pe-inference-banner__status" role="status">
-            {agentStatusText(preferLocalInference, loading, hasLocalCapacity)}{" "}
-            {preferLocalInference ? (
+            {agentStatusText(state)}{" "}
+            {state === "checking" || state === "not_running" ? (
               <button
                 type="button"
                 className="pe-inference-banner__action"
@@ -260,17 +338,15 @@ export function PageEditorInferenceBanner({
               </button>
             ) : null}
           </span>
-          {dismissable ? (
-            <button
-              type="button"
-              className="pe-inference-banner__dismiss"
-              onClick={handleDismissHint}
-              aria-label="Dismiss this note"
-              title="Dismiss"
-            >
-              ×
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className="pe-inference-banner__dismiss"
+            onClick={handleDismiss}
+            aria-label="Dismiss"
+            title="Dismiss"
+          >
+            ×
+          </button>
         </div>
       )}
     </>

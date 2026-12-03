@@ -6,6 +6,7 @@ import { PageEditorInferenceBanner } from "./PageEditorInferenceBanner";
 type BannerProps = {
   hasLocalCapacity: boolean;
   loading: boolean;
+  settled: boolean;
   preferLocalInference: boolean;
   onRetry: () => void;
   onUseCloudInstead: () => void;
@@ -15,6 +16,7 @@ function renderBanner(overrides: Partial<BannerProps> = {}) {
   const props: BannerProps = {
     hasLocalCapacity: false,
     loading: false,
+    settled: true,
     preferLocalInference: true,
     onRetry: vi.fn(),
     onUseCloudInstead: vi.fn(),
@@ -37,7 +39,7 @@ describe("PageEditorInferenceBanner", () => {
     const { unmount } = renderBanner({ preferLocalInference: false });
 
     expect(screen.getByText(hint)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /dismiss this note/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
     expect(screen.queryByText(hint)).toBeNull();
 
     // A note dismissed on one page that returns on the next has not been
@@ -64,6 +66,7 @@ describe("PageEditorInferenceBanner", () => {
         <PageEditorInferenceBanner
           hasLocalCapacity={false}
           loading={false}
+          settled={true}
           preferLocalInference={false}
           onRetry={vi.fn()}
           onUseCloudInstead={vi.fn()}
@@ -73,7 +76,7 @@ describe("PageEditorInferenceBanner", () => {
       shell.append(main);
 
       const dismiss = screen.getByRole("button", {
-        name: /dismiss this note/i,
+        name: /^dismiss$/i,
       });
       dismiss.focus();
       fireEvent.click(dismiss);
@@ -84,18 +87,114 @@ describe("PageEditorInferenceBanner", () => {
     }
   });
 
-  it("never offers to dismiss live agent status", () => {
-    renderBanner({ preferLocalInference: true, hasLocalCapacity: true });
+  it("hides the running line until the agent stops", async () => {
+    const running = /the agent is running on this computer/i;
+    const { unmount } = renderBanner({ hasLocalCapacity: true });
 
-    // With the preference on, this line is where a researcher learns their
-    // agent stopped. Hiding it would hide the reason their jobs went to the
-    // cloud, so the control is not offered at all.
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    expect(screen.queryByText(running)).toBeNull();
+
+    // A reload with the agent still up keeps the line hidden.
+    unmount();
+    const { rerender } = renderBanner({ hasLocalCapacity: true });
+    await waitFor(() => {
+      expect(screen.queryByText(running)).toBeNull();
+    });
+
+    // The agent stopping is news: jobs now go to the cloud, and that line
+    // must show with its Retry even though the running line was dismissed.
+    rerender(
+      <PageEditorInferenceBanner
+        hasLocalCapacity={false}
+        loading={false}
+        settled={true}
+        preferLocalInference={true}
+        onRetry={vi.fn()}
+        onUseCloudInstead={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/jobs go to the cloud/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+    expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
+      null,
+    );
+  });
+
+  it("keeps a dismissed running line hidden when the preference read fails", async () => {
+    window.localStorage.setItem("nomikos.agentStatusDismissed", "running");
+    // A failed read leaves the hook's defaults: no preference, so "hint".
+    renderBanner({ settled: false, preferLocalInference: false });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("group", { name: /where inference runs/i }),
+      ).toBeNull();
+    });
+    expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
+      "running",
+    );
+  });
+
+  it("keeps a dismissed running line hidden when the capacity read fails", async () => {
+    window.localStorage.setItem("nomikos.agentStatusDismissed", "running");
+    // The preference is known from an earlier read, but the refresh that
+    // would report capacity failed, so "not running" is a default, not news.
+    const { rerender } = renderBanner({ hasLocalCapacity: true });
+    rerender(
+      <PageEditorInferenceBanner
+        hasLocalCapacity={false}
+        loading={false}
+        settled={false}
+        preferLocalInference={true}
+        onRetry={vi.fn()}
+        onUseCloudInstead={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText(/jobs go to the cloud/i)).toBeNull();
+    });
     expect(
-      screen.queryByRole("button", { name: /dismiss this note/i }),
+      screen.queryByText(/the agent is running on this computer/i),
     ).toBeNull();
+    expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
+      "running",
+    );
+  });
+
+  it("offers no Retry while the agent is running", () => {
+    renderBanner({ hasLocalCapacity: true });
+
     expect(
       screen.getByText(/the agent is running on this computer/i),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+  });
+
+  it("honours a hint dismissed under the old storage key", async () => {
+    window.localStorage.setItem("nomikos.inferenceHintDismissed", "1");
+    renderBanner({ preferLocalInference: false });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/jobs run on this computer/i)).toBeNull();
+    });
+  });
+
+  it("never remembers a dismissed check", async () => {
+    const checking = /checking whether the nomikos agent is running/i;
+    const { unmount } = renderBanner({ loading: true });
+
+    fireEvent.click(screen.getByRole("button", { name: /^dismiss$/i }));
+    expect(screen.queryByText(checking)).toBeNull();
+    expect(window.localStorage.getItem("nomikos.agentStatusDismissed")).toBe(
+      null,
+    );
+
+    unmount();
+    renderBanner({ loading: true });
+    await waitFor(() => {
+      expect(screen.getByText(checking)).toBeInTheDocument();
+    });
   });
 
   it("keeps showing the idle note when storage cannot be read", async () => {
@@ -154,6 +253,7 @@ describe("PageEditorInferenceBanner", () => {
       <PageEditorInferenceBanner
         hasLocalCapacity={true}
         loading={false}
+        settled={true}
         preferLocalInference={true}
         onRetry={vi.fn()}
         onUseCloudInstead={vi.fn()}
