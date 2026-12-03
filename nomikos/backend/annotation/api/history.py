@@ -1,9 +1,9 @@
 """Annotation history routes."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.annotation.api.schemas import (
@@ -23,6 +23,8 @@ router = APIRouter(
 )
 _service = AnnotationHistoryService()
 
+SnapshotPurpose = Literal["manual", "undo"]
+
 
 @router.post(
     "",
@@ -35,8 +37,12 @@ async def create_history_snapshot(
     part_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    purpose: Annotated[SnapshotPurpose, Query()] = "manual",
 ) -> AnnotationHistorySnapshotResponse:
-    snapshot = await _service.create_snapshot(db, current_user, project_id, document_id, part_id)
+    """Save the page; ``purpose=undo`` is the editor's undo point, pruned apart from manual ones."""
+    snapshot = await _service.create_snapshot(
+        db, current_user, project_id, document_id, part_id, purpose=purpose
+    )
     return AnnotationHistorySnapshotResponse.model_validate(snapshot)
 
 
@@ -47,8 +53,12 @@ async def list_history_snapshots(
     part_id: UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    purpose: Annotated[SnapshotPurpose, Query()] = "manual",
 ) -> list[AnnotationHistorySnapshotSummaryResponse]:
-    snapshots = await _service.list_snapshots(db, current_user, project_id, document_id, part_id)
+    """The part's snapshots of one purpose, newest first; manual unless asked."""
+    snapshots = await _service.list_snapshots(
+        db, current_user, project_id, document_id, part_id, purpose=purpose
+    )
     return [
         AnnotationHistorySnapshotSummaryResponse.model_validate(snapshot) for snapshot in snapshots
     ]

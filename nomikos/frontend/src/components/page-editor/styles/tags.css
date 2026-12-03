@@ -1,0 +1,205 @@
+/* ─── Tags: picker, inline span underlines, span bar ─────────────── */
+.pe-tag-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.pe-tag-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  width: 9rem;
+}
+.pe-tag-picker__dot {
+  position: absolute;
+  left: 7px;
+  pointer-events: none;
+}
+.pe-tag-picker__input {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px 3px 20px;
+  border: 1px solid var(--border, #ebe8e3);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--surface, #fff);
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--text, #1a1a1a);
+}
+.pe-tag-picker__input:focus {
+  outline: none;
+  border-color: var(--navy, #0d1f3c);
+}
+.pe-tag-picker__list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 20;
+  min-width: 100%;
+  max-height: 12rem;
+  margin: 0;
+  padding: 2px 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #ebe8e3);
+  border-radius: var(--radius-sm, 4px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  font-size: 0.75rem;
+}
+.pe-tag-picker__list--up {
+  top: auto;
+  bottom: calc(100% + 2px);
+}
+.pe-tag-picker__option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pe-tag-picker__option.is-active {
+  background: var(--surface-2, #f5f3ef);
+}
+.pe-tag-picker__option.is-editing {
+  flex-wrap: wrap;
+  cursor: default;
+}
+/* Rename and delete: shown on the hovered, active or focused row only. */
+.pe-tag-picker__actions {
+  display: inline-flex;
+  margin-left: auto;
+  padding-left: 8px;
+  visibility: hidden;
+}
+.pe-tag-picker__option:hover .pe-tag-picker__actions,
+.pe-tag-picker__option.is-active .pe-tag-picker__actions,
+.pe-tag-picker__actions:focus-within {
+  visibility: visible;
+}
+.pe-tag-picker__actions button,
+.pe-tag-picker__option.is-editing button {
+  padding: 0 3px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  line-height: 1.4;
+  color: var(--text-3, #6b6b6b);
+  cursor: pointer;
+}
+.pe-tag-picker__actions button:hover,
+.pe-tag-picker__actions button:focus-visible,
+.pe-tag-picker__option.is-editing button:hover,
+.pe-tag-picker__option.is-editing button:focus-visible {
+  color: var(--text, #1a1a1a);
+  background: var(--border, #ebe8e3);
+  outline: none;
+}
+.pe-tag-picker__option.is-editing .pe-tag-picker__remove {
+  color: var(--red, #b40000);
+}
+.pe-tag-picker__rename {
+  flex: 1;
+  min-width: 6rem;
+  padding: 1px 4px;
+  border: 1px solid var(--navy, #0d1f3c);
+  border-radius: 3px;
+  font: inherit;
+  color: var(--text, #1a1a1a);
+}
+.pe-tag-picker__rename:focus {
+  outline: none;
+}
+/* Wraps under the row without widening the list. */
+.pe-tag-picker__error {
+  flex-basis: 100%;
+  contain: inline-size;
+  white-space: normal;
+  color: var(--red, #b40000);
+}
+.pe-tag-picker__create,
+.pe-tag-picker__clear {
+  padding-left: 14px;
+  color: var(--text-3, #6b6b6b);
+}
+
+/* A span is an underline only: the textarea above it draws the letters. */
+.pe-tag-run {
+  text-decoration-line: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+}
+.pe-tag-run--stacked {
+  text-decoration-style: double;
+}
+
+/* The transcript row's mirror lies over its textarea and never takes a click. */
+.pe-transcript-field {
+  position: relative;
+  min-width: 0;
+}
+.pe-transcript-input.pe-tag-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  border-bottom-color: transparent;
+  pointer-events: none;
+}
+.pe-transcript-row.is-model .pe-transcript-input.pe-tag-mirror {
+  color: transparent;
+}
+
+.pe-tag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 2px 0;
+  font-size: 0.75rem;
+}
+.pe-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border, #ebe8e3);
+  border-radius: 999px;
+  background: var(--surface, #fff);
+  line-height: 1.6;
+}
+.pe-tag-chip button,
+.pe-tag-bar__add {
+  padding: 0 4px;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--text-3, #6b6b6b);
+  cursor: pointer;
+}
+.pe-tag-chip button:hover,
+.pe-tag-bar__add:hover {
+  color: var(--text, #1a1a1a);
+}
+
+.pe-transcript-row .pe-tag-bar {
+  grid-column: 2;
+}
+
+.pe-strip__footer-start {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3, 12px);
+  min-width: 0;
+}

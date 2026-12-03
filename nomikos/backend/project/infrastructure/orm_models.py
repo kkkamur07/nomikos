@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Column, DateTime, ForeignKey, String, Table, Text, func
+from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Table, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -57,3 +57,29 @@ class Project(Base):
     model_bindings: Mapped[list[ModelBinding]] = relationship(
         "ModelBinding", back_populates="project"
     )
+
+
+class ProjectTag(Base):
+    """One name in a project's tagging vocabulary (ADR 0015).
+
+    ``kind`` says where the tag applies: ``structure`` types a region or a line
+    (heading, marginalia), ``text`` marks a span of characters inside a line's
+    ground-truth text (abbreviation, person). ``key`` is the canonical form two
+    spellings share ("Page Number", "page_number" and "page-number" are one tag);
+    ``name`` keeps the spelling the tag was first created with, for display.
+    """
+
+    __tablename__ = "project_tags"
+    __table_args__ = (
+        Index("uq_project_tags_project_kind_key", "project_id", "kind", "key", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(16))
+    key: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(64))
+    color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from backend.annotation.application.line_edit_service import MAX_BULK_DELETE_LINES
 from backend.annotation.application.line_merge_service import MAX_MERGE_LINES
 from backend.core.fonts import validate_script_fonts
-from backend.core.schemas.errors import ApiErrorDetail
 from backend.document.application.part_service import (
     MAX_PART_UPLOAD_BYTES as _MAX_PART_UPLOAD_BYTES,
 )
@@ -22,6 +22,7 @@ from backend.document.infrastructure.orm_models import (
     LineSource,
     TranscriptionKind,
 )
+from backend.project.api.tag_schemas import MAX_TEXT_TAGS_PER_LINE, TextTagSpan
 from nomikos_inference.contracts.transcribe import CharacterConfidence
 
 MAX_PAGE_TRANSCRIPTION_CHARS = 1_000_000
@@ -271,7 +272,7 @@ class TranscriptionLayerResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class LineTranscriptionResponse(BaseModel):
+class PublicLineTranscriptionResponse(BaseModel):
     id: UUID
     transcription_id: UUID
     transcription_kind: TranscriptionKind
@@ -282,6 +283,13 @@ class LineTranscriptionResponse(BaseModel):
     # for human-written rows and for rows written before the column existed.
     # Additive and optional, so readers built before this field keep working.
     character_confidences: list[CharacterConfidence] | None = None
+
+
+class LineTranscriptionResponse(PublicLineTranscriptionResponse):
+    # Inline tags on a ground-truth row (ADR 0015), offsets in code points of
+    # ``text``. Always empty on model rows. Members only: the public shape above
+    # does not carry it.
+    text_tags: list[TextTagSpan] = Field(default_factory=list)
 
 
 class LineResponse(BaseModel):
@@ -299,6 +307,8 @@ class LineResponse(BaseModel):
     manual_geometry: bool
     line_transcriptions: list[LineTranscriptionResponse] = Field(default_factory=list)
     created_at: datetime
+    # The line's structural tag (ADR 0015), set through ``PUT .../lines/{id}/tag``.
+    tag_id: UUID | None = None
 
 
 class LineMergeRequest(BaseModel):
@@ -309,26 +319,48 @@ class LineMergeRequest(BaseModel):
         max_length=MAX_MERGE_LINES,
         description="Two or more lines of this part, in any order",
     )
-    keep_text_from: UUID | None = Field(
+
+
+class TextOffsetCutRequest(BaseModel):
+    """Cut where a caret placed in the line's text falls along the line."""
+
+    kind: Literal["text_offset"]
+    offset: int = Field(description="Characters of the text before the cut")
+    text: Annotated[str, StringConstraints(max_length=MAX_LINE_TEXT_CHARS)] | None = Field(
         default=None,
-        description=(
-            "Which line's text and pairing to keep. Required only after a 409, "
-            "and only ever one of the ids the 409 listed."
-        ),
+        description="The text the offset counts in; defaults to the line's ground truth",
     )
 
 
-class LineMergeConflictDetail(ApiErrorDetail):
-    """The 409 body, which has to name the lines so the client can offer a choice."""
+class LineCutRequest(BaseModel):
+    """Cut along the straight line through two points drawn on the canvas."""
 
+    kind: Literal["line"]
+    points: Annotated[
+        list[list[float]],
+        Field(min_length=2, max_length=2),
+        AfterValidator(_validate_point_pairs),
+    ] = Field(description="The stroke's two endpoints, in page coordinates")
+
+
+class LineSplitRequest(BaseModel):
+    line_id: UUID
+    cut: Annotated[TextOffsetCutRequest | LineCutRequest, Field(discriminator="kind")]
+
+
+class LinesBulkDeleteRequest(BaseModel):
     line_ids: list[UUID] = Field(
-        default_factory=list,
-        description="The selected lines that carry transcribed text or a pairing",
+        min_length=1,
+        max_length=MAX_BULK_DELETE_LINES,
+        description="Distinct lines of this part",
     )
 
-
-class LineMergeConflictResponse(BaseModel):
-    error: LineMergeConflictDetail
+    @field_validator("line_ids")
+    @classmethod
+    def _distinct(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("line ids must be distinct")
+        return value
 
 
 class LineUpsertRequest(BaseModel):
@@ -357,6 +389,8 @@ class BlockResponse(BaseModel):
     manual_geometry: bool
     label: str | None = None
     created_at: datetime
+    # The region's structural tag (ADR 0015), set through ``PUT .../blocks/{id}/tag``.
+    tag_id: UUID | None = None
 
 
 BlockLabel = Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)]
@@ -531,6 +565,10 @@ class LineTranscriptionPatchRequest(BaseModel):
     # reading. Recorded on the Ground truth row only when it has no seed yet.
     # Must be a model layer of the same document, else 422.
     seeded_from_transcription_id: UUID | None = None
+    # Inline tags against the NEW ``text`` (ADR 0015). Sent, they replace the stored
+    # ones and every span must fit the text and name a text tag of the project, else
+    # 422. Omitted (or null), the stored spans follow the edit (``shift_text_tags``).
+    text_tags: list[TextTagSpan] | None = Field(default=None, max_length=MAX_TEXT_TAGS_PER_LINE)
 
 
 class PublicBlockResponse(BaseModel):
@@ -545,7 +583,7 @@ class PublicLineResponse(BaseModel):
     part_id: UUID
     order: int
     points: list[list[float]]
-    line_transcriptions: list[LineTranscriptionResponse] = Field(default_factory=list)
+    line_transcriptions: list[PublicLineTranscriptionResponse] = Field(default_factory=list)
 
 
 class PublicLayoutResponse(BaseModel):

@@ -36,6 +36,11 @@ from backend.document.infrastructure.orm_models import (
     Transcription,
     TranscriptionKind,
 )
+from backend.project.application.tags import (
+    project_text_tag_ids,
+    shift_text_tags,
+    validate_text_tags,
+)
 from backend.project.infrastructure.project_repository import ProjectRepository
 from backend.users.infrastructure.orm_models import User
 
@@ -246,6 +251,10 @@ class TranscriptionService:
                     )
                 )
             else:
+                if target.text_tags:
+                    target.text_tags = (
+                        shift_text_tags(target.text, source_row.text, target.text_tags) or None
+                    )
                 target.text = source_row.text
                 target.confidence = None
                 target.character_confidences = None
@@ -266,7 +275,14 @@ class TranscriptionService:
         text: str,
         previous_text: str | None = None,
         seeded_from_transcription_id: UUID | None = None,
+        text_tags: list[dict] | None = None,
     ) -> LineTranscription:
+        """Write one line's ground-truth text, and its inline tags (ADR 0015).
+
+        ``text_tags`` sent (a list, even empty) replaces the stored spans and is checked
+        against the new text and the project's text tags (422 on any bad span). Omitted
+        (None), the stored spans follow the edit through ``shift_text_tags``.
+        """
         context = await self._access.require_document(session, user, project_id, document_id)
         document = context.document
         transcription = await self._transcription_or_404(session, document, transcription_id)
@@ -310,6 +326,14 @@ class TranscriptionService:
         stored_text = line_transcription.text if line_transcription is not None else ""
         if previous_text is not None and previous_text != stored_text:
             raise ConflictError("This line's text was changed elsewhere")
+        if text_tags is not None:
+            text_tags = validate_text_tags(
+                text,
+                text_tags,
+                await project_text_tag_ids(session, project_id) if text_tags else (),
+            )
+        elif line_transcription is not None and line_transcription.text_tags:
+            text_tags = shift_text_tags(stored_text, text, line_transcription.text_tags)
         if line_transcription is None:
             line_transcription = LineTranscription(
                 line_id=line_id,
@@ -318,10 +342,12 @@ class TranscriptionService:
                 confidence=None,
                 character_confidences=None,
                 seeded_from_transcription_id=seeded_from_transcription_id,
+                text_tags=text_tags or None,
             )
             session.add(line_transcription)
         else:
             line_transcription.text = text
+            line_transcription.text_tags = text_tags or None
             line_transcription.confidence = None
             line_transcription.character_confidences = None
             # The seed records where the accepted text started. A row that

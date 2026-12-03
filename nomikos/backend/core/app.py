@@ -71,6 +71,7 @@ from backend.ml.api.execution_preference import router as execution_preference_r
 from backend.ml.api.models import router as ml_models_router
 from backend.ml.api.registry import router as ml_registry_router
 from backend.project.api.projects import router as projects_router
+from backend.project.api.tags import router as project_tags_router
 from backend.users.api.auth import router as auth_router
 
 logger = logging.getLogger(__name__)
@@ -633,6 +634,7 @@ def create_app() -> FastAPI:
     # part, these address every part of a chapter at once. Mounted after them so the
     # per-page surface stays the one an ambiguous path would resolve to.
     app.include_router(document_batch_router)
+    app.include_router(project_tags_router)
     app.include_router(annotation_history_router)
     app.include_router(segment_health_router)
     app.include_router(segmentation_runs_router)

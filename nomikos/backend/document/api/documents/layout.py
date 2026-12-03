@@ -6,14 +6,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
-from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.annotation.application.line_merge_service import (
-    LineMergeService,
-    LineMergeTextConflict,
+from backend.annotation.application.line_edit_service import (
+    LineCut,
+    LineEditService,
+    TextOffsetCut,
 )
+from backend.annotation.application.line_merge_service import LineMergeService
 from backend.document.api.line_responses import line_response
 from backend.document.api.schemas import (
     BlockCreateRequest,
@@ -22,10 +22,12 @@ from backend.document.api.schemas import (
     LayoutResetRequest,
     LayoutResponse,
     LineCreateRequest,
-    LineMergeConflictResponse,
+    LineCutRequest,
     LineMergeRequest,
     LinePatchRequest,
     LineResponse,
+    LinesBulkDeleteRequest,
+    LineSplitRequest,
     LinesReplaceRequest,
     SegmentPartRequest,
 )
@@ -41,11 +43,12 @@ from infrastructure.db import get_db
 router = APIRouter(prefix="/projects/{project_id}/documents", tags=["documents"])
 _layout = LayoutService()
 _line_merges = LineMergeService()
+_line_edits = LineEditService()
 _enqueue = DocumentJobEnqueueService()
 _capacity = InferenceCapacityService()
 
 
-def _block_response(block: Block) -> BlockResponse:
+def block_response(block: Block) -> BlockResponse:
     return BlockResponse(
         id=block.id,
         part_id=block.part_id,
@@ -53,6 +56,7 @@ def _block_response(block: Block) -> BlockResponse:
         box=block.box,
         manual_geometry=block.manual_geometry,
         label=block.label,
+        tag_id=block.tag_id,
         created_at=block.created_at,
     )
 
@@ -69,7 +73,7 @@ async def list_part_layout(
         db, current_user, project_id, document_id, part_id
     )
     return LayoutResponse(
-        blocks=[_block_response(block) for block in blocks],
+        blocks=[block_response(block) for block in blocks],
         lines=[line_response(line) for line in lines],
     )
 
@@ -98,7 +102,7 @@ async def create_part_block(
         label=body.label or None,
         assign_contained=body.assign_contained,
     )
-    return _block_response(block)
+    return block_response(block)
 
 
 @router.patch("/{document_id}/parts/{part_id}/blocks/{block_id}", response_model=BlockResponse)
@@ -120,7 +124,7 @@ async def patch_part_block(
         block_id,
         **body.model_dump(exclude_unset=True),
     )
-    return _block_response(block)
+    return block_response(block)
 
 
 @router.delete(
@@ -224,16 +228,7 @@ async def delete_part_line(
 # from. The service behind it still lives in the annotation module, next to the
 # geometry it reuses and the has-somebody-worked-on-this rule it must not
 # diverge from.
-@router.post(
-    "/{document_id}/parts/{part_id}/lines/merge",
-    response_model=list[LineResponse],
-    responses={
-        409: {
-            "model": LineMergeConflictResponse,
-            "description": "Several selected lines carry text or a pairing",
-        }
-    },
-)
+@router.post("/{document_id}/parts/{part_id}/lines/merge", response_model=list[LineResponse])
 async def merge_part_lines(
     project_id: UUID,
     document_id: UUID,
@@ -241,40 +236,53 @@ async def merge_part_lines(
     body: LineMergeRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> list[LineResponse] | JSONResponse:
+) -> list[LineResponse]:
     """Fold two or more of this part's lines into one, and answer with the whole list.
 
-    The whole list, rather than the merged row, because the merge renumbers the
-    rows below it: the editor already reloads this shape after a history restore
-    and after every segment-health fix, so a client can replace its state rather
-    than reconcile a partial answer against orders it cannot recompute.
+    The outline is the union of the pieces and every text layer is joined onto
+    the surviving row (ADR 0014). The whole list, because the merge renumbers
+    the rows below it.
     """
-    try:
-        lines = await _line_merges.merge_lines(
-            db,
-            current_user,
-            project_id,
-            document_id,
-            part_id,
-            body.line_ids,
-            body.keep_text_from,
-        )
-    except LineMergeTextConflict as conflict:
-        # Caught here rather than left to the global ConflictError handler, which
-        # answers with a message alone. The client cannot ask "keep whose text?"
-        # without the ids, so this is the one conflict that carries data.
-        return JSONResponse(
-            status_code=status.HTTP_409_CONFLICT,
-            content=jsonable_encoder(
-                {
-                    "error": {
-                        "code": "MERGE_TEXT_CONFLICT",
-                        "message": str(conflict),
-                        "line_ids": conflict.line_ids,
-                    }
-                }
-            ),
-        )
+    lines = await _line_merges.merge_lines(
+        db, current_user, project_id, document_id, part_id, body.line_ids
+    )
+    return [line_response(line) for line in lines]
+
+
+@router.post("/{document_id}/parts/{part_id}/lines/split", response_model=list[LineResponse])
+async def split_part_line(
+    project_id: UUID,
+    document_id: UUID,
+    part_id: UUID,
+    body: LineSplitRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[LineResponse]:
+    """Cut one line in two at a text offset or along a drawn stroke (ADR 0014)."""
+    cut = (
+        LineCut(start=body.cut.points[0], end=body.cut.points[1])
+        if isinstance(body.cut, LineCutRequest)
+        else TextOffsetCut(offset=body.cut.offset, text=body.cut.text)
+    )
+    lines = await _line_edits.split_line(
+        db, current_user, project_id, document_id, part_id, body.line_id, cut
+    )
+    return [line_response(line) for line in lines]
+
+
+@router.post("/{document_id}/parts/{part_id}/lines/bulk-delete", response_model=list[LineResponse])
+async def bulk_delete_part_lines(
+    project_id: UUID,
+    document_id: UUID,
+    part_id: UUID,
+    body: LinesBulkDeleteRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[LineResponse]:
+    """Delete several of this part's lines at once, or none if any id is not on it."""
+    lines = await _line_edits.delete_lines(
+        db, current_user, project_id, document_id, part_id, body.line_ids
+    )
     return [line_response(line) for line in lines]
 
 
@@ -316,7 +324,7 @@ async def reset_part_layout(
         line_ids=body.line_ids,
     )
     return LayoutResponse(
-        blocks=[_block_response(block) for block in blocks],
+        blocks=[block_response(block) for block in blocks],
         lines=[line_response(line) for line in lines],
     )
 

@@ -105,6 +105,7 @@ export function withLocalGroundTruth(
   groundTruthTranscriptionId: string | null,
   lineId: string,
   text: string,
+  textTags?: LineTranscriptionResponse["text_tags"],
 ): LineResponse[] {
   if (!groundTruthTranscriptionId) return lines;
   return lines.map((line) => {
@@ -122,6 +123,7 @@ export function withLocalGroundTruth(
       transcription_kind: "ground_truth",
       text,
       confidence: null,
+      ...(textTags === undefined ? {} : { text_tags: textTags }),
     };
     return { ...line, line_transcriptions: [...existing, nextTranscription] };
   });

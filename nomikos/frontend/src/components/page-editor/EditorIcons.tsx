@@ -201,3 +201,20 @@ export function WorkflowIcon() {
     </svg>
   );
 }
+
+/** A segment outline with a cut across it: the canvas Cut tool. */
+export function CutIcon() {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <rect x="1.8" y="4.5" width="12.4" height="7" rx="1" />
+      <path d="M9.5 1.8l-3 12.4" strokeDasharray="2 1.4" />
+    </svg>
+  );
+}

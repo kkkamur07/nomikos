@@ -7,7 +7,7 @@ import {
 import { invalidateAfter } from "../../../api/resources";
 import { useUnsavedTranscriptGuard } from "../PageEditorTranscriptEditor";
 import { segmentNumberFor, segmentsInNumberOrder } from "../segmentNumbering";
-import { selectionAfterClick } from "../segmentSelection";
+import { selectionAfterBox, selectionAfterClick } from "../segmentSelection";
 import type { StatusMessage } from "../statusMessage";
 import type {
   PairingProgressSetter,
@@ -236,11 +236,10 @@ export function usePairingState({
   }
 
   /**
-   * Select the line a merge kept, from the merge's own response. The server
-   * chooses the survivor, so the draft has to be read from it rather than left
-   * holding the last clicked segment's text, which Save would then write over
-   * the text the merge preserved. ``lines`` is not read: it is still the list
-   * from before the merge when this runs.
+   * Select the line a merge kept (or a split's first piece), from the server's
+   * own response. Its text is the joined (or cut) text, so the draft has to be
+   * read from it rather than left holding the old text, which Save would then
+   * write back. ``lines`` is not read: it is still the old list when this runs.
    */
   function selectMergedSurvivor(survivor: LineResponse | null) {
     setSelectedSegmentIds([]);
@@ -248,6 +247,22 @@ export function usePairingState({
     setTranscriptionSaveMessage(null);
     setApprovedTextDraft(
       survivor ? initialDraftFor(survivor, selectedTranscriptionLayerId) : "",
+    );
+  }
+
+  /** A box adds every segment it touched to the group; see selectionAfterBox. */
+  function addSegmentsToGroup(lineIds: string[]) {
+    const next = selectionAfterBox(
+      { anchorId: selectedSegmentId, groupIds: selectedSegmentIds },
+      lineIds,
+    );
+    setSelectedSegmentIds(next.groupIds);
+    if (next.anchorId === selectedSegmentId) return;
+    setSelectedSegmentId(next.anchorId);
+    const selected = lines.find((line) => line.id === next.anchorId) ?? null;
+    setTranscriptionSaveMessage(null);
+    setApprovedTextDraft(
+      selected ? initialDraftFor(selected, selectedTranscriptionLayerId) : "",
     );
   }
 
@@ -284,6 +299,7 @@ export function usePairingState({
     selectedSegmentIds,
     setSelectedSegmentIds,
     selectMergedSurvivor,
+    addSegmentsToGroup,
     clearSegmentGroup,
     approvedTextDraft,
     setApprovedTextDraft,

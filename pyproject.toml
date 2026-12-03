@@ -13,6 +13,38 @@ version = "0.4.2"
 description = "Manuscript segmentation and transcription runtime for the nomikos platform"
 readme = "nomikos_inference/README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [
+    { name = "Krrish Agarwalla", email = "krrish.agarwalla@campus.lmu.de" },
+    { name = "Astha Gupta", email = "astha.gupta@campus.lmu.de" },
+]
+maintainers = [{ name = "Krrish Agarwalla", email = "krrishmof07@gmail.com" }]
+keywords = [
+    "htr",
+    "ocr",
+    "handwritten-text-recognition",
+    "manuscripts",
+    "segmentation",
+    "transcription",
+    "onnx",
+    "greek",
+    "syriac",
+    "armenian",
+    "coptic",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: English",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+    "Topic :: Text Processing :: Linguistic",
+]
 requires-python = ">=3.11,<3.13"
 # [project].dependencies is the closure that reaches a researcher's laptop.
 # Anything added here is downloaded by every `uv tool install nomikos-inference`,
@@ -46,6 +78,13 @@ dependencies = [
     "scipy>=1.15.0",
     "shapely>=2.1.0",
 ]
+
+[project.urls]
+Homepage = "https://nomikos.app"
+Documentation = "https://github.com/kkkamur07/nomikos/blob/main/nomikos_inference/README.md"
+Source = "https://github.com/kkkamur07/nomikos"
+Issues = "https://github.com/kkkamur07/nomikos/issues"
+Models = "https://huggingface.co/nomikos-project"
 
 [project.scripts]
 # ADR 0002: local inference is a CLI, not a loopback service. `pair` and

@@ -57,6 +57,8 @@ type LayoutMutationsInput = {
     listener: (event: JobCompletionEvent) => void,
   ) => () => void;
   trackJobAndWait: TrackJobAndWait;
+  /** Whether a tag is still in the vocabulary, for undo (ADR 0015). */
+  isLiveTag?: (tagId: string) => boolean;
 };
 
 function samePoints(before: LinePoint[], after: LinePoint[]): boolean {
@@ -89,6 +91,7 @@ export function useLayoutMutations({
   setSubmissionRefusal,
   subscribeToJobCompletion,
   trackJobAndWait,
+  isLiveTag,
 }: LayoutMutationsInput) {
   const linesRef = useRef(lines);
   linesRef.current = lines;
@@ -126,6 +129,7 @@ export function useLayoutMutations({
     selectedSegmentId,
     setSelectedSegmentId,
     subscribeToJobCompletion,
+    isLiveTag,
   });
   const { recordEdit } = undo;
 

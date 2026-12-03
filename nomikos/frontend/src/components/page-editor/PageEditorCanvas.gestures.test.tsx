@@ -1,0 +1,247 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+import type { LineResponse } from "../../api/client";
+import { DEFAULT_PAGE_EDITOR_SETTINGS } from "./pageEditorSettings";
+
+vi.mock("../AuthenticatedImage", () => ({
+  AuthenticatedImage: ({ alt }: { alt: string }) => <img alt={alt} />,
+}));
+
+const { PageEditorCanvas } = await import("./PageEditorCanvas");
+
+type CanvasProps = ComponentProps<typeof PageEditorCanvas>;
+
+function segment(id: string, top: number): LineResponse {
+  return {
+    id,
+    order: top,
+    points: [
+      [10, top],
+      [90, top],
+      [90, top + 20],
+      [10, top + 20],
+    ],
+    baseline: [
+      [10, top + 15],
+      [90, top + 15],
+    ],
+    mask: null,
+    line_transcriptions: [],
+  } as unknown as LineResponse;
+}
+
+const noop = () => undefined;
+
+function canvasProps(overrides: Partial<CanvasProps> = {}): CanvasProps {
+  return {
+    imageUrl: "blob:page",
+    imageAlt: "page",
+    imageWidth: 100,
+    imageHeight: 300,
+    layout: { blocks: [], lines: [] },
+    lines: [segment("A", 10), segment("B", 50), segment("C", 200)],
+    selectedSegmentId: null,
+    selectedSegmentIds: [],
+    pairedSegmentIds: new Set<string>(),
+    mergeBusy: false,
+    mergeError: null,
+    onMergeSelected: noop,
+    onClearMergeSelection: noop,
+    drawingRectangle: false,
+    drawingPolygon: false,
+    draftStart: null,
+    draftPolygon: [],
+    settings: DEFAULT_PAGE_EDITOR_SETTINGS,
+    segmentVertexEditEnabled: false,
+    onSelectTool: noop,
+    onPickDrawMode: noop,
+    canDelete: false,
+    onDeleteSelected: noop,
+    selectedVertexIndex: null,
+    onSelectedVertexChange: noop,
+    commitSignal: 0,
+    onDraftStart: noop,
+    onRectangleDrawn: noop,
+    onPolygonPoint: noop,
+    onPolygonComplete: noop,
+    onSelectLine: noop,
+    onSelectSegment: noop,
+    onSegmentPointsChange: noop,
+    ...overrides,
+  };
+}
+
+function canvas(): SVGSVGElement {
+  return screen.getByRole("group", {
+    name: "Page geometry canvas",
+  }) as unknown as SVGSVGElement;
+}
+
+// jsdom lays nothing out, so a pointer's client position is its page point.
+function drag(
+  from: [number, number],
+  to: [number, number],
+  init: { shiftKey?: boolean } = {},
+) {
+  fireEvent.pointerDown(canvas(), {
+    button: 0,
+    clientX: from[0],
+    clientY: from[1],
+    ...init,
+  });
+  fireEvent.pointerMove(canvas(), { clientX: to[0], clientY: to[1], ...init });
+  fireEvent.pointerUp(window, { clientX: to[0], clientY: to[1] });
+}
+
+describe("PageEditorCanvas box select", () => {
+  it("Shift+drag adds every segment the box touches", () => {
+    const onBoxSelectSegments = vi.fn();
+    render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
+
+    drag([50, 0], [60, 60], { shiftKey: true });
+
+    expect(onBoxSelectSegments).toHaveBeenCalledWith(["A", "B"]);
+  });
+
+  it("a Shift+click that does not travel leaves the toggle to the click", () => {
+    const onBoxSelectSegments = vi.fn();
+    render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
+
+    drag([50, 15], [51, 16], { shiftKey: true });
+
+    expect(onBoxSelectSegments).not.toHaveBeenCalled();
+  });
+
+  it("a plain drag is a pan, not a box", () => {
+    const onBoxSelectSegments = vi.fn();
+    render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
+
+    drag([50, 0], [60, 60]);
+
+    expect(onBoxSelectSegments).not.toHaveBeenCalled();
+  });
+
+  it("inside the selected segment it picks vertices, not segments", () => {
+    const onBoxSelectSegments = vi.fn();
+    const onBoxSelectVertices = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+          onBoxSelectSegments,
+          onBoxSelectVertices,
+        })}
+      />,
+    );
+
+    drag([80, 10], [95, 35], { shiftKey: true });
+
+    expect(onBoxSelectVertices).toHaveBeenCalledWith([1, 2]);
+    expect(onBoxSelectSegments).not.toHaveBeenCalled();
+  });
+
+  it("starting outside the selected segment boxes segments", () => {
+    const onBoxSelectSegments = vi.fn();
+    const onBoxSelectVertices = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+          onBoxSelectSegments,
+          onBoxSelectVertices,
+        })}
+      />,
+    );
+
+    drag([50, 45], [60, 250], { shiftKey: true });
+
+    expect(onBoxSelectSegments).toHaveBeenCalledWith(["B", "C"]);
+    expect(onBoxSelectVertices).not.toHaveBeenCalled();
+  });
+});
+
+describe("PageEditorCanvas cut tool", () => {
+  it("sends the dragged line in page coordinates", () => {
+    const onCutDrawn = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          drawingCut: true,
+          canCut: true,
+          onCutDrawn,
+        })}
+      />,
+    );
+
+    drag([50, 0], [52, 40]);
+
+    expect(onCutDrawn).toHaveBeenCalledWith([
+      [50, 0],
+      [52, 40],
+    ]);
+  });
+
+  it("Esc cancels the line before release", () => {
+    const onCutDrawn = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          drawingCut: true,
+          canCut: true,
+          onCutDrawn,
+        })}
+      />,
+    );
+
+    fireEvent.pointerDown(canvas(), { button: 0, clientX: 50, clientY: 0 });
+    fireEvent.pointerMove(canvas(), { clientX: 52, clientY: 40 });
+    expect(screen.getByLabelText("Cut line")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(window, { clientX: 52, clientY: 40 });
+
+    expect(onCutDrawn).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Cut line")).toBeNull();
+  });
+
+  it("does nothing without a segment to cut", () => {
+    const onCutDrawn = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({ drawingCut: true, canCut: false, onCutDrawn })}
+      />,
+    );
+
+    drag([50, 0], [52, 40]);
+
+    expect(onCutDrawn).not.toHaveBeenCalled();
+  });
+
+  it("the island's Cut button is disabled until one segment is selected", () => {
+    const view = render(<PageEditorCanvas {...canvasProps()} />);
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Cut segment in two (X)",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    view.rerender(
+      <PageEditorCanvas
+        {...canvasProps({ selectedSegmentId: "A", canCut: true })}
+      />,
+    );
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Cut segment in two (X)",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+});

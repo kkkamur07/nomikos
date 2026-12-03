@@ -177,3 +177,112 @@ describe("StripEditBox script font", () => {
     },
   );
 });
+
+describe("StripEditBox split chord", () => {
+  function caretAt(textarea: HTMLTextAreaElement, start: number, end = start) {
+    textarea.setSelectionRange(start, end);
+  }
+
+  it("Cmd+Shift+Enter splits at the caret with the box's text", () => {
+    const onSplitAtCaret = vi.fn();
+    const onKeyDown = vi.fn();
+    const { textarea } = setup({
+      draft: "abc def",
+      showsModelReading: false,
+      onSplitAtCaret,
+      onKeyDown,
+    });
+    caretAt(textarea(), 3);
+    fireEvent.keyDown(textarea(), {
+      key: "Enter",
+      metaKey: true,
+      shiftKey: true,
+    });
+
+    expect(onSplitAtCaret).toHaveBeenCalledWith(3, "abc def");
+    expect(onKeyDown).not.toHaveBeenCalled();
+  });
+
+  it("Ctrl+Shift+Enter works the same way", () => {
+    const onSplitAtCaret = vi.fn();
+    const { textarea } = setup({
+      draft: "abc def",
+      showsModelReading: false,
+      onSplitAtCaret,
+    });
+    caretAt(textarea(), 2);
+    fireEvent.keyDown(textarea(), {
+      key: "Enter",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+    expect(onSplitAtCaret).toHaveBeenCalledWith(2, "abc def");
+  });
+
+  it("plain Cmd+Enter goes to the strip's own handler, not the split", () => {
+    const onSplitAtCaret = vi.fn();
+    const onKeyDown = vi.fn();
+    const { textarea } = setup({
+      draft: "abc def",
+      showsModelReading: false,
+      onSplitAtCaret,
+      onKeyDown,
+    });
+    caretAt(textarea(), 3);
+    fireEvent.keyDown(textarea(), { key: "Enter", metaKey: true });
+
+    expect(onSplitAtCaret).not.toHaveBeenCalled();
+    expect(onKeyDown).toHaveBeenCalled();
+  });
+
+  it("does nothing with the caret at either end or a selection", () => {
+    const onSplitAtCaret = vi.fn();
+    const { textarea } = setup({
+      draft: "abc def",
+      showsModelReading: false,
+      onSplitAtCaret,
+    });
+    const chord = { key: "Enter", metaKey: true, shiftKey: true };
+    caretAt(textarea(), 0);
+    fireEvent.keyDown(textarea(), chord);
+    caretAt(textarea(), 7);
+    fireEvent.keyDown(textarea(), chord);
+    caretAt(textarea(), 1, 4);
+    fireEvent.keyDown(textarea(), chord);
+
+    expect(onSplitAtCaret).not.toHaveBeenCalled();
+  });
+});
+
+describe("StripEditBox tags beside the split chord", () => {
+  it("underlines spans, reports the selection, and still splits", () => {
+    const onSplitAtCaret = vi.fn();
+    const onSelectionChange = vi.fn();
+    const onKeyDown = vi.fn();
+    const { textarea } = setup({
+      draft: "abc def",
+      showsModelReading: false,
+      spans: [{ tag_id: "t-person", offset: 4, length: 3 }],
+      onSelectionChange,
+      onSplitAtCaret,
+      onKeyDown,
+    });
+    expect(document.querySelector(".pe-tag-run")?.textContent).toBe("def");
+
+    textarea().setSelectionRange(4, 7);
+    fireEvent.select(textarea());
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ start: 4, end: 7 });
+    fireEvent.keyDown(textarea(), { key: "k", metaKey: true });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+
+    textarea().setSelectionRange(3, 3);
+    fireEvent.keyDown(textarea(), {
+      key: "Enter",
+      metaKey: true,
+      shiftKey: true,
+    });
+    expect(onSplitAtCaret).toHaveBeenCalledWith(3, "abc def");
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+});

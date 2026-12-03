@@ -14,6 +14,7 @@ import { jobsApi, waitForJob } from "./jobs";
 import { partsApi } from "./parts";
 import { authApi, projectsApi } from "./projects";
 import { publicDocumentsApi } from "./publicDocuments";
+import { tagsApi } from "./tags";
 
 export * from "./types";
 export {
@@ -32,4 +33,5 @@ export const api = {
   ...partsApi,
   ...publicDocumentsApi,
   ...jobsApi,
+  ...tagsApi,
 };

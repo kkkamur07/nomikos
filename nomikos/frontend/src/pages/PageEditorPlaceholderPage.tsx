@@ -16,11 +16,7 @@ import {
   confirmLeaveWithUnsavedRows,
   PageEditorTranscriptEditor,
 } from "../components/page-editor/PageEditorTranscriptEditor";
-import { PageEditorMergeConflictDialog } from "../components/page-editor/PageEditorMergeConflictDialog";
-import {
-  inPageOrder,
-  prunedGroup,
-} from "../components/page-editor/segmentSelection";
+import { prunedGroup } from "../components/page-editor/segmentSelection";
 import { PageEditorPageRailSlot } from "../components/page-editor/PageEditorPageRailSlot";
 import { PageEditorTranscriptionStrip } from "../components/page-editor/PageEditorTranscriptionStrip";
 import { PageEditorShell } from "../components/page-editor/PageEditorShell";
@@ -48,12 +44,20 @@ import {
   usePageTurns,
   usePairingState,
   useRegions,
+  useSegmentEdits,
   useSegmentHealth,
-  useSegmentMerge,
 } from "../components/page-editor/hooks";
 import { useEditorDrawState } from "../components/page-editor/hooks/useEditorDrawState";
 import { useEditorSelection } from "../components/page-editor/hooks/useEditorSelection";
 import { useEditorShortcuts } from "../components/page-editor/hooks/useEditorShortcuts";
+import { useLineTag } from "../components/page-editor/hooks/useLineTag";
+import {
+  layoutWithoutTag,
+  linesWithoutTag,
+  useTags,
+  withoutDeletedTags,
+} from "../components/page-editor/hooks/useTags";
+import { TagsContext } from "../components/page-editor/tagsContext";
 import { segmentIdsWithGroundTruth } from "../components/page-editor/hooks/utils";
 import { scriptFontAttributes } from "../components/document/scriptFonts";
 
@@ -218,6 +222,13 @@ export function PageEditorPlaceholderPage() {
     trackJobAndWait: jobQueue.trackAndWait,
   });
 
+  // The vocabulary as of the last render. Undo reads it to leave out a tag
+  // deleted since the edit it replays was recorded (ADR 0015).
+  const liveTagIdsRef = useRef<ReadonlyMap<string, unknown> | null>(null);
+  const isLiveTag = useCallback(
+    (tagId: string) => liveTagIdsRef.current?.has(tagId) ?? true,
+    [],
+  );
   const layoutMutations = useLayoutMutations({
     projectId,
     documentId,
@@ -238,31 +249,25 @@ export function PageEditorPlaceholderPage() {
     setSubmissionRefusal,
     trackJobAndWait: jobQueue.trackAndWait,
     subscribeToJobCompletion: jobQueue.subscribeToJobCompletion,
+    isLiveTag,
   });
 
-  const segmentMerge = useSegmentMerge({
+  const segmentEdits = useSegmentEdits({
     projectId,
     documentId,
     partId,
+    lines,
     setLines,
     setTextLines,
     setPairingProgress,
-    // The group is gone once it has been merged; the survivor stays selected so
-    // the strip shows the text that was kept rather than nothing at all.
-    onMerged: (survivor) => {
-      pairing.selectMergedSurvivor(survivor);
-      setSelectedVertexIndex(null);
-    },
+    setLineError,
+    pairing,
+    onLinesReplaced: () => setSelectedVertexIndex(null),
+    editRevision: layoutMutations.editUndoRevision,
   });
-
-  const mergeSelectedSegments = useCallback(() => {
-    const group = inPageOrder(
-      pairing.selectedSegmentIds,
-      lines.map((line) => line.id),
-    );
-    if (group.length < 2) return;
-    void segmentMerge.mergeSegments(group);
-  }, [pairing.selectedSegmentIds, lines, segmentMerge]);
+  const undoOffer = segmentEdits.undoOffer;
+  const segmentMerge = segmentEdits.merge;
+  const groupSize = pairing.selectedSegmentIds.length;
 
   // A merge, a delete or a re-segment replaces the line list. Ids the group
   // still names would be a 404 on the next merge, so they go with them.
@@ -287,6 +292,21 @@ export function PageEditorPlaceholderPage() {
     onRecordEdit: layoutMutations.recordRegionEdit,
   });
   const { selectedRegionId, setSelectedRegionId } = regions;
+  // A deleted tag leaves this page's regions, segments and spans at once;
+  // the server cleared it from the saved rows already.
+  const projectTags = useTags(projectId, (tagId) => {
+    setLayout((current) => layoutWithoutTag(current, tagId));
+    setLines((current) => linesWithoutTag(current, tagId));
+  });
+  liveTagIdsRef.current = projectTags.byId;
+  const setLineTag = useLineTag({
+    projectId,
+    documentId,
+    partId,
+    lines,
+    setLines,
+    setLineError,
+  });
 
   const { selectedLineId, segmenting, replaceWithManualLine } = layoutMutations;
   const {
@@ -313,6 +333,7 @@ export function PageEditorPlaceholderPage() {
     setStripDismissed,
     setSelectedRegionId,
     resetTools,
+    setLineError,
   });
 
   const pairedIds = useMemo(() => segmentIdsWithGroundTruth(lines), [lines]);
@@ -400,15 +421,20 @@ export function PageEditorPlaceholderPage() {
     selectedSegmentId,
     selectedLineId,
     selectedVertexIndex,
+    selectedVertexCount: selection.selectedVertexIndices.length,
+    segmentGroupSize: groupSize,
     onPickDrawMode: pickDrawMode,
+    canCut: Boolean(selectedSegmentId) && groupSize === 0,
     onRemoveSelectedVertex: selection.removeSelectedVertex,
+    onRemoveSelectedVertices: selection.removeSelectedVertices,
     onDeleteSelection: selection.deleteSelection,
+    onDeleteGroup: segmentEdits.deleteSelectedGroup,
     onEscape: selection.clearSelection,
-    onMerge:
-      pairing.selectedSegmentIds.length >= 2
-        ? mergeSelectedSegments
-        : undefined,
-    onUndo: () => void layoutMutations.undoEdit(),
+    onMerge: groupSize >= 2 ? segmentEdits.mergeSelected : undefined,
+    // The Undo line stands only until a newer edit is recorded, so while it
+    // shows it is the latest thing to take back.
+    onUndo: () =>
+      void (undoOffer.offer ? undoOffer.undo() : layoutMutations.undoEdit()),
     onRedo: () => void layoutMutations.redoEdit(),
     canCompletePolygon: draw.canCompletePolygon,
     onCompletePolygon: completeDraftPolygon,
@@ -441,6 +467,9 @@ export function PageEditorPlaceholderPage() {
     pairingError,
     layoutError,
     lineError,
+    undoOffer: undoOffer.offer
+      ? { text: undoOffer.offer.text, onUndo: () => void undoOffer.undo() }
+      : null,
   };
 
   function handleDocumentWorkflowChange(workflow: DocumentWorkflow) {
@@ -464,6 +493,7 @@ export function PageEditorPlaceholderPage() {
     selectedSegment,
     selectedSegmentNumber,
     selectedVertexIndex,
+    selectedVertexCount: selection.selectedVertexIndices.length,
   });
 
   const preferredModelLayerId =
@@ -497,7 +527,7 @@ export function PageEditorPlaceholderPage() {
         pairedSegmentIds={pairedIds}
         mergeBusy={segmentMerge.merging}
         mergeError={segmentMerge.mergeError}
-        onMergeSelected={mergeSelectedSegments}
+        onMergeSelected={segmentEdits.mergeSelected}
         onClearMergeSelection={() => {
           pairing.setSelectedSegmentIds([]);
           segmentMerge.setMergeError(null);
@@ -509,6 +539,15 @@ export function PageEditorPlaceholderPage() {
         drawingRectangle={draw.drawMode === "rectangle"}
         drawingRegion={draw.drawMode === "region"}
         drawingPolygon={draw.drawMode === "polygon"}
+        drawingCut={draw.drawMode === "cut"}
+        canCut={Boolean(selectedSegmentId) && groupSize === 0}
+        onCutDrawn={(points) => {
+          draw.setDrawMode("none");
+          segmentEdits.cutSelected(points);
+        }}
+        onBoxSelectSegments={selection.addSegmentsToGroup}
+        onBoxSelectVertices={selection.selectVertices}
+        selectedVertexIndices={selection.selectedVertexIndices}
         draftStart={draw.draftStart}
         draftPolygon={draw.draftPolygon}
         onDraftStart={draw.setDraftStart}
@@ -525,9 +564,13 @@ export function PageEditorPlaceholderPage() {
         onSelectTool={selection.clearSelection}
         onPickDrawMode={pickDrawMode}
         canDelete={selection.hasSelection}
-        onDeleteSelected={selection.deleteSelection}
+        onDeleteSelected={
+          groupSize >= 2
+            ? segmentEdits.deleteSelectedGroup
+            : selection.deleteSelection
+        }
         selectedVertexIndex={selectedVertexIndex}
-        onSelectedVertexChange={setSelectedVertexIndex}
+        onSelectedVertexChange={selection.selectVertex}
         commitSignal={selection.vertexCommitSignal}
         onSegmentPointsChange={layoutMutations.updateSegmentPoints}
       />
@@ -543,6 +586,10 @@ export function PageEditorPlaceholderPage() {
         onAssign={(segmentId, regionId) =>
           void regions.assignSegmentToRegion(segmentId, regionId)
         }
+        onTagRegion={(regionId, tagId) =>
+          void regions.setRegionTag(regionId, tagId)
+        }
+        onTagSegment={(segmentId, tagId) => void setLineTag(segmentId, tagId)}
         onClose={() => setSelectedRegionId(null)}
         error={regions.regionError}
       />
@@ -553,7 +600,7 @@ export function PageEditorPlaceholderPage() {
     </>
   );
 
-  return (
+  const shell = (
     <PageEditorShell
       loading={loading}
       backHref={documentHrefFor(projectId, documentId)}
@@ -662,7 +709,15 @@ export function PageEditorPlaceholderPage() {
                       onFocusSegment={(id) =>
                         setFocusRequest({ segmentId: id, nonce: Date.now() })
                       }
-                      onCommitText={pairing.commitLineText}
+                      onCommitText={(lineId, text, previousText, textTags) =>
+                        pairing.commitLineText(
+                          lineId,
+                          text,
+                          previousText,
+                          undefined,
+                          withoutDeletedTags(textTags, projectTags.deleted),
+                        )
+                      }
                       onReloadLine={pairing.reloadLineText}
                       onReturnToCanvas={() =>
                         window.document
@@ -677,6 +732,8 @@ export function PageEditorPlaceholderPage() {
                         return focusRow;
                       }}
                       scaleFontToMask={canvasSettings.transcriptFontFromMask}
+                      onSplitLine={segmentEdits.splitAtCaret}
+                      draftResets={segmentEdits.draftResets}
                       onClose={() =>
                         handleCanvasSettingsChange({
                           ...canvasSettings,
@@ -718,10 +775,17 @@ export function PageEditorPlaceholderPage() {
             selectedTranscriptionLayer={pairing.selectedTranscriptionLayer}
             approvedTextDraft={pairing.approvedTextDraft}
             onApprovedTextDraftChange={pairing.setApprovedTextDraft}
-            onSaveText={pairing.saveSelectedSegmentText}
+            onSaveText={(textTags) =>
+              pairing.saveSelectedSegmentText(
+                withoutDeletedTags(textTags, projectTags.deleted),
+              )
+            }
             onApproveModelReading={pairing.promoteSelectedSegmentToGroundTruth}
             onRunSegmentOcr={pairing.runSegmentOcr}
             onNavigateSegment={pairing.navigateSegment}
+            onSplitAtCaret={(lineId, offset, text) =>
+              void segmentEdits.splitAtCaret(lineId, offset, text)
+            }
             onDismiss={() => setStripDismissed(true)}
             lines={lines}
             selectedSegmentId={selectedSegmentId}
@@ -732,17 +796,13 @@ export function PageEditorPlaceholderPage() {
             ocrScope={ocrScope}
             backgroundJobsActive={runState.backgroundJobsActive}
           />
-
-          <PageEditorMergeConflictDialog
-            open={segmentMerge.conflict !== null}
-            lineIds={segmentMerge.conflict?.lineIds ?? []}
-            lines={lines}
-            busy={segmentMerge.merging}
-            onCancel={segmentMerge.dismissConflict}
-            onKeep={segmentMerge.resolveConflict}
-          />
         </div>
       )}
     </PageEditorShell>
+  );
+
+  // One tag vocabulary for the canvas, the region panel and both text boxes.
+  return (
+    <TagsContext.Provider value={projectTags}>{shell}</TagsContext.Provider>
   );
 }

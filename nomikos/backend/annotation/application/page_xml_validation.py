@@ -15,6 +15,7 @@ it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from xml.etree.ElementTree import Element, ParseError, fromstring
 
@@ -109,8 +110,11 @@ def _check_reading_order(page: Element, regions: list[Element], result: PageXmlV
 
 
 #: The tags kraken's ``page.py`` acts on. Writing one is a claim about the line or
-#: region class, or about reading order, so an exporter has to mean it.
+#: region class, or about reading order, so an exporter has to mean it. ``structure``
+#: is allowed in exactly one shape, ``structure {type:<key>;}`` (a human tagged the
+#: element); the other two are never written.
 _KRAKEN_TAGS = frozenset({"structure", "readingOrder", "split"})
+_STRUCTURE_VALUE = re.compile(r"[^\s{};:]+")
 
 
 def _check_custom(element: Element, label: str, result: PageXmlValidation) -> dict[str, str]:
@@ -130,6 +134,14 @@ def _check_custom(element: Element, label: str, result: PageXmlValidation) -> di
             result.problems.append(f"{label}: custom {custom!r} is not `tag {{key:value;}}`")
             return {}
         tag, _, body = chunk.partition("{")
+        if tag.strip() == "structure":
+            pairs = [item.strip() for item in body.split(";") if item.strip()]
+            key, _, value = pairs[0].partition(":") if len(pairs) == 1 else ("", "", "")
+            if key.strip() != "type" or not _STRUCTURE_VALUE.fullmatch(value.strip()):
+                result.problems.append(
+                    f"{label}: structure chunk must be exactly `structure {{type:<key>;}}`"
+                )
+            continue
         if tag.strip() in _KRAKEN_TAGS:
             result.problems.append(f"{label}: custom claims the kraken tag {tag.strip()!r}")
         for pair in (item.strip() for item in body.split(";") if item.strip()):

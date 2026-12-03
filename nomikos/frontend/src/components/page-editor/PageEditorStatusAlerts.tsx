@@ -41,6 +41,8 @@ type PageEditorStatusAlertsProps = {
   pairingError: string | null;
   layoutError: string | null;
   lineError: string | null;
+  /** "Deleted 37 segments." with its Undo, while the offer stands. */
+  undoOffer?: { text: string; onUndo: () => void } | null;
 };
 
 function StatusItem({
@@ -95,10 +97,23 @@ export function PageEditorStatusAlerts(props: PageEditorStatusAlertsProps) {
   useErrorToast(unavailable("Segment", props.lineError));
 
   const alerts = stickyAlerts(props);
-  if (alerts.length === 0) return null;
+  const { undoOffer } = props;
+  if (alerts.length === 0 && !undoOffer) return null;
 
   return (
     <div className="pe-status-alerts">
+      {undoOffer && (
+        <div className="pe-status-item" role="status">
+          <span>{undoOffer.text}</span>
+          <button
+            type="button"
+            className="pe-status-undo"
+            onClick={undoOffer.onUndo}
+          >
+            Undo
+          </button>
+        </div>
+      )}
       {alerts.map((alert) => (
         <StatusItem
           key={alert.kind}
@@ -113,5 +128,5 @@ export function PageEditorStatusAlerts(props: PageEditorStatusAlertsProps) {
 export function hasPageEditorStatusAlerts(
   props: PageEditorStatusAlertsProps,
 ): boolean {
-  return stickyAlerts(props).length > 0;
+  return stickyAlerts(props).length > 0 || Boolean(props.undoOffer);
 }
