@@ -150,11 +150,17 @@ Leave it open: it takes pages from your jobs one at a time. In the page
 editor's settings, tick "Use my computer when it is available". The editor
 says "The agent is running on this computer." or "The agent is not running on
 this computer, so jobs go to the cloud." Each job says "Running on your
-computer." or "Ran in the cloud." If your computer is off, nothing fails.
+computer." or "Ran in the cloud." If your computer is off, jobs go to the cloud
+instead, but only while a cloud worker is online; if none is, the editor
+refuses the job with "No inference host is available right now: your computer
+is not running the nomikos agent, and no cloud worker is online. Start the
+agent and try again."
 
 ### Stop
 
-Press **Ctrl+C**. New jobs go to the cloud until you run `nomikos run` again.
+Press **Ctrl+C**. New jobs go to the cloud until you run `nomikos run` again,
+or are refused with "No inference host is available right now" if no cloud
+worker is online.
 
 ```text
 Stopped. 3 pages done, 0 failed.
@@ -172,8 +178,11 @@ uv tool upgrade nomikos-inference
 ```
 
 With `pipx`: `pipx upgrade nomikos-inference`. Check with `nomikos --version`.
-`nomikos run` says when a
-newer version is out and refuses to start when the platform needs one.
+`nomikos run` says when a newer version is out and keeps working. When the
+platform needs a newer version, `nomikos run` installs it first (with `pip`,
+or `uv pip` for a `uv tool` install), replacing the installed program, then
+restarts itself. If that install fails, it stops and says "Upgrade this agent
+yourself and start it again:" followed by the command.
 
 ## Troubleshooting
 
@@ -189,8 +198,10 @@ The 180 days are over. Run `nomikos pair --force`.
 
 **`nomikos run` stops and says to upgrade**
 
-The platform needs a newer version; the message names it and ends in "then
-run this again."
+The platform needs a newer version and the automatic upgrade could not
+install it, or the platform raised its minimum while `nomikos run` was already
+running. The message names the version and ends in "Upgrade this agent
+yourself and start it again:" or "then run this again."
 
 ```bash
 uv tool upgrade nomikos-inference
