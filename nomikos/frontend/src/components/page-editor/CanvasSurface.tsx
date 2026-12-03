@@ -30,9 +30,13 @@ import {
   type SegmentLook,
 } from "./CanvasLayers";
 import type { PageEditorCanvasSettings } from "./pageEditorSettings";
-import { isAdditiveClick } from "./segmentSelection";
+import { isAdditiveClick, translatePoints } from "./segmentSelection";
 import { segmentNumbersById, segmentsInNumberOrder } from "./segmentNumbering";
-import type { DragGesture } from "./useCanvasDragGesture";
+import {
+  moveDelta,
+  type DragGesture,
+  type DragPress,
+} from "./useCanvasDragGesture";
 import { useStableCallback } from "./useStableCallback";
 
 export type CanvasSurfaceProps = {
@@ -55,10 +59,7 @@ export type CanvasSurfaceProps = {
   /** A canvas-owned drag in progress (box select or cut), for drawing. */
   dragGesture?: DragGesture | null;
   /** A press the canvas may own; true when it started a drag. */
-  onDragStart?: (
-    point: LinePoint,
-    event: { button: number; shiftKey: boolean },
-  ) => boolean;
+  onDragStart?: (point: LinePoint, press: DragPress) => boolean;
   onDragMove?: (point: LinePoint) => void;
   draftStart: LinePoint | null;
   draftEnd: LinePoint | null;
@@ -75,9 +76,12 @@ export type CanvasSurfaceProps = {
   onSelectLine: (lineId: string) => void;
   /** ``additive`` is a shift-click or cmd/ctrl-click: toggle, do not replace. */
   onSelectSegment: (lineId: string, additive: boolean) => void;
+  /** Double-click on a box: edit its points (point level). */
+  onEnterPoints?: (lineId: string) => void;
   /** The region (block) picked on the canvas, ADR 0011. */
   selectedRegionId?: string | null;
   onSelectRegion?: (regionId: string) => void;
+  /** Point level: the selected box shows its vertices and gestures pick them. */
   segmentVertexEditEnabled: boolean;
   /**
    * Space is held, so the pointer belongs to the pan gesture no matter which
@@ -89,7 +93,6 @@ export type CanvasSurfaceProps = {
   vertexEditPoints: LinePoint[] | null;
   draggedVertexIndex: number | null;
   pendingVertexIndex: number | null;
-  selectedVertexIndex: number | null;
   selectedVertexIndices?: readonly number[];
   onVertexPointerDown: (
     vertexIndex: number,
@@ -188,7 +191,7 @@ function surfaceCursor(
     return "crosshair";
   }
   if (vertexInteracting) return "grabbing";
-  return props.segmentVertexEditEnabled ? "default" : "grab";
+  return "default";
 }
 
 /** Image coordinates of a pointer event on the canvas. */
@@ -229,7 +232,16 @@ function useDrawingHandlers(
         props.onDraftStart(toPoint(event));
         return;
       }
-      if (panOverride || !props.onDragStart?.(toPoint(event), event)) return;
+      if (panOverride || !(event.target instanceof Element)) return;
+      const pressedLine = event.target.closest("[data-line-id]");
+      const press: DragPress = {
+        button: event.button,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        lineId: pressedLine?.getAttribute("data-line-id") ?? null,
+      };
+      if (!props.onDragStart?.(toPoint(event), press)) return;
       event.stopPropagation();
     },
     onPointerMove: (event: PointerEvent<SVGSVGElement>) => {
@@ -260,7 +272,14 @@ function useDrawingHandlers(
       props.onRectangleDrawn(toPoint(event));
     },
     onClick: (event: MouseEvent<SVGSVGElement>) => {
-      if (!drawsPolygon) return;
+      // Shapes stop their own clicks, so what reaches here is empty space:
+      // at point level that clears the picked vertices.
+      if (!drawsPolygon) {
+        if (props.segmentVertexEditEnabled && !panOverride) {
+          props.onSelectVertex(null);
+        }
+        return;
+      }
       event.stopPropagation();
       props.onPolygonPoint(toPoint(event));
     },
@@ -380,29 +399,40 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
       event.stopPropagation();
       // The Cut tool owns the press; the click it ends in selects nothing.
       if (props.drawingCut) return;
-      // A modified click is always about the group. Without this an additive
-      // click on the segment already selected would insert a vertex instead of
-      // dropping it back out of the group.
-      if (isAdditiveClick(event)) {
-        props.onSelectVertex(null);
-        props.onSelectSegment(lineId, true);
+      const owner = segmentVertexEditEnabled && lineId === selectedSegmentId;
+      if (owner) {
+        // At point level a click on the box's edge adds a vertex there; a
+        // click anywhere else inside it is empty space for its vertices.
+        const nextPoints =
+          segmentPoints.length >= 3
+            ? insertPolygonVertexAtClick(
+                segmentPoints,
+                toPoint(event),
+                edgeHitDistance,
+              )
+            : null;
+        if (nextPoints) props.onInsertVertexOnEdge(nextPoints);
+        else props.onSelectVertex(null);
         return;
       }
-      const editable = lineId === selectedSegmentId && segmentVertexEditEnabled;
-      if (editable && segmentPoints.length >= 3) {
-        const nextPoints = insertPolygonVertexAtClick(
-          segmentPoints,
-          toPoint(event),
-          edgeHitDistance,
-        );
-        if (nextPoints) {
-          props.onInsertVertexOnEdge(nextPoints);
-          return;
-        }
-      }
-      props.onSelectVertex(null);
-      props.onSelectSegment(lineId, false);
+      // Another box: at point level this leaves it and selects that box.
+      props.onSelectSegment(
+        lineId,
+        !segmentVertexEditEnabled && isAdditiveClick(event),
+      );
     },
+  );
+  const onSegmentDoubleClick = useStableCallback((lineId: string) => {
+    if (props.drawingCut || props.drawingPolygon || props.drawingRectangle) {
+      return;
+    }
+    props.onEnterPoints?.(lineId);
+  });
+  // A move in progress draws its boxes where they will land.
+  const dragDelta = moveDelta(props.dragGesture ?? null);
+  const movingIds = useMemo(
+    () => new Set(dragDelta ? (props.dragGesture?.movingIds ?? []) : []),
+    [dragDelta, props.dragGesture?.movingIds],
   );
   const handlers = useDrawingHandlers(props, toPoint, vertexInteracting);
   const hoverStrokeWidth = scale.stroke(2.4);
@@ -475,9 +505,11 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
               grouped={grouped}
               paired={paired}
               segmentPoints={
-                selected && vertexEditPoints && vertexEditPoints.length >= 3
-                  ? vertexEditPoints
-                  : line.points
+                dragDelta && movingIds.has(line.id)
+                  ? translatePoints(line.points, dragDelta)
+                  : selected && vertexEditPoints && vertexEditPoints.length >= 3
+                    ? vertexEditPoints
+                    : line.points
               }
               // A group member reads as selected. Only the anchor is *the*
               // selected segment, though: vertex editing and the transcription
@@ -493,6 +525,7 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
               hoverStrokeWidth={hoverStrokeWidth}
               editable={selected && segmentVertexEditEnabled}
               onClick={onSegmentClick}
+              onDoubleClick={onSegmentDoubleClick}
               onActivate={props.onSelectSegment}
               onHover={onHoverSegment}
             />
@@ -520,7 +553,6 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
           <VertexHandles
             segmentId={selectedSegmentId}
             vertexPoints={vertexEditPoints}
-            selectedVertexIndex={props.selectedVertexIndex}
             selectedVertexIndices={props.selectedVertexIndices}
             dragging={draggedVertexIndex !== null}
             stroke={scale.stroke}

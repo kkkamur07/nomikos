@@ -18,6 +18,11 @@ import {
   SPLIT_ARIA_KEYSHORTCUTS,
 } from "./pageEditorShortcuts";
 import type { TextSpan } from "./textSpans";
+import { markLineTextBaseline } from "./lineTextUndo";
+import { joinCaret } from "./lineJoin";
+
+/** Put the caret before ``tail`` once the box shows ``segmentId``'s text. */
+export type StripCaretRequest = { segmentId: string; tail: string };
 
 type StripEditBoxProps = {
   segmentId: string | null;
@@ -35,6 +40,12 @@ type StripEditBoxProps = {
   onSelectionChange?: (selection: CodePointSelection) => void;
   /** Cmd/Ctrl+Shift+Enter: split the line at the caret, with the box's text. */
   onSplitAtCaret?: (offset: number, text: string) => void;
+  /** Backspace at the very start (no selection), with the box's text. */
+  onJoinWithPrevious?: (text: string) => void;
+  /** A joined line's caret, placed once; a new object asks again. */
+  caretRequest?: StripCaretRequest | null;
+  /** A join is out: no typing, split or second join until it settles. */
+  busy?: boolean;
 };
 
 /**
@@ -60,8 +71,15 @@ export function StripEditBox({
   spans,
   onSelectionChange,
   onSplitAtCaret,
+  onJoinWithPrevious,
+  caretRequest = null,
+  busy = false,
 }: StripEditBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // What the researcher last typed. A draft that differs came from outside
+  // (another line opened, a save reloaded it), so it has no typing to undo.
+  const typedRef = useRef<string | null>(null);
+  const placedCaretRef = useRef<StripCaretRequest | null>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const coloured = showsModelReading && modelReading !== null;
   const direction = textDirection(draft);
@@ -94,6 +112,23 @@ export function StripEditBox({
     // Runs per opened line and per new reading, not per keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segmentId, modelText]);
+
+  useLayoutEffect(() => {
+    if (draft !== typedRef.current) {
+      markLineTextBaseline(textareaRef.current, draft);
+    }
+  }, [draft]);
+
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || !caretRequest || placedCaretRef.current === caretRequest)
+      return;
+    if (caretRequest.segmentId !== segmentId) return;
+    placedCaretRef.current = caretRequest;
+    const caret = joinCaret(draft, caretRequest.tail);
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(caret, caret);
+  }, [caretRequest, segmentId, draft]);
 
   return (
     <div
@@ -136,7 +171,12 @@ export function StripEditBox({
         placeholder="Type the transcription…"
         value={draft}
         disabled={disabled}
+        readOnly={busy}
+        aria-busy={busy || undefined}
+        onFocus={(event) => markLineTextBaseline(event.currentTarget)}
         onChange={(event) => {
+          if (busy) return;
+          typedRef.current = event.target.value;
           onChange(event.target.value);
           syncScroll();
         }}
@@ -154,12 +194,27 @@ export function StripEditBox({
             : undefined
         }
         onKeyDown={(event) => {
+          if (busy) return;
           if (onSplitAtCaret && isSplitChord(event)) {
             event.preventDefault();
             const { selectionStart, selectionEnd, value } = event.currentTarget;
             if (caretSplitsText(value, selectionStart, selectionEnd)) {
               onSplitAtCaret(selectionStart, value);
             }
+            return;
+          }
+          const { selectionStart, selectionEnd } = event.currentTarget;
+          if (
+            onJoinWithPrevious &&
+            event.key === "Backspace" &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            selectionStart === 0 &&
+            selectionEnd === 0
+          ) {
+            event.preventDefault();
+            onJoinWithPrevious(event.currentTarget.value);
             return;
           }
           onKeyDown(event);

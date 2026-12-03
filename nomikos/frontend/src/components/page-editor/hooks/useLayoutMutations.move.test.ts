@@ -1,0 +1,127 @@
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { LineResponse } from "../../../api/client";
+import type { api } from "../../../api/client";
+import { useLayoutMutations } from "./useLayoutMutations";
+
+const patchPartLine = vi.fn();
+const getPagePairing = vi.fn();
+
+vi.mock("../../../api/client", () => ({
+  api: {
+    patchPartLine: (...args: Parameters<typeof api.patchPartLine>) =>
+      patchPartLine(...args),
+    getPagePairing: (...args: Parameters<typeof api.getPagePairing>) =>
+      getPagePairing(...args),
+  },
+}));
+
+function line(id: string, top: number): LineResponse {
+  return {
+    id,
+    order: top,
+    points: [
+      [0, top],
+      [10, top],
+      [10, top + 5],
+    ],
+    baseline: { type: "LineString", coordinates: [[0, top + 4]] },
+    source: "machine",
+  } as unknown as LineResponse;
+}
+
+function setup() {
+  let lines = [line("a", 0), line("b", 10), line("c", 20)];
+  const setLineError = vi.fn();
+  const view = renderHook(() =>
+    useLayoutMutations({
+      projectId: "p",
+      documentId: "d",
+      partId: "part",
+      layout: { blocks: [], lines: [] },
+      setLayout: vi.fn(),
+      lines,
+      setLines: (next) => {
+        lines = typeof next === "function" ? next(lines) : next;
+      },
+      setLineError,
+      setTextLines: vi.fn(),
+      setPairingProgress: vi.fn(),
+      setPairingError: vi.fn(),
+      selectedSegmentId: null,
+      setSelectedSegmentId: vi.fn(),
+      setApprovedTextDraft: vi.fn(),
+      onDrawComplete: vi.fn(),
+      setSubmissionRefusal: vi.fn(),
+      trackJobAndWait: vi.fn(),
+    }),
+  );
+  return { view, setLineError, current: () => lines };
+}
+
+describe("useLayoutMutations moveSegments", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      Promise.resolve({ id, ...body }),
+    );
+    getPagePairing.mockResolvedValue({ text_lines: [], progress: null });
+  });
+
+  it("moves outline and baseline of every segment, one undo step back", async () => {
+    const { view, current } = setup();
+
+    await act(() => view.result.current.moveSegments(["a", "b"], [3, -2]));
+
+    expect(patchPartLine).toHaveBeenCalledTimes(2);
+    expect(patchPartLine).toHaveBeenCalledWith("p", "d", "part", "a", {
+      points: [
+        [3, -2],
+        [13, -2],
+        [13, 3],
+      ],
+      baseline: { type: "LineString", coordinates: [[3, 2]] },
+    });
+    expect(current().find((l) => l.id === "c")?.points[0]).toEqual([0, 20]);
+    expect(current().find((l) => l.id === "b")?.source).toBe("manual");
+
+    patchPartLine.mockClear();
+    await act(() => view.result.current.undoEdit());
+
+    expect(patchPartLine).toHaveBeenCalledTimes(2);
+    expect(patchPartLine).toHaveBeenCalledWith("p", "d", "part", "b", {
+      points: [
+        [0, 10],
+        [10, 10],
+        [10, 15],
+      ],
+      baseline: { type: "LineString", coordinates: [[0, 14]] },
+    });
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([0, 0]);
+  });
+
+  it("puts back a segment whose write fails and records only the rest", async () => {
+    const { view, current, setLineError } = setup();
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      id === "b"
+        ? Promise.reject(new Error("nope"))
+        : Promise.resolve({ id, ...body }),
+    );
+
+    await act(() => view.result.current.moveSegments(["a", "b"], [5, 0]));
+
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([5, 0]);
+    expect(current().find((l) => l.id === "b")?.points[0]).toEqual([0, 10]);
+    expect(current().find((l) => l.id === "b")?.source).toBe("machine");
+    expect(setLineError).toHaveBeenLastCalledWith(expect.any(String));
+
+    patchPartLine.mockClear();
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      Promise.resolve({ id, ...body }),
+    );
+    await act(() => view.result.current.undoEdit());
+    expect(patchPartLine).toHaveBeenCalledTimes(1);
+    expect(patchPartLine.mock.calls[0][3]).toBe("a");
+  });
+});

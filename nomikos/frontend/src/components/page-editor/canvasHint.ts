@@ -13,9 +13,12 @@ export type CanvasHintState = {
   draftPointCount: number;
   selectedSegment: LineResponse | null;
   selectedSegmentNumber: number | null;
-  selectedVertexIndex: number | null;
-  /** Vertices a Shift+drag box picked on the selected segment. */
+  /** Point level: the selected box's vertices are what gestures pick. */
+  pointLevel?: boolean;
+  /** Vertices picked at point level. */
   selectedVertexCount?: number;
+  /** Boxes in the group (0 when one or none is selected). */
+  groupSize?: number;
 };
 
 function polygonHint(pointCount: number): string {
@@ -47,17 +50,21 @@ export function canvasHintFor(state: CanvasHintState): string {
   if (state.drawMode === "region") {
     return "Region: drag around a folio or column · the segments inside join it";
   }
+  if (state.pointLevel) {
+    const picked = state.selectedVertexCount ?? 0;
+    if (picked > 0) {
+      return `Segment ${state.selectedSegmentNumber} · ${picked} point${picked === 1 ? "" : "s"} selected · drag or arrows move · Delete removes`;
+    }
+    return `Segment ${state.selectedSegmentNumber} · click or drag to select points · click an edge to add one`;
+  }
+  const groupSize = state.groupSize ?? 0;
+  if (groupSize >= 2) {
+    return `${groupSize} segments selected · drag or arrows move · M merges · Delete removes`;
+  }
   const segment = state.selectedSegment;
   if (!segment) {
-    return "Drag to pan · Shift+drag to box select · scroll to zoom · Page Up/Down for pages";
-  }
-  const boxedVertices = state.selectedVertexCount ?? 0;
-  if (boxedVertices > 0) {
-    return `Segment ${state.selectedSegmentNumber} · ${boxedVertices} vertices selected · Delete removes them · Esc deselects`;
-  }
-  if (state.selectedVertexIndex !== null) {
-    return `Segment ${state.selectedSegmentNumber} · vertex ${state.selectedVertexIndex + 1} selected · Delete removes point · Esc deselects`;
+    return "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom";
   }
   const pairing = segmentHasGroundTruth(segment) ? "paired" : "unpaired";
-  return `Segment ${state.selectedSegmentNumber} ${pairing} · click edge to add · click handle to select · Esc deselects`;
+  return `Segment ${state.selectedSegmentNumber} ${pairing} · drag or arrows move · double-click to edit points`;
 }

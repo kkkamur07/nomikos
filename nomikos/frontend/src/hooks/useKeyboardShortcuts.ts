@@ -1,10 +1,16 @@
 import { useEffect, useRef } from "react";
 
+import { lineTextHasNoTypingToUndo } from "../components/page-editor/lineTextUndo";
+
 interface ShortcutHandlers {
   onDrawBox?: () => void;
   onDrawPolygon?: () => void;
+  onSelectTool?: () => void;
   onCut?: () => void;
   onMerge?: () => void;
+  onSelectAll?: () => void;
+  /** Arrow keys, with the key pressed and whether Shift was held. */
+  onNudge?: (key: string, shift: boolean) => void;
   onDelete?: () => void;
   onEscape?: () => void;
   onEnter?: () => void;
@@ -36,10 +42,29 @@ const SHORTCUTS: readonly Shortcut[] = [
   },
   { handler: "onDrawBox", matches: (key, ctrl) => key === "b" && !ctrl },
   { handler: "onDrawPolygon", matches: (key, ctrl) => key === "p" && !ctrl },
-  // X arms the Cut tool (scissors). Cmd/Ctrl+X stays the browser's.
-  { handler: "onCut", matches: (key, ctrl) => key === "x" && !ctrl },
-  // M merges the selected segments. Free: nothing else in the editor binds it.
-  { handler: "onMerge", matches: (key, ctrl) => key === "m" && !ctrl },
+  { handler: "onSelectTool", matches: (key, ctrl) => key === "v" && !ctrl },
+  // C arms the Cut tool; X still does, from before C did. Cmd/Ctrl+C and
+  // Cmd/Ctrl+X stay the browser's.
+  {
+    handler: "onCut",
+    matches: (key, ctrl) => (key === "c" || key === "x") && !ctrl,
+  },
+  // M or Cmd/Ctrl+J merges the selected segments. Never Cmd+M: on a Mac that
+  // minimises the window.
+  {
+    handler: "onMerge",
+    matches: (key, ctrl) => (key === "m" && !ctrl) || (key === "j" && ctrl),
+  },
+  { handler: "onSelectAll", matches: (key, ctrl) => key === "a" && ctrl },
+  {
+    handler: "onNudge",
+    matches: (key, ctrl) =>
+      !ctrl &&
+      (key === "arrowleft" ||
+        key === "arrowright" ||
+        key === "arrowup" ||
+        key === "arrowdown"),
+  },
   {
     handler: "onDelete",
     matches: (key, ctrl) => (key === "delete" || key === "backspace") && !ctrl,
@@ -71,13 +96,43 @@ function ownsKeyboard(target: EventTarget | null): boolean {
   return role === "listbox" || role === "option" || role === "combobox";
 }
 
+/**
+ * Undo and Redo reach the page from a line's text box once the box has no
+ * typing of its own to undo (see lineTextUndo). Every other key stays the
+ * box's.
+ */
+function passesThroughTextBox(
+  target: EventTarget | null,
+  handler: keyof ShortcutHandlers,
+): boolean {
+  return (
+    (handler === "onUndo" || handler === "onRedo") &&
+    lineTextHasNoTypingToUndo(target)
+  );
+}
+
+/**
+ * Arrow keys move focus inside a toolbar, menu, tab list or slider. Those
+ * keep them, as does any handler that already took the key, so a nudge never
+ * moves the selection while the researcher is walking a toolbar.
+ */
+function arrowsBelongElsewhere(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return true;
+  const target = event.target;
+  return (
+    target instanceof Element &&
+    target.closest(
+      '[role="toolbar"], [role="menu"], [role="menubar"], [role="tablist"], [role="slider"], [role="radiogroup"], [role="grid"]',
+    ) !== null
+  );
+}
+
 export const useKeyboardShortcuts = (handlers: ShortcutHandlers) => {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (ownsKeyboard(e.target)) return;
       const key = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
       const shortcut = SHORTCUTS.find((entry) =>
@@ -85,8 +140,20 @@ export const useKeyboardShortcuts = (handlers: ShortcutHandlers) => {
       );
       const handler = shortcut && handlersRef.current[shortcut.handler];
       if (!shortcut || !handler) return;
+      if (
+        ownsKeyboard(e.target) &&
+        !passesThroughTextBox(e.target, shortcut.handler)
+      ) {
+        return;
+      }
+      if (shortcut.handler === "onNudge") {
+        if (arrowsBelongElsewhere(e)) return;
+        e.preventDefault();
+        handlersRef.current.onNudge?.(e.key, e.shiftKey);
+        return;
+      }
       if (!shortcut.keepDefault) e.preventDefault();
-      handler();
+      (handler as () => void)();
     };
 
     window.addEventListener("keydown", handleKeyDown);

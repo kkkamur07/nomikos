@@ -51,6 +51,8 @@ type SegmentShapeProps = {
     segmentPoints: LinePoint[],
     event: MouseEvent<SVGPolygonElement>,
   ) => void;
+  /** Double-click: edit this box's points. */
+  onDoubleClick?: (lineId: string) => void;
   /** ``additive`` is Shift held: toggle the segment in the group. */
   onActivate: (lineId: string, additive: boolean) => void;
   onHover: (lineId: string | null) => void;
@@ -72,11 +74,13 @@ export const SegmentShape = memo(function SegmentShape({
   hoverStrokeWidth,
   editable,
   onClick,
+  onDoubleClick,
   onActivate,
   onHover,
 }: SegmentShapeProps) {
   return (
     <polygon
+      data-line-id={line.id}
       className={`pe-segment-shape${hovered ? " is-hovered" : ""}`}
       role="button"
       tabIndex={0}
@@ -85,6 +89,10 @@ export const SegmentShape = memo(function SegmentShape({
       onMouseEnter={() => onHover(line.id)}
       onMouseLeave={() => onHover(null)}
       onClick={(event) => onClick(line.id, segmentPoints, event)}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        onDoubleClick?.(line.id);
+      }}
       onKeyDown={(event) =>
         activateWithKeyboard(event, () => onActivate(line.id, event.shiftKey))
       }
@@ -319,8 +327,7 @@ export function DraftPolygonLayer({
 type VertexHandlesProps = {
   segmentId: string;
   vertexPoints: LinePoint[];
-  selectedVertexIndex: number | null;
-  /** Vertices a Shift+drag box picked; drawn as selected too. */
+  /** The picked vertices, drawn filled. */
   selectedVertexIndices?: readonly number[];
   dragging: boolean;
   stroke: (base: number) => number;
@@ -339,7 +346,6 @@ type VertexHandlesProps = {
 export function VertexHandles({
   segmentId,
   vertexPoints,
-  selectedVertexIndex,
   selectedVertexIndices,
   dragging,
   stroke,
@@ -349,7 +355,7 @@ export function VertexHandles({
 }: VertexHandlesProps) {
   const boxed = new Set(selectedVertexIndices ?? []);
   return vertexPoints.map(([x, y], index) => {
-    const selectedVertex = selectedVertexIndex === index || boxed.has(index);
+    const selectedVertex = boxed.has(index);
     return (
       <circle
         key={`segment-vertex-${segmentId}-${index}`}
@@ -372,6 +378,9 @@ export function VertexHandles({
           event.stopPropagation();
           onPointerDown(index, event);
         }}
+        // The handle settles its own selection on release; the click must
+        // not reach the canvas, where it would read as empty space.
+        onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) =>
           activateWithKeyboard(event, () => onSelectVertex(index))
         }
@@ -381,14 +390,16 @@ export function VertexHandles({
 }
 
 type DragOverlayProps = {
-  kind: "box" | "vertexBox" | "cut";
+  kind: "box" | "vertexBox" | "move" | "cut";
   start: LinePoint;
   end: LinePoint;
   stroke: (base: number) => number;
 };
 
-/** The rubber band of a Shift+drag, or the Cut tool's line. */
+/** The rubber band of a selection drag, or the Cut tool's line. */
 export function DragOverlay({ kind, start, end, stroke }: DragOverlayProps) {
+  // A move draws the boxes themselves where they will land.
+  if (kind === "move") return null;
   if (kind === "cut") {
     return (
       <line

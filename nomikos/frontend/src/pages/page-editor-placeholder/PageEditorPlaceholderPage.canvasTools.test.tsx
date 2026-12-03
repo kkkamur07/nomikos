@@ -125,16 +125,22 @@ describe("PageEditorPlaceholderPage canvas tools", () => {
     field.remove();
   });
 
-  it("edits vertices whenever a segment is selected and no tool is armed", async () => {
+  // Rewritten: a click used to show the handles; now a click selects the box
+  // and a double-click enters point level, where the handles show.
+  it("edits vertices after a double-click on a segment, no tool armed", async () => {
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
     mockedApi.listPartLines.mockResolvedValue([line({ kind: "polygon" })]);
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
+    const shape = await screen.findByRole("button", { name: /^Segment 1/ });
+    fireEvent.click(shape);
+    expect(
+      globalThis.document.querySelectorAll(".pe-vertex-handle").length,
+    ).toBe(0);
+    fireEvent.doubleClick(shape);
+    expect(screen.getByText("Editing points · Esc to exit")).toBeTruthy();
 
-    // Vertex handles used to require Layout mode. Selection is the only
-    // condition now, so they are present without any mode being chosen.
     await waitFor(() => {
       expect(
         globalThis.document.querySelectorAll(".pe-vertex-handle").length,

@@ -2,8 +2,10 @@ import { useCallback } from "react";
 
 import type { LinePoint, LineResponse } from "../../../api/client";
 import { useTranscriptDraftResets } from "../PageEditorTranscriptEditor";
+import { joinSideToSaveFirst, type JoinSides } from "../lineJoin";
+import { segmentsInNumberOrder } from "../segmentNumbering";
 import { inPageOrder } from "../segmentSelection";
-import type { SetState } from "./editorHookTypes";
+import { layoutMutationMessage, type SetState } from "./editorHookTypes";
 import type { usePairingState } from "./usePairingState";
 import { useEditUndoOffer } from "./useEditUndoOffer";
 import { useSegmentGroupDelete } from "./useSegmentGroupDelete";
@@ -82,7 +84,7 @@ export function useSegmentEdits({
       selectMergedSurvivor(survivor);
       discardDrafts(mergedIds);
       onLinesReplaced();
-      offerUndo(undoPointId, `Merged ${mergedIds.length} segments.`);
+      offerUndo(undoPointId, `Merged ${mergedIds.length} lines`);
     },
   });
 
@@ -96,7 +98,7 @@ export function useSegmentEdits({
       onLinesReplaced();
       offerUndo(
         undoPointId,
-        number > 0 ? `Split line ${number}.` : "Split the line.",
+        number > 0 ? `Split line ${number}` : "Split the line",
       );
     },
     takeUndoPoint,
@@ -109,7 +111,7 @@ export function useSegmentEdits({
       selectMergedSurvivor(null);
       discardDrafts(deletedIds);
       onLinesReplaced();
-      offerUndo(undoPointId, `Deleted ${deletedIds.length} segments.`);
+      offerUndo(undoPointId, `Deleted ${deletedIds.length} lines`);
     },
     takeUndoPoint,
     onError: setLineError,
@@ -138,6 +140,41 @@ export function useSegmentEdits({
     [splitLine],
   );
 
+  // Backspace at the very start of a line's text: merge it into the line
+  // before it in reading order, the order the transcript rows and the strip's
+  // Previous button walk. The caller saves both drafts first; the server joins
+  // the texts, so this only names the pair. ``sides`` says what each box
+  // showed: a model-only line joined to a Ground truth one has its shown
+  // reading saved as Ground truth first (the plain save a row's Cmd+Enter
+  // makes, not an approval), or the joined row would show only one half.
+  // Resolves the survivor's id, or null when nothing was merged.
+  const { mergeSegments } = merge;
+  const { commitLineText } = pairing;
+  const joinWithPrevious = useCallback(
+    async (lineId: string, sides?: JoinSides): Promise<string | null> => {
+      const ordered = segmentsInNumberOrder(lines);
+      const index = ordered.findIndex((line) => line.id === lineId);
+      if (index <= 0) return null;
+      const previousId = ordered[index - 1].id;
+      const saveFirst = sides ? joinSideToSaveFirst(sides) : null;
+      if (sides && saveFirst) {
+        const id = saveFirst === "previous" ? previousId : lineId;
+        try {
+          await commitLineText(id, sides[saveFirst].text.trim(), "");
+        } catch (err) {
+          const number = saveFirst === "previous" ? index : index + 1;
+          setLineError(
+            `Line ${number} was not saved, so the lines were not joined. ${layoutMutationMessage(err, "")}`.trim(),
+          );
+          return null;
+        }
+      }
+      const survivor = await mergeSegments([previousId, lineId]);
+      return survivor?.id ?? null;
+    },
+    [lines, mergeSegments, commitLineText, setLineError],
+  );
+
   const cutSelected = (points: [LinePoint, LinePoint]) => {
     if (!selectedSegmentId) return;
     void splitLine(selectedSegmentId, { kind: "line", points });
@@ -152,6 +189,7 @@ export function useSegmentEdits({
     mergeSelected,
     deleteSelectedGroup,
     splitAtCaret,
+    joinWithPrevious,
     cutSelected,
   };
 }

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { LinePoint, LineResponse } from "../../api/client";
+import {
+  isAdditiveClick,
+  translateVertices,
+  vertexSelectionAfterClick,
+} from "./segmentSelection";
 import { useStableCallback } from "./useStableCallback";
 
 /** Screen pixels a pressed vertex must travel before it starts to follow. */
@@ -8,12 +13,19 @@ const VERTEX_DRAG_THRESHOLD_PX = 3;
 type VertexEdit = {
   segmentId: string;
   points: LinePoint[];
+  /** The handle pressed: it follows the pointer, the others keep its offset. */
   draggedIndex: number | null;
   pendingVertexIndex: number | null;
+  /** Every vertex that moves with the pressed one (the selection). */
+  movingIndices: number[];
+  /** The outline as it was when the press began, to offset from. */
+  basePoints: LinePoint[];
+  /** The selection to keep if the press ends without a drag. */
+  clickSelection: number[];
 };
 
 type CommitOptions = {
-  selectedVertex?: number | null;
+  selectedVertices?: number[];
   clearInteracting?: boolean;
 };
 
@@ -21,10 +33,12 @@ type VertexEditInput = {
   lines: LineResponse[];
   selectedSegmentId: string | null;
   segmentVertexEditEnabled: boolean;
+  /** The picked vertices; a press on one of them drags them all. */
+  selectedVertexIndices: readonly number[];
   zoomLevel: number;
   /** Bumped by Esc and the Select tool: finish or drop the edit in progress. */
   commitSignal: number;
-  onSelectedVertexChange: (vertexIndex: number | null) => void;
+  onSelectedVerticesChange: (indices: number[]) => void;
   onSegmentPointsChange: (
     segmentId: string,
     points: LinePoint[],
@@ -52,14 +66,43 @@ function movedVertexEdit(
     };
   }
   if (current.draggedIndex === null) return current;
-  const nextPoints = [...current.points];
-  nextPoints[current.draggedIndex] = point;
+  const anchor = current.basePoints[current.draggedIndex];
+  const nextPoints = translateVertices(
+    current.basePoints,
+    current.movingIndices,
+    [point[0] - anchor[0], point[1] - anchor[1]],
+  );
   return { ...current, points: nextPoints };
 }
 
 /**
- * The selected segment's vertex handles: press, drag past a threshold, release
- * to commit; click an edge to insert a vertex; Delete to remove one.
+ * What a press on a handle does to the selection: a plain press on a picked
+ * vertex keeps the group (so it can be dragged), a plain press elsewhere
+ * picks that one, a modified press toggles. ``moving`` is what a drag moves;
+ * ``afterClick`` is the selection if the press ends where it began.
+ */
+function pressedSelection(
+  current: readonly number[],
+  index: number,
+  additive: boolean,
+): { moving: number[]; afterClick: number[] } {
+  if (additive) {
+    const toggled = vertexSelectionAfterClick(current, index, true);
+    return {
+      moving: toggled.includes(index) ? toggled : [],
+      afterClick: toggled,
+    };
+  }
+  if (current.includes(index)) {
+    return { moving: [...current], afterClick: [index] };
+  }
+  return { moving: [index], afterClick: [index] };
+}
+
+/**
+ * The vertex handles at point level: press, drag past a threshold, release to
+ * commit, and every picked vertex moves with the pressed one; click an edge
+ * to insert a vertex; Delete removes the picked ones.
  *
  * Every handler it returns is stable, and the effects depend only on the
  * signals that should re-run them. A parent re-render that hands in a fresh
@@ -80,9 +123,10 @@ export function useVertexEdit({
   lines,
   selectedSegmentId,
   segmentVertexEditEnabled,
+  selectedVertexIndices,
   zoomLevel,
   commitSignal,
-  onSelectedVertexChange,
+  onSelectedVerticesChange,
   onSegmentPointsChange,
 }: VertexEditInput) {
   const [vertexEdit, setVertexEdit] = useState<VertexEdit | null>(null);
@@ -102,7 +146,10 @@ export function useVertexEdit({
     }
   }, [segmentVertexEditEnabled, selectedSegmentId]);
 
-  const selectVertex = useStableCallback(onSelectedVertexChange);
+  const selectVertices = useStableCallback(onSelectedVerticesChange);
+  const selectVertex = useStableCallback((vertexIndex: number | null) =>
+    onSelectedVerticesChange(vertexIndex === null ? [] : [vertexIndex]),
+  );
 
   const commitVertexEdit = useStableCallback(
     (segmentId: string, points: LinePoint[], options?: CommitOptions) => {
@@ -111,10 +158,11 @@ export function useVertexEdit({
         points,
         draggedIndex: null,
         pendingVertexIndex: null,
+        movingIndices: [],
+        basePoints: points,
+        clickSelection: [],
       });
-      if (options && "selectedVertex" in options) {
-        selectVertex(options.selectedVertex ?? null);
-      }
+      if (options?.selectedVertices) selectVertices(options.selectedVertices);
       void Promise.resolve(onSegmentPointsChange(segmentId, points)).finally(
         () => {
           setVertexEdit((latest) =>
@@ -147,16 +195,16 @@ export function useVertexEdit({
     const finishInteraction = () => {
       const current = vertexEditRef.current;
       if (!current || current.draggedIndex === null) {
-        // Click without drag: select the vertex (Delete removes it later).
+        // Click without drag: settle the selection (Delete removes it later).
         if (current && current.pendingVertexIndex !== null) {
-          selectVertex(current.pendingVertexIndex);
+          selectVertices(current.clickSelection);
           setVertexEdit(null);
         }
         vertexInteractingRef.current = false;
         return;
       }
       commitVertexEdit(current.segmentId, current.points, {
-        selectedVertex: current.draggedIndex,
+        selectedVertices: current.movingIndices,
         clearInteracting: true,
       });
     };
@@ -166,20 +214,33 @@ export function useVertexEdit({
       window.removeEventListener("pointerup", finishInteraction);
       window.removeEventListener("mouseup", finishInteraction);
     };
-  }, [isVertexInteracting, commitVertexEdit, selectVertex]);
+  }, [isVertexInteracting, commitVertexEdit, selectVertices]);
 
   const onVertexPointerDown = useStableCallback(
     (vertexIndex: number, event: PointerEvent<SVGCircleElement>) => {
       if (!selectedSegmentId) return;
       if (!vertexEditPoints || vertexEditPoints.length < 3) return;
+      const { moving, afterClick } = pressedSelection(
+        selectedVertexIndices,
+        vertexIndex,
+        isAdditiveClick(event),
+      );
+      // A modified press that drops the vertex out of the group moves nothing.
+      if (moving.length === 0) {
+        selectVertices(afterClick);
+        return;
+      }
       vertexInteractingRef.current = true;
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      selectVertex(vertexIndex);
+      selectVertices(moving);
       setVertexEdit({
         segmentId: selectedSegmentId,
         points: [...vertexEditPoints],
         draggedIndex: null,
         pendingVertexIndex: vertexIndex,
+        movingIndices: moving,
+        basePoints: [...vertexEditPoints],
+        clickSelection: afterClick,
       });
     },
   );
@@ -192,7 +253,7 @@ export function useVertexEdit({
 
   const onInsertVertexOnEdge = useStableCallback((nextPoints: LinePoint[]) => {
     if (!selectedSegmentId) return;
-    commitVertexEdit(selectedSegmentId, nextPoints, { selectedVertex: null });
+    commitVertexEdit(selectedSegmentId, nextPoints, { selectedVertices: [] });
   });
 
   return {
