@@ -102,6 +102,9 @@ the **published package** `nomikos-inference`, that a researcher starts in a
 terminal. A hosted worker runs the same package (ADR 0002), so there is no
 separate local build and no per-OS installer.
 
+See also: [Run Nomikos on your own computer](run-on-your-computer.md), the
+step-by-step researcher guide.
+
 ```bash
 uv tool install nomikos-inference
 nomikos pair          # links this machine to your account

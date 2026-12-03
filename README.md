@@ -146,7 +146,7 @@ docker compose -f infrastructure/docker-compose.yml down
 
 - **As a Docker stack.** Run the published Compose services (editor, API, Postgres, workers) for evaluation and development.
 - **As a self-hosted platform.** Deploy the API, storage, and workers on infrastructure you operate. Production today is manual Supabase, Vercel, and Docker-host configuration rather than one-click hosting.
-- **As a local inference agent.** Run `nomikos pair` once, then `nomikos run` to process your queue on your own CPU, against either a local stack or [app.nomikos.app](https://app.nomikos.app).
+- **As a local inference agent.** Run `nomikos pair` once, then `nomikos run` to process your queue on your own CPU, against either a local stack or [app.nomikos.app](https://app.nomikos.app). The step-by-step guide is [Run Nomikos on your own computer](docs/guides/run-on-your-computer.md).
 
 ## Data Control and Review
 
@@ -163,6 +163,7 @@ See [`docs/security/`](docs/security/), [`docs/architecture.md`](docs/architectu
 ## Explore Nomikos
 
 - [How we did it: methodology slides (PDF)](docs/talks/how-did-we-do-it.pdf), the final project talk on data, models, training and evaluation for Armenian, Byzantine Greek, Coptic and Syriac
+- [Run Nomikos on your own computer](docs/guides/run-on-your-computer.md), for researchers: offline transcription and pairing
 - [Use and host Nomikos](docs/guides/using-and-hosting.md)
 - [Models and datasets](docs/inference/models-and-datasets.md)
 - [Technical architecture](docs/architecture.md)
