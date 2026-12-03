@@ -116,6 +116,10 @@ export function useLayoutMutations({
   // Per box: bumped when a queued move fails, so the moves queued behind it
   // for that box are dropped rather than written over the rollback.
   const moveEpochRef = useRef(new Map<string, number>());
+  // Boxes whose failed move is being re-read from the server. Until the box
+  // is restored, a new move would build on the failed position, so it is
+  // ignored.
+  const moveResyncRef = useRef(new Set<string>());
 
   /**
    * Called once per committed write, after the server has taken it.
@@ -330,6 +334,7 @@ export function useLayoutMutations({
   async function moveSegments(segmentIds: string[], delta: LinePoint) {
     if (!projectId || !documentId || !partId) return;
     if (delta[0] === 0 && delta[1] === 0) return;
+    if (segmentIds.some((id) => moveResyncRef.current.has(id))) return;
     const chosen = new Set(segmentIds);
     const moved = linesRef.current.filter((line) => chosen.has(line.id));
     const moves: SegmentMove[] = moved.map((line) => ({
@@ -426,6 +431,7 @@ export function useLayoutMutations({
       // Another write (a vertex save, say) may have landed while this move
       // was pending, so the failed boxes show what the server now holds.
       // Without that read, the last position a move saved is the best guess.
+      for (const segmentId of failed) moveResyncRef.current.add(segmentId);
       let serverLines: Map<string, LineResponse> | null = null;
       try {
         const fresh = await api.listPartLines(projectId, documentId, partId);
@@ -447,6 +453,7 @@ export function useLayoutMutations({
             : line;
         }),
       );
+      for (const segmentId of failed) moveResyncRef.current.delete(segmentId);
       setLineError(layoutMutationMessage(firstError));
     } else if (moves.length > 0) {
       setLineError(null);

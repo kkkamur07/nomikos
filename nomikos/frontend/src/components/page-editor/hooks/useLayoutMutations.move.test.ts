@@ -269,6 +269,50 @@ describe("useLayoutMutations moveSegments", () => {
     expect(setLineError).toHaveBeenLastCalledWith(expect.any(String));
   });
 
+  it("ignores a nudge on a box whose failed move is still being re-read", async () => {
+    const { view, current } = setup();
+    patchPartLine.mockRejectedValueOnce(new Error("nope"));
+    let finishReread!: () => void;
+    listPartLines.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishReread = () => resolve([...server.values()]);
+        }),
+    );
+
+    let move!: Promise<void>;
+    act(() => {
+      move = view.result.current.moveSegments(["a"], [5, 0]);
+    });
+    await vi.waitFor(() => expect(listPartLines).toHaveBeenCalledTimes(1));
+
+    // Pressed while the re-read is out: not shown, not queued, not sent.
+    let nudge!: Promise<void>;
+    act(() => {
+      nudge = view.result.current.moveSegments(["a"], [5, 0]);
+    });
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([5, 0]);
+
+    await act(async () => {
+      finishReread();
+      await move;
+      await nudge;
+    });
+
+    expect(current().find((l) => l.id === "a")?.points).toEqual(
+      server.get("a")?.points,
+    );
+    expect(patchPartLine).toHaveBeenCalledTimes(1);
+    expect(view.result.current.canUndo).toBe(false);
+
+    // Once the box is restored, the next nudge saves as usual.
+    await act(() => view.result.current.moveSegments(["a"], [5, 0]));
+    expect(patchPartLine).toHaveBeenCalledTimes(2);
+    expect(patchPartLine.mock.calls[1][4].points[0]).toEqual([5, 0]);
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([5, 0]);
+    expect(view.result.current.canUndo).toBe(true);
+  });
+
   it("a failed move after a saved one goes back to the saved position", async () => {
     const { view, current, setLineError } = setup();
     patchPartLine
