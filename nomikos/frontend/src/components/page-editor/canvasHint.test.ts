@@ -78,7 +78,7 @@ describe("canvasHintFor", () => {
     [
       "nothing selected",
       {},
-      "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom",
+      "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom · ? for shortcuts",
     ],
     [
       "point level with nothing picked",

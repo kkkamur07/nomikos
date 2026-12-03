@@ -85,6 +85,11 @@ type PageEditorCanvasProps = Omit<
   /** Tool controls for the on-canvas island. */
   onSelectTool: () => void;
   onPickDrawMode: (mode: DrawTool) => void;
+  /**
+   * A right-click on the canvas, at the pointer in viewport pixels, with the
+   * box under it (null on empty space).
+   */
+  onContextMenuAt?: (x: number, y: number, lineId: string | null) => void;
   /** The Region tool is armed: the rectangle drag draws a region, not a Segment. */
   drawingRegion?: boolean;
   /** Exactly one segment is selected, so the Cut tool has something to cut. */
@@ -312,7 +317,24 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
         transforming ? " pe-canvas-host--transforming" : ""
       }`}
       ref={hostRef}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (!props.onContextMenuAt) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        // The tool island and other controls over the canvas are not the page.
+        if (
+          target.closest("button, input, select, textarea, [role='toolbar']")
+        ) {
+          return;
+        }
+        const box = target.closest("[data-line-id]");
+        props.onContextMenuAt(
+          event.clientX,
+          event.clientY,
+          box?.getAttribute("data-line-id") ?? null,
+        );
+      }}
       // Every new press starts out as a click; only panning past the threshold
       // below turns it into a drag.
       onPointerDownCapture={() => {

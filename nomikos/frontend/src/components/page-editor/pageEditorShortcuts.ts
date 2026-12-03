@@ -1,13 +1,5 @@
 export const PAGE_EDITOR_SHORTCUTS = {
-  SELECT: "V",
-  RECTANGLE: "B",
-  POLYGON: "P",
-  REGION: "G",
-  TRANSCRIPT: "T",
-  DELETE: "⌫",
   MERGE: "M",
-  /** X still arms it too, from before C did. */
-  CUT: "C",
   /** Split the line at the caret, in the strip or a transcript row. */
   SPLIT: "⇧⌘↵",
 } as const;

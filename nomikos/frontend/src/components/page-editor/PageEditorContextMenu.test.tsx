@@ -233,12 +233,23 @@ describe("pageEditorMenuItems", () => {
   });
 
   it("enables merge for two or more selections", () => {
-    expect(enabledIds(2, "page")).toEqual([
-      "merge",
-      "delete",
-      "tag",
-      "approve",
-    ]);
+    expect(enabledIds(2, "page")).toEqual(["merge", "delete"]);
+  });
+
+  it("respects canDelete, canTag and canApprove", () => {
+    const ids = pageEditorMenuItems({
+      selectionCount: 1,
+      level: "points",
+      canSplit: true,
+      canMerge: true,
+      canDelete: false,
+      canTag: false,
+      canApprove: false,
+      handlers,
+    })
+      .filter((item) => !("separator" in item) && !item.disabled)
+      .map((item) => item.id);
+    expect(ids).toEqual(["split", "done-editing-points"]);
   });
 
   it("respects canSplit and canMerge", () => {
@@ -265,6 +276,9 @@ describe("pageEditorMenuItems", () => {
     ]);
     const tag = items[3];
     expect("label" in tag && tag.label).toBe("Tag…");
-    expect("shortcutId" in tag && tag.shortcutId).toBe("tag");
+    expect("shortcutId" in tag && tag.shortcutId).toBeFalsy();
+    const split = items[1];
+    expect("label" in split && split.label).toBe("Split");
+    expect("shortcutId" in split && split.shortcutId).toBe("tool-cut");
   });
 });
