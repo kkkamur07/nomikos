@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEventHandler, KeyboardEvent } from "react";
 import type {
   InferenceModelResponse,
@@ -7,7 +7,9 @@ import type {
 } from "../../api/client";
 import { PageEditorModelSelect } from "./PageEditorModelSelect";
 import { PageEditorSegmentNav } from "./PageEditorSegmentNav";
-import { StripEditBox } from "./StripEditBox";
+import { StripEditBox, type StripCaretRequest } from "./StripEditBox";
+import { markLineTextBaseline } from "./lineTextUndo";
+import { segmentsInNumberOrder } from "./segmentNumbering";
 import { useStripResize } from "./hooks/useStripResize";
 import { useStripTextTags } from "./hooks/useStripTextTags";
 import {
@@ -43,6 +45,12 @@ type PageEditorTranscriptionStripProps = {
   onNavigateSegment: (direction: -1 | 1) => void;
   /** Split the open segment at the caret (Cmd/Ctrl+Shift+Enter). */
   onSplitAtCaret?: (lineId: string, offset: number, text: string) => void;
+  /**
+   * Backspace at the very start of the box: merge the open line into the
+   * previous one in reading order. Called once the draft is saved; resolves
+   * the surviving line's id, or null when nothing was merged.
+   */
+  onJoinWithPrevious?: (lineId: string) => Promise<string | null>;
   onDismiss: () => void;
   lines: LineResponse[];
   selectedSegmentId: string | null;
@@ -186,19 +194,26 @@ function ConfidenceLegend() {
 }
 
 /** Runs the primary button's action; resolves true when it succeeded. */
-function runAccept(
+async function runAccept(
   accept: StripAccept,
   props: PageEditorTranscriptionStripProps,
   saveText: () => Promise<boolean>,
 ): Promise<boolean> {
+  let done: boolean;
   switch (accept.action) {
     case "approve":
-      return props.onApproveModelReading();
+      done = await props.onApproveModelReading();
+      break;
     case "save":
-      return saveText();
+      done = await saveText();
+      break;
     case "approved":
-      return Promise.resolve(false);
+      return false;
   }
+  // Saved text has nothing typed left to undo: Cmd+Z goes to the page.
+  const box = window.document.getElementById("strip-edit");
+  if (done && box instanceof HTMLTextAreaElement) markLineTextBaseline(box);
+  return done;
 }
 
 export function PageEditorTranscriptionStrip(
@@ -229,6 +244,10 @@ export function PageEditorTranscriptionStrip(
     draft: approvedTextDraft,
     onSave: props.onSaveText,
   });
+  const [caretRequest, setCaretRequest] = useState<StripCaretRequest | null>(
+    null,
+  );
+  const joiningRef = useRef(false);
 
   if (!props.visible) {
     return null;
@@ -277,6 +296,32 @@ export function PageEditorTranscriptionStrip(
         props.onNavigateSegment(1);
       }
     });
+  }
+
+  const ordered = segmentsInNumberOrder(props.lines);
+  const hasPrevious =
+    ordered.findIndex((line) => line.id === selectedSegmentId) > 0;
+
+  // Backspace at the start joins the open line onto the one before it. A
+  // typed draft is saved first so the server joins it, not its older text; a
+  // model reading still on offer needs no save, the merge joins it as is.
+  async function joinWithPrevious(text: string) {
+    const join = props.onJoinWithPrevious;
+    const lineId = selectedSegmentId;
+    if (!join || !lineId || joiningRef.current) return;
+    joiningRef.current = true;
+    try {
+      if (accept?.action === "save" && !accept.disabled) {
+        if (!(await runAccept(accept, props, textTags.save))) return;
+      }
+      if (currentSegmentIdRef.current !== lineId) return;
+      const survivorId = await join(lineId);
+      if (survivorId !== null) {
+        setCaretRequest({ segmentId: survivorId, tail: text.trim() });
+      }
+    } finally {
+      joiningRef.current = false;
+    }
   }
 
   return (
@@ -332,6 +377,12 @@ export function PageEditorTranscriptionStrip(
                     props.onSplitAtCaret?.(selectedSegmentId, offset, text)
                 : undefined
             }
+            onJoinWithPrevious={
+              props.onJoinWithPrevious && hasPrevious
+                ? (text) => void joinWithPrevious(text)
+                : undefined
+            }
+            caretRequest={caretRequest}
           />
         </div>
 

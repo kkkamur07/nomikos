@@ -47,6 +47,8 @@ import {
   isSplitChord,
   SPLIT_ARIA_KEYSHORTCUTS,
 } from "./pageEditorShortcuts";
+import { joinCaret } from "./lineJoin";
+import { markLineTextBaseline } from "./lineTextUndo";
 
 const BASE_FONT_SIZE = 16;
 const EMPTY_REGIONS: Region[] = [];
@@ -111,6 +113,12 @@ export type PageEditorTranscriptEditorProps = {
   ) => Promise<boolean>;
   /** Bumped per line by useTranscriptDraftResets: that row starts over. */
   draftResets?: ReadonlyMap<string, number>;
+  /**
+   * Backspace at the very start of a row: merge its line into the previous
+   * one in reading order. Called only once both rows' drafts are saved;
+   * resolves the surviving line's id, or null when nothing was merged.
+   */
+  onJoinWithPrevious?: (lineId: string) => Promise<string | null>;
 };
 
 type RowError = {
@@ -362,9 +370,19 @@ type TranscriptRowProps = {
     offset: number,
     text: string,
   ) => Promise<boolean>;
+  /**
+   * Backspace at the start: join this row's line to the previous one, with
+   * this row's saved (trimmed) text, so the caret can land where it begins.
+   */
+  onJoinWithPrevious?: (lineId: string, tail: string) => Promise<void>;
   onFocusId: (lineId: string) => void;
   registerTextarea: (lineId: string, el: HTMLTextAreaElement | null) => void;
   registerRow: (lineId: string, el: HTMLDivElement | null) => void;
+  /** The row's own save, so a join can flush a neighbour's draft first. */
+  registerCommit: (
+    lineId: string,
+    commit: (() => Promise<boolean>) | null,
+  ) => void;
 };
 
 function TranscriptRow(props: TranscriptRowProps): JSX.Element {
@@ -388,9 +406,11 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     onReloadRow,
     onReturnToCanvas,
     onSplitAtCaret,
+    onJoinWithPrevious,
     onFocusId,
     registerTextarea,
     registerRow,
+    registerCommit,
   } = props;
 
   // A draft left unsaved by a reload or a sign-in redirect comes back here.
@@ -426,8 +446,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
   const errorRef = useRef(error);
   errorRef.current = error;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  // While a split is out the row's text is already on its way to the server;
-  // a save now would write the whole text back over the first piece.
+  // While a split or join is out the row's text is already on its way to the
+  // server; a save now would write it back over the server's new text.
   const splittingRef = useRef(false);
 
   // Inline tags: the stored spans, shifted locally as the text is typed and
@@ -481,6 +501,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     baseRef.current = baseText;
     draftRef.current = seedText;
     setDraft(seedText);
+    markLineTextBaseline(textareaRef.current, seedText);
     if (!spansDirty()) replaceSpans(storedSpansRef.current);
     // Our own save coming back as the page's text keeps its "Saved" mark.
     if (seedText !== committedRef.current) {
@@ -538,6 +559,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       if (draftRef.current === sent) {
         draftRef.current = trimmed;
         setDraft(trimmed);
+        // Saved text has nothing typed left to undo: Cmd+Z goes to the page.
+        markLineTextBaseline(textareaRef.current, trimmed);
         setEdited(false);
         clearStoredDraft(line.id);
       } else {
@@ -579,6 +602,26 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     return run;
   }, [saveLoop, spansDirty]);
 
+  useEffect(() => {
+    registerCommit(line.id, commitNow);
+    return () => registerCommit(line.id, null);
+  }, [line.id, commitNow, registerCommit]);
+
+  // Backspace at the very start joins this line onto the previous one. Its
+  // draft is saved first (the editor saves the previous row's), so no typed
+  // text is lost; a failed save leaves both rows as they are.
+  async function joinWithPrevious(): Promise<void> {
+    if (!onJoinWithPrevious || splittingRef.current) return;
+    const tail = draftRef.current.trim();
+    if (!(await commitNow()) || splittingRef.current) return;
+    splittingRef.current = true;
+    try {
+      await onJoinWithPrevious(line.id, tail);
+    } finally {
+      splittingRef.current = false;
+    }
+  }
+
   /** A tag edit saves at once, with the text the row holds now. */
   function editSpans(next: TextSpan[]) {
     spansVersionRef.current += 1;
@@ -611,6 +654,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     baseRef.current = fresh.base;
     draftRef.current = fresh.seed;
     setDraft(fresh.seed);
+    markLineTextBaseline(textareaRef.current, fresh.seed);
     storedSpansRef.current = fresh.spans;
     savedSpansVersionRef.current = spansVersionRef.current;
     replaceSpans(fresh.spans);
@@ -700,8 +744,9 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
           onSelect={(event) =>
             setSelection(textareaSelection(event.currentTarget))
           }
-          onFocus={() => {
+          onFocus={(event) => {
             focusedRef.current = true;
+            markLineTextBaseline(event.currentTarget);
             setFocusDirection(rowDirection(draftRef.current, pageDirection));
             onSelectSegment(line.id);
             onFocusSegment(line.id);
@@ -733,6 +778,18 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
                 splittingRef.current = false;
               });
             } else if (
+              event.key === "Backspace" &&
+              onJoinWithPrevious &&
+              prevId !== null &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.altKey &&
+              event.currentTarget.selectionStart === 0 &&
+              event.currentTarget.selectionEnd === 0
+            ) {
+              event.preventDefault();
+              void joinWithPrevious();
+            } else if (
               event.key === "Enter" &&
               (event.ctrlKey || event.metaKey)
             ) {
@@ -751,6 +808,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
               }
               draftRef.current = seed;
               setDraft(seed);
+              markLineTextBaseline(event.currentTarget, seed);
               setEdited(false);
               setError(null);
               clearStoredDraft(line.id);
@@ -852,6 +910,7 @@ export function PageEditorTranscriptEditor(
     onClose,
     onSplitLine,
     draftResets,
+    onJoinWithPrevious,
   } = props;
 
   // Rows follow the stored Segment order, the same sequence the canvas numbers.
@@ -887,6 +946,7 @@ export function PageEditorTranscriptEditor(
 
   const textareaEls = useRef(new Map<string, HTMLTextAreaElement>());
   const rowEls = useRef(new Map<string, HTMLDivElement>());
+  const rowCommits = useRef(new Map<string, () => Promise<boolean>>());
   const scrollerRef = useRef<HTMLDivElement>(null);
 
   const centerRow = useCallback((id: string): void => {
@@ -907,10 +967,13 @@ export function PageEditorTranscriptEditor(
   );
 
   // After a split the first piece's row mounts again (its draft was reset);
-  // focus follows it there once the new textarea is in place.
+  // focus follows it there once the new textarea is in place. After a join
+  // the caret goes where the joined line's text begins: just before
+  // ``tail``, the text the later row held.
   const pendingFocusRef = useRef<{
     id: string;
     stale: HTMLTextAreaElement | undefined;
+    tail?: string;
   } | null>(null);
   const focusPending = useCallback(() => {
     const pending = pendingFocusRef.current;
@@ -919,6 +982,10 @@ export function PageEditorTranscriptEditor(
     if (!element || element === pending.stale) return;
     pendingFocusRef.current = null;
     element.focus({ preventScroll: true });
+    if (pending.tail !== undefined) {
+      const caret = joinCaret(element.value, pending.tail);
+      element.setSelectionRange(caret, caret);
+    }
   }, []);
   useEffect(focusPending);
   const splitAtCaret = useMemo(() => {
@@ -933,6 +1000,37 @@ export function PageEditorTranscriptEditor(
       return ok;
     };
   }, [onSplitLine, focusPending]);
+
+  const joinWithPrevious = useMemo(() => {
+    if (!onJoinWithPrevious) return undefined;
+    return async (id: string, tail: string) => {
+      const index = ordered.findIndex((line) => line.id === id);
+      const previousId = index > 0 ? ordered[index - 1].id : null;
+      if (previousId === null) return;
+      // The previous row's draft goes first too, or the merge would join the
+      // server's older text and the remount would drop what was typed there.
+      const savedPrevious =
+        (await rowCommits.current.get(previousId)?.()) ?? true;
+      if (!savedPrevious) return;
+      const stale = new Map(textareaEls.current);
+      const survivorId = await onJoinWithPrevious(id);
+      if (survivorId === null) return;
+      pendingFocusRef.current = {
+        id: survivorId,
+        stale: stale.get(survivorId),
+        tail,
+      };
+      focusPending();
+    };
+  }, [onJoinWithPrevious, ordered, focusPending]);
+
+  const registerCommit = useCallback(
+    (id: string, commit: (() => Promise<boolean>) | null): void => {
+      if (commit) rowCommits.current.set(id, commit);
+      else rowCommits.current.delete(id);
+    },
+    [],
+  );
 
   // A reloaded row reads its text the same way the seeds above do.
   const reloadRow = useCallback(
@@ -1082,9 +1180,11 @@ export function PageEditorTranscriptEditor(
               onReloadRow={reloadRow}
               onReturnToCanvas={onReturnToCanvas}
               onSplitAtCaret={splitAtCaret}
+              onJoinWithPrevious={joinWithPrevious}
               onFocusId={focusId}
               registerTextarea={registerTextarea}
               registerRow={registerRow}
+              registerCommit={registerCommit}
             />
           </Fragment>
         ))}

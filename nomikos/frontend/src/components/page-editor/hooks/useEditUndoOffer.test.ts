@@ -71,8 +71,8 @@ describe("useEditUndoOffer", () => {
 
   it("restores the offered snapshot and replaces the lines", async () => {
     const view = setup();
-    act(() => view.result.current.offerUndo("snap-1", "Deleted 2 segments."));
-    expect(view.result.current.offer?.text).toBe("Deleted 2 segments.");
+    act(() => view.result.current.offerUndo("snap-1", "Deleted 2 lines"));
+    expect(view.result.current.offer?.text).toBe("Deleted 2 lines");
 
     await act(async () => {
       await view.result.current.undo();
@@ -92,13 +92,13 @@ describe("useEditUndoOffer", () => {
   it("goes after the timeout and with a newer recorded edit", () => {
     vi.useFakeTimers();
     const view = setup();
-    act(() => view.result.current.offerUndo("snap-1", "Merged 2 segments."));
+    act(() => view.result.current.offerUndo("snap-1", "Merged 2 lines"));
     act(() => vi.advanceTimersByTime(UNDO_OFFER_MS - 1));
     expect(view.result.current.offer).not.toBeNull();
     act(() => vi.advanceTimersByTime(1));
     expect(view.result.current.offer).toBeNull();
 
-    act(() => view.result.current.offerUndo("snap-2", "Split line 3."));
+    act(() => view.result.current.offerUndo("snap-2", "Split line 3"));
     view.rerender({ revision: 1 });
     expect(view.result.current.offer).toBeNull();
   });

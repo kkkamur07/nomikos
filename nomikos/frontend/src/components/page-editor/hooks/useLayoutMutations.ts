@@ -7,7 +7,13 @@ import {
 } from "../../../api/client";
 import type { JobCompletionEvent } from "../../../context/BackgroundJobsContext";
 import { invalidateAfter } from "../../../api/resources";
-import { cleanPolygonPoints } from "../canvasGeometry";
+import {
+  cleanPolygonPoints,
+  normalizeGeometryPoints,
+  withGeometryPoints,
+} from "../canvasGeometry";
+import type { SegmentMove } from "../editUndo";
+import { translatePoints } from "../segmentSelection";
 import { withServerOrders } from "../segmentNumbering";
 import {
   errorMessage,
@@ -300,6 +306,83 @@ export function useLayoutMutations({
     }
   }
 
+  /**
+   * Several segments moved by one offset, outline and baseline together, as
+   * a single undo step. One request per segment (there is no batch geometry
+   * route); a segment whose write fails goes back where it was, and only the
+   * ones the server took are recorded.
+   */
+  async function moveSegments(segmentIds: string[], delta: LinePoint) {
+    if (!projectId || !documentId || !partId) return;
+    if (delta[0] === 0 && delta[1] === 0) return;
+    const chosen = new Set(segmentIds);
+    const moves: SegmentMove[] = linesRef.current
+      .filter((line) => chosen.has(line.id))
+      .map((line) => ({
+        segmentId: line.id,
+        before: { points: line.points, baseline: line.baseline },
+        after: {
+          points: translatePoints(line.points, delta),
+          baseline: line.baseline
+            ? (withGeometryPoints(
+                line.baseline,
+                translatePoints(normalizeGeometryPoints(line.baseline), delta),
+              ) as LineResponse["baseline"])
+            : line.baseline,
+        },
+      }));
+    if (moves.length === 0) return;
+    const sources = new Map(
+      linesRef.current.map((line) => [line.id, line.source]),
+    );
+    const afterById = new Map(moves.map((move) => [move.segmentId, move]));
+    applyLocalLines(
+      linesRef.current.map((line) => {
+        const move = afterById.get(line.id);
+        return move
+          ? { ...line, ...move.after, source: "manual" as const }
+          : line;
+      }),
+    );
+    const results = await Promise.allSettled(
+      moves.map((move) =>
+        api.patchPartLine(projectId, documentId, partId, move.segmentId, {
+          points: move.after.points,
+          ...(move.after.baseline ? { baseline: move.after.baseline } : {}),
+        }),
+      ),
+    );
+    const failed = new Set<string>();
+    let firstError: unknown = null;
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        failed.add(moves[index].segmentId);
+        firstError ??= result.reason;
+      }
+    });
+    if (failed.size > 0) {
+      applyLocalLines(
+        linesRef.current.map((line) => {
+          const move = afterById.get(line.id);
+          return move && failed.has(line.id)
+            ? {
+                ...line,
+                ...move.before,
+                source: sources.get(line.id) ?? line.source,
+              }
+            : line;
+        }),
+      );
+      setLineError(layoutMutationMessage(firstError));
+    } else {
+      setLineError(null);
+    }
+    const saved = moves.filter((move) => !failed.has(move.segmentId));
+    if (saved.length === 0) return;
+    recordEdit({ kind: "move", moves: saved });
+    notePartContentChanged();
+  }
+
   async function deleteSelectedSegment() {
     if (!projectId || !documentId || !partId || !selectedSegmentId) return;
     if (
@@ -346,7 +429,9 @@ export function useLayoutMutations({
     notePartContentChanged();
     setLineError(null);
     if (isRegionEdit(edit)) return;
-    if (edit.kind !== "points") await syncServerOrders();
+    if (edit.kind !== "points" && edit.kind !== "move") {
+      await syncServerOrders();
+    }
     await refreshPairing(projectId, documentId, partId);
   }
 
@@ -365,6 +450,7 @@ export function useLayoutMutations({
     resetSelectedLine: baseline.resetSelectedLine,
     replaceWithManualLine,
     updateSegmentPoints,
+    moveSegments,
     deleteSelectedSegment,
     undoEdit: () => replayEdit("undo"),
     redoEdit: () => replayEdit("redo"),

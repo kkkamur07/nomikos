@@ -186,7 +186,7 @@ describe("PageEditorPlaceholderPage merge", () => {
 
     fireEvent.keyDown(window, { key: "Delete" });
 
-    await screen.findByText("Deleted 2 segments.");
+    await screen.findByText("Deleted 2 lines");
     expect(
       mockedApi.createPartHistorySnapshot.mock.invocationCallOrder[0],
     ).toBeLessThan(mockedApi.deletePartLines.mock.invocationCallOrder[0]);
@@ -202,7 +202,7 @@ describe("PageEditorPlaceholderPage merge", () => {
       );
     });
     await waitFor(() => {
-      expect(screen.queryByText("Deleted 2 segments.")).toBeNull();
+      expect(screen.queryByText("Deleted 2 lines")).toBeNull();
     });
   });
 
@@ -212,7 +212,7 @@ describe("PageEditorPlaceholderPage merge", () => {
     renderPageEditor();
     await selectTwoSegments();
     fireEvent.click(await screen.findByRole("button", { name: "Merge (2)" }));
-    await screen.findByText("Merged 2 segments.");
+    await screen.findByText("Merged 2 lines");
 
     fireEvent.keyDown(window, { key: "z", metaKey: true });
 

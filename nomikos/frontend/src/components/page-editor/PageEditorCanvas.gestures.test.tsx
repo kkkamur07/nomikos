@@ -59,8 +59,7 @@ function canvasProps(overrides: Partial<CanvasProps> = {}): CanvasProps {
     onPickDrawMode: noop,
     canDelete: false,
     onDeleteSelected: noop,
-    selectedVertexIndex: null,
-    onSelectedVertexChange: noop,
+    onSelectedVerticesChange: noop,
     commitSignal: 0,
     onDraftStart: noop,
     onRectangleDrawn: noop,
@@ -83,9 +82,10 @@ function canvas(): SVGSVGElement {
 function drag(
   from: [number, number],
   to: [number, number],
-  init: { shiftKey?: boolean } = {},
+  init: { shiftKey?: boolean; metaKey?: boolean } = {},
+  target: Element = canvas(),
 ) {
-  fireEvent.pointerDown(canvas(), {
+  fireEvent.pointerDown(target, {
     button: 0,
     clientX: from[0],
     clientY: from[1],
@@ -95,35 +95,58 @@ function drag(
   fireEvent.pointerUp(window, { clientX: to[0], clientY: to[1] });
 }
 
-describe("PageEditorCanvas box select", () => {
-  it("Shift+drag adds every segment the box touches", () => {
+function segmentShape(id: string): Element {
+  const shape = canvas().querySelector(`[data-line-id="${id}"]`);
+  if (!shape) throw new Error(`no segment ${id}`);
+  return shape;
+}
+
+describe("PageEditorCanvas selection rectangle", () => {
+  // Rewritten: a plain drag on empty space used to pan and only Shift+drag
+  // boxed; now a plain drag is the rectangle and replaces the selection.
+  it("a plain drag on empty space selects every segment it touches", () => {
+    const onBoxSelectSegments = vi.fn();
+    render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
+
+    drag([50, 0], [60, 60]);
+
+    expect(onBoxSelectSegments).toHaveBeenCalledWith(["A", "B"], false);
+  });
+
+  it("Shift+drag adds to the selection", () => {
     const onBoxSelectSegments = vi.fn();
     render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
 
     drag([50, 0], [60, 60], { shiftKey: true });
 
-    expect(onBoxSelectSegments).toHaveBeenCalledWith(["A", "B"]);
+    expect(onBoxSelectSegments).toHaveBeenCalledWith(["A", "B"], true);
   });
 
-  it("a Shift+click that does not travel leaves the toggle to the click", () => {
+  it("a press that does not travel leaves the click to the shapes", () => {
     const onBoxSelectSegments = vi.fn();
     render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
 
-    drag([50, 15], [51, 16], { shiftKey: true });
+    drag([50, 5], [51, 6], { shiftKey: true });
 
     expect(onBoxSelectSegments).not.toHaveBeenCalled();
   });
 
-  it("a plain drag is a pan, not a box", () => {
+  it("an armed drawing tool keeps its own drag", () => {
     const onBoxSelectSegments = vi.fn();
-    render(<PageEditorCanvas {...canvasProps({ onBoxSelectSegments })} />);
+    render(
+      <PageEditorCanvas
+        {...canvasProps({ onBoxSelectSegments, drawingPolygon: true })}
+      />,
+    );
 
     drag([50, 0], [60, 60]);
 
     expect(onBoxSelectSegments).not.toHaveBeenCalled();
   });
 
-  it("inside the selected segment it picks vertices, not segments", () => {
+  // Rewritten: at point level (was: Shift+drag inside the selected segment)
+  // any drag that does not start on a handle picks the box's vertices.
+  it("at point level it picks vertices, not segments", () => {
     const onBoxSelectSegments = vi.fn();
     const onBoxSelectVertices = vi.fn();
     render(
@@ -137,30 +160,189 @@ describe("PageEditorCanvas box select", () => {
       />,
     );
 
-    drag([80, 10], [95, 35], { shiftKey: true });
+    drag([80, 0], [95, 35]);
+    drag([0, 25], [15, 35], { shiftKey: true });
 
-    expect(onBoxSelectVertices).toHaveBeenCalledWith([1, 2]);
+    expect(onBoxSelectVertices).toHaveBeenNthCalledWith(1, [1, 2], false);
+    expect(onBoxSelectVertices).toHaveBeenNthCalledWith(2, [3], true);
     expect(onBoxSelectSegments).not.toHaveBeenCalled();
   });
 
-  it("starting outside the selected segment boxes segments", () => {
-    const onBoxSelectSegments = vi.fn();
-    const onBoxSelectVertices = vi.fn();
+  it("shows the point-level label only at point level", () => {
+    const view = render(<PageEditorCanvas {...canvasProps()} />);
+    expect(screen.queryByText("Editing points · Esc to exit")).toBeNull();
+
+    view.rerender(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+        })}
+      />,
+    );
+    expect(screen.getByText("Editing points · Esc to exit")).toBeTruthy();
+  });
+});
+
+describe("PageEditorCanvas moving segments", () => {
+  it("dragging a selected segment moves the whole selection", () => {
+    const onMoveSegments = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "B",
+          selectedSegmentIds: ["A", "B"],
+          onMoveSegments,
+        })}
+      />,
+    );
+
+    drag([50, 60], [70, 90], {}, segmentShape("B"));
+
+    expect(onMoveSegments).toHaveBeenCalledWith(["A", "B"], [20, 30]);
+  });
+
+  it("dragging an unselected segment selects it and moves it alone", () => {
+    const onMoveSegments = vi.fn();
+    const onSelectSegment = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          onMoveSegments,
+          onSelectSegment,
+        })}
+      />,
+    );
+
+    drag([50, 210], [50, 230], {}, segmentShape("C"));
+
+    expect(onSelectSegment).toHaveBeenCalledWith("C", false);
+    expect(onMoveSegments).toHaveBeenCalledWith(["C"], [0, 20]);
+  });
+
+  it("a Cmd+drag on an unselected segment adds it and moves both", () => {
+    const onMoveSegments = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({ selectedSegmentId: "A", onMoveSegments })}
+      />,
+    );
+
+    drag([50, 210], [60, 210], { metaKey: true }, segmentShape("C"));
+
+    expect(onMoveSegments).toHaveBeenCalledWith(["A", "C"], [10, 0]);
+  });
+
+  it("a press without travel moves nothing", () => {
+    const onMoveSegments = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({ selectedSegmentId: "A", onMoveSegments })}
+      />,
+    );
+
+    drag([50, 15], [51, 16], {}, segmentShape("A"));
+
+    expect(onMoveSegments).not.toHaveBeenCalled();
+  });
+});
+
+describe("PageEditorCanvas point level from the canvas", () => {
+  it("double-click on a segment enters point level for it", () => {
+    const onEnterPoints = vi.fn();
+    render(<PageEditorCanvas {...canvasProps({ onEnterPoints })} />);
+
+    fireEvent.doubleClick(segmentShape("B"));
+
+    expect(onEnterPoints).toHaveBeenCalledWith("B");
+  });
+
+  it("at point level a click on another segment selects it", () => {
+    const onSelectSegment = vi.fn();
     render(
       <PageEditorCanvas
         {...canvasProps({
           selectedSegmentId: "A",
           segmentVertexEditEnabled: true,
-          onBoxSelectSegments,
-          onBoxSelectVertices,
+          onSelectSegment,
         })}
       />,
     );
 
-    drag([50, 45], [60, 250], { shiftKey: true });
+    fireEvent.click(segmentShape("B"), { shiftKey: true });
 
-    expect(onBoxSelectSegments).toHaveBeenCalledWith(["B", "C"]);
-    expect(onBoxSelectVertices).not.toHaveBeenCalled();
+    expect(onSelectSegment).toHaveBeenCalledWith("B", false);
+  });
+
+  it("at point level a click on empty space clears the picked points", () => {
+    const onSelectedVerticesChange = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+          selectedVertexIndices: [1],
+          onSelectedVerticesChange,
+        })}
+      />,
+    );
+
+    fireEvent.click(canvas());
+
+    expect(onSelectedVerticesChange).toHaveBeenCalledWith([]);
+  });
+
+  it("dragging a picked vertex moves every picked vertex", () => {
+    const onSegmentPointsChange = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+          selectedVertexIndices: [1, 2],
+          onSegmentPointsChange,
+        })}
+      />,
+    );
+    const handle = screen.getByRole("button", { name: /^Segment vertex 2/ });
+
+    fireEvent.pointerDown(handle, { button: 0, clientX: 90, clientY: 10 });
+    fireEvent.pointerMove(canvas(), { clientX: 95, clientY: 15 });
+    fireEvent.pointerMove(canvas(), { clientX: 95, clientY: 15 });
+    fireEvent.pointerUp(window);
+
+    expect(onSegmentPointsChange).toHaveBeenCalledWith("A", [
+      [10, 10],
+      [95, 15],
+      [95, 35],
+      [10, 30],
+    ]);
+  });
+
+  it("a Shift press on a picked vertex drops it and moves nothing", () => {
+    const onSelectedVerticesChange = vi.fn();
+    const onSegmentPointsChange = vi.fn();
+    render(
+      <PageEditorCanvas
+        {...canvasProps({
+          selectedSegmentId: "A",
+          segmentVertexEditEnabled: true,
+          selectedVertexIndices: [1, 2],
+          onSelectedVerticesChange,
+          onSegmentPointsChange,
+        })}
+      />,
+    );
+
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: /^Segment vertex 2/ }),
+      { button: 0, shiftKey: true },
+    );
+    fireEvent.pointerUp(window);
+
+    expect(onSelectedVerticesChange).toHaveBeenCalledWith([2]);
+    expect(onSegmentPointsChange).not.toHaveBeenCalled();
   });
 });
 
@@ -227,7 +409,7 @@ describe("PageEditorCanvas cut tool", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Cut segment in two (X)",
+          name: "Cut segment in two (C)",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
@@ -239,7 +421,7 @@ describe("PageEditorCanvas cut tool", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Cut segment in two (X)",
+          name: "Cut segment in two (C)",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);

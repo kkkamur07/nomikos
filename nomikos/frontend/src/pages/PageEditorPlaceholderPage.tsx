@@ -109,9 +109,11 @@ export function PageEditorPlaceholderPage() {
   const [transcriptionPdfRefreshKey, setTranscriptionPdfRefreshKey] =
     useState(0);
   const [stripDismissed, setStripDismissed] = useState(false);
-  const [selectedVertexIndex, setSelectedVertexIndex] = useState<number | null>(
-    null,
-  );
+  // The canvas zoom as of its last transform, so an arrow nudge moves the
+  // same distance on screen at any zoom. A ref: nothing renders from it.
+  const zoomLevelRef = useRef(1);
+  // The vertex picks go with a whole-list edit; selection is built below.
+  const clearVerticesRef = useRef<() => void>(() => {});
   // The platform refused a submission because no **inference host** had
   // capacity. Held on the page, not in a toast: it is an explanation to act on.
   const [submissionRefusal, setSubmissionRefusal] = useState<string | null>(
@@ -136,7 +138,7 @@ export function PageEditorPlaceholderPage() {
   const editorData = usePageEditorData(projectId, documentId, partId, () => {
     draw.resetDrawing();
     setStripDismissed(false);
-    setSelectedVertexIndex(null);
+    clearVerticesRef.current();
     setHoveredSegmentId(null);
     setFocusRequest(null);
   });
@@ -262,7 +264,7 @@ export function PageEditorPlaceholderPage() {
     setPairingProgress,
     setLineError,
     pairing,
-    onLinesReplaced: () => setSelectedVertexIndex(null),
+    onLinesReplaced: () => clearVerticesRef.current(),
     editRevision: layoutMutations.editUndoRevision,
   });
   const undoOffer = segmentEdits.undoOffer;
@@ -328,13 +330,13 @@ export function PageEditorPlaceholderPage() {
     layoutLines: layout.lines,
     pairing,
     mutations: layoutMutations,
-    selectedVertexIndex,
-    setSelectedVertexIndex,
     setStripDismissed,
     setSelectedRegionId,
     resetTools,
     setLineError,
   });
+  clearVerticesRef.current = () => selection.selectVertex(null);
+  const pointLevel = selection.level === "points";
 
   const pairedIds = useMemo(() => segmentIdsWithGroundTruth(lines), [lines]);
   const stripVisible =
@@ -420,17 +422,24 @@ export function PageEditorPlaceholderPage() {
   useEditorShortcuts({
     selectedSegmentId,
     selectedLineId,
-    selectedVertexIndex,
+    pointLevel,
     selectedVertexCount: selection.selectedVertexIndices.length,
     segmentGroupSize: groupSize,
     onPickDrawMode: pickDrawMode,
+    onSelectTool: resetTools,
     canCut: Boolean(selectedSegmentId) && groupSize === 0,
-    onRemoveSelectedVertex: selection.removeSelectedVertex,
     onRemoveSelectedVertices: selection.removeSelectedVertices,
     onDeleteSelection: selection.deleteSelection,
     onDeleteGroup: segmentEdits.deleteSelectedGroup,
-    onEscape: selection.clearSelection,
+    // An armed tool goes first (back to Select, selection kept); then Esc
+    // steps out of the selection one layer at a time.
+    onEscape: () =>
+      draw.drawMode !== "none" ? resetTools() : selection.escape(),
     onMerge: groupSize >= 2 ? segmentEdits.mergeSelected : undefined,
+    onSelectAll: selection.selectAll,
+    canNudge: draw.drawMode === "none" && selection.canNudge,
+    onNudge: selection.nudge,
+    getZoomLevel: () => zoomLevelRef.current,
     // The Undo line stands only until a newer edit is recorded, so while it
     // shows it is the latest thing to take back.
     onUndo: () =>
@@ -492,8 +501,9 @@ export function PageEditorPlaceholderPage() {
     draftPointCount: draw.draftPolygon.length,
     selectedSegment,
     selectedSegmentNumber,
-    selectedVertexIndex,
+    pointLevel,
     selectedVertexCount: selection.selectedVertexIndices.length,
+    groupSize,
   });
 
   const preferredModelLayerId =
@@ -547,6 +557,13 @@ export function PageEditorPlaceholderPage() {
         }}
         onBoxSelectSegments={selection.addSegmentsToGroup}
         onBoxSelectVertices={selection.selectVertices}
+        onMoveSegments={(ids, delta) =>
+          void layoutMutations.moveSegments(ids, delta)
+        }
+        onEnterPoints={selection.enterPointLevel}
+        onTransformed={({ scale }) => {
+          zoomLevelRef.current = scale;
+        }}
         selectedVertexIndices={selection.selectedVertexIndices}
         draftStart={draw.draftStart}
         draftPolygon={draw.draftPolygon}
@@ -558,9 +575,7 @@ export function PageEditorPlaceholderPage() {
         onSelectSegment={selection.selectSegment}
         selectedRegionId={selectedRegionId}
         onSelectRegion={selection.selectRegion}
-        segmentVertexEditEnabled={
-          draw.drawMode === "none" && Boolean(selectedSegmentId)
-        }
+        segmentVertexEditEnabled={draw.drawMode === "none" && pointLevel}
         onSelectTool={selection.clearSelection}
         onPickDrawMode={pickDrawMode}
         canDelete={selection.hasSelection}
@@ -569,8 +584,7 @@ export function PageEditorPlaceholderPage() {
             ? segmentEdits.deleteSelectedGroup
             : selection.deleteSelection
         }
-        selectedVertexIndex={selectedVertexIndex}
-        onSelectedVertexChange={selection.selectVertex}
+        onSelectedVerticesChange={selection.setVertexSelection}
         commitSignal={selection.vertexCommitSignal}
         onSegmentPointsChange={layoutMutations.updateSegmentPoints}
       />
@@ -733,6 +747,7 @@ export function PageEditorPlaceholderPage() {
                       }}
                       scaleFontToMask={canvasSettings.transcriptFontFromMask}
                       onSplitLine={segmentEdits.splitAtCaret}
+                      onJoinWithPrevious={segmentEdits.joinWithPrevious}
                       draftResets={segmentEdits.draftResets}
                       onClose={() =>
                         handleCanvasSettingsChange({
@@ -786,6 +801,7 @@ export function PageEditorPlaceholderPage() {
             onSplitAtCaret={(lineId, offset, text) =>
               void segmentEdits.splitAtCaret(lineId, offset, text)
             }
+            onJoinWithPrevious={segmentEdits.joinWithPrevious}
             onDismiss={() => setStripDismissed(true)}
             lines={lines}
             selectedSegmentId={selectedSegmentId}

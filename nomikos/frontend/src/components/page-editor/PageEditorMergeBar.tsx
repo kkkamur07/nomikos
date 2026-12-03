@@ -1,4 +1,5 @@
 import { PAGE_EDITOR_SHORTCUTS } from "./pageEditorShortcuts";
+import { isMacPlatform } from "./platformKeys";
 import { MAX_MERGE_SEGMENTS } from "./segmentSelection";
 
 /**
@@ -40,8 +41,8 @@ export function PageEditorMergeBar({
         className="pe-merge-bar__btn pe-merge-bar__btn--primary"
         onClick={onMerge}
         disabled={busy || overCap}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.MERGE}
-        title={`Merge the selected segments into one (${PAGE_EDITOR_SHORTCUTS.MERGE})`}
+        aria-keyshortcuts={`${PAGE_EDITOR_SHORTCUTS.MERGE} Meta+J Control+J`}
+        title={`Merge the selected segments into one (${PAGE_EDITOR_SHORTCUTS.MERGE} or ${isMacPlatform() ? "⌘J" : "Ctrl+J"})`}
       >
         {busy ? "Merging…" : `Merge (${count})`}
       </button>

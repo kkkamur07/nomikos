@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import type { LayoutLineResponse, LineResponse } from "../../../api/client";
-import { removePolygonVertex } from "../canvasGeometry";
-import { withoutVertices } from "../segmentSelection";
+import type {
+  LayoutLineResponse,
+  LinePoint,
+  LineResponse,
+} from "../../../api/client";
+import { segmentsInNumberOrder } from "../segmentNumbering";
+import {
+  escapeStep,
+  selectedSegmentIdsOf,
+  translateVertices,
+  vertexSelectionAfterBox,
+  vertexSelectionAfterClick,
+  withoutVertices,
+} from "../segmentSelection";
 import type { SetState } from "./editorHookTypes";
 import type { useLayoutMutations } from "./useLayoutMutations";
 import type { usePairingState } from "./usePairingState";
@@ -11,8 +22,6 @@ type EditorSelectionInput = {
   layoutLines: LayoutLineResponse[];
   pairing: ReturnType<typeof usePairingState>;
   mutations: ReturnType<typeof useLayoutMutations>;
-  selectedVertexIndex: number | null;
-  setSelectedVertexIndex: SetState<number | null>;
   setStripDismissed: SetState<boolean>;
   setSelectedRegionId: SetState<string | null>;
   /** Back to the Select tool, with no menu left open. */
@@ -21,17 +30,23 @@ type EditorSelectionInput = {
   setLineError?: SetState<string | null>;
 };
 
+export type SelectionLevel = "page" | "points";
+
 /**
- * What a click, Esc or Delete does to the selection: one Segment (with
- * perhaps one of its vertices) or one baseline, never both.
+ * One way to select at two levels. At page level a click, a box or Cmd+A
+ * picks line boxes (the pairing state's anchor and group); a double-click on
+ * a box enters point level for that box, where the same gestures pick its
+ * vertices. Esc steps back out one layer at a time.
+ *
+ * The level is derived rather than stored: point level holds only while the
+ * box it was entered for is still the one selected, so any path that selects
+ * something else (a transcript row, a merge, a page turn) leaves it for free.
  */
 export function useEditorSelection({
   lines,
   layoutLines,
   pairing,
   mutations,
-  selectedVertexIndex,
-  setSelectedVertexIndex,
   setStripDismissed,
   setSelectedRegionId,
   resetTools,
@@ -39,65 +54,109 @@ export function useEditorSelection({
 }: EditorSelectionInput) {
   const {
     selectedSegmentId,
+    selectedSegmentIds,
     setSelectedSegmentId,
     setSelectedSegmentIds,
     setApprovedTextDraft,
   } = pairing;
   const { selectedLineId, setSelectedLineId } = mutations;
   const [vertexCommitSignal, setVertexCommitSignal] = useState(0);
-  // Vertices picked by a box, beside the single selected vertex. Only ever
-  // about the selected segment, so they go when it changes.
+  const [pointOwnerId, setPointOwnerId] = useState<string | null>(null);
+  const level: SelectionLevel =
+    pointOwnerId !== null &&
+    pointOwnerId === selectedSegmentId &&
+    selectedSegmentIds.length === 0
+      ? "points"
+      : "page";
+  // The picked vertices are only ever about the box at point level, so they
+  // go when it changes.
   const [selectedVertexIndices, setSelectedVertexIndices] = useState<number[]>(
     [],
   );
   useEffect(() => {
     setSelectedVertexIndices([]);
-  }, [selectedSegmentId]);
+  }, [selectedSegmentId, level]);
 
-  /** One vertex picked on its handle; drops a box's vertices. */
+  /** A click on a vertex handle: replace, or toggle when ``additive``. */
   const selectVertex = useCallback(
-    (vertexIndex: number | null) => {
-      setSelectedVertexIndices([]);
-      setSelectedVertexIndex(vertexIndex);
+    (vertexIndex: number | null, additive = false) => {
+      setSelectedVertexIndices((current) =>
+        vertexIndex === null
+          ? []
+          : vertexSelectionAfterClick(current, vertexIndex, additive),
+      );
     },
-    [setSelectedVertexIndex],
+    [],
   );
 
-  /** The vertices a box caught; none leaves the selection as it was. */
-  const selectVertices = useCallback(
-    (indices: number[]) => {
-      if (indices.length === 0) return;
-      setSelectedVertexIndex(null);
-      setSelectedVertexIndices(indices);
-    },
-    [setSelectedVertexIndex],
-  );
+  /** The whole vertex selection at once, as a drag on the handles leaves it. */
+  const setVertexSelection = useCallback((indices: number[]) => {
+    setSelectedVertexIndices(indices);
+  }, []);
 
-  /** ``additive`` is a shift-click or cmd/ctrl-click: toggle, do not replace. */
-  function selectSegment(lineId: string, additive = false) {
+  /** The vertices a box caught: replace, or add when ``additive``. */
+  const selectVertices = useCallback((indices: number[], additive = false) => {
+    setSelectedVertexIndices((current) =>
+      vertexSelectionAfterBox(current, indices, additive),
+    );
+  }, []);
+
+  function focusSegments() {
     setSelectedRegionId(null);
     setSelectedLineId(null);
     mutations.setSaveMessage(null);
     setStripDismissed(false);
-    setSelectedVertexIndex(null);
+  }
+
+  /** ``additive`` is a shift-click or cmd/ctrl-click: toggle, do not replace. */
+  function selectSegment(lineId: string, additive = false) {
+    focusSegments();
     pairing.selectSegment(lineId, additive);
   }
 
-  /** A box over segments adds them all to the group. */
-  function addSegmentsToGroup(lineIds: string[]) {
-    if (lineIds.length === 0) return;
-    setSelectedRegionId(null);
-    setSelectedLineId(null);
-    setStripDismissed(false);
-    setSelectedVertexIndex(null);
+  /** A box over segments: replace the selection, or add when ``additive``. */
+  function addSegmentsToGroup(lineIds: string[], additive = true) {
+    if (lineIds.length === 0 && additive) return;
+    focusSegments();
+    pairing.addSegmentsToGroup(lineIds, additive);
+  }
+
+  /** Double-click on a box: that box alone, with its vertices to pick. */
+  function enterPointLevel(lineId: string) {
+    focusSegments();
+    if (selectedSegmentId !== lineId || selectedSegmentIds.length > 0) {
+      pairing.selectSegment(lineId, false);
+    }
+    setPointOwnerId(lineId);
     setSelectedVertexIndices([]);
-    pairing.addSegmentsToGroup(lineIds);
+  }
+
+  /** Back to page level, the box still selected. */
+  const leavePointLevel = useCallback(() => {
+    setVertexCommitSignal((value) => value + 1);
+    setPointOwnerId(null);
+    setSelectedVertexIndices([]);
+  }, []);
+
+  /** Cmd/Ctrl+A: every vertex of the box, or every box on the page. */
+  function selectAll() {
+    if (level === "points") {
+      const owner = lines.find((line) => line.id === selectedSegmentId);
+      if (owner)
+        setSelectedVertexIndices(owner.points.map((_, index) => index));
+      return;
+    }
+    if (lines.length === 0) return;
+    focusSegments();
+    pairing.addSegmentsToGroup(
+      segmentsInNumberOrder(lines).map((line) => line.id),
+      false,
+    );
   }
 
   function selectRegion(regionId: string) {
     setSelectedSegmentId(null);
     setSelectedLineId(null);
-    setSelectedVertexIndex(null);
     setSelectedRegionId(regionId);
   }
 
@@ -105,18 +164,17 @@ export function useEditorSelection({
     const selectedLine = layoutLines.find((line) => line.id === lineId);
     setSelectedLineId(lineId);
     setSelectedSegmentId(null);
-    setSelectedVertexIndex(null);
     mutations.setSelectedLineSnapshot({
       baseline: selectedLine?.baseline,
       mask: selectedLine?.mask,
     });
   }
 
-  /** Esc and the Select tool: drop every selection and half-drawn shape. */
+  /** The Select tool and the last Esc: drop every selection and half-drawn shape. */
   const clearSelection = useCallback(() => {
     resetTools();
     setVertexCommitSignal((value) => value + 1);
-    setSelectedVertexIndex(null);
+    setPointOwnerId(null);
     setSelectedVertexIndices([]);
     setSelectedSegmentId(null);
     setSelectedSegmentIds([]);
@@ -126,7 +184,6 @@ export function useEditorSelection({
     setStripDismissed(false);
   }, [
     resetTools,
-    setSelectedVertexIndex,
     setSelectedSegmentId,
     setSelectedSegmentIds,
     setSelectedLineId,
@@ -135,18 +192,24 @@ export function useEditorSelection({
     setStripDismissed,
   ]);
 
-  function removeSelectedVertex() {
-    if (!selectedSegmentId || selectedVertexIndex === null) return;
-    const segment = lines.find((line) => line.id === selectedSegmentId);
-    if (!segment) return;
-    const nextPoints = removePolygonVertex(segment.points, selectedVertexIndex);
-    if (!nextPoints) return;
-    setSelectedVertexIndex(null);
-    void mutations.updateSegmentPoints(selectedSegmentId, nextPoints);
+  /** Esc: one layer at a time, see escapeStep. */
+  function escape() {
+    const step = escapeStep({
+      pointLevel: level === "points",
+      selectedVertexCount: selectedVertexIndices.length,
+    });
+    if (step === "clearVertices") {
+      setVertexCommitSignal((value) => value + 1);
+      setSelectedVertexIndices([]);
+    } else if (step === "leavePoints") {
+      leavePointLevel();
+    } else {
+      clearSelection();
+    }
   }
 
   /**
-   * Every box-selected vertex in one geometry write, so it is one undo step.
+   * Every picked vertex in one geometry write, so it is one undo step.
    * Refused, polygon kept, when fewer than three vertices would remain.
    */
   function removeSelectedVertices() {
@@ -162,24 +225,55 @@ export function useEditorSelection({
     void mutations.updateSegmentPoints(selectedSegmentId, nextPoints);
   }
 
+  /** Arrow keys: the picked vertices, or every picked box, by ``delta``. */
+  function nudge(delta: LinePoint) {
+    if (level === "points") {
+      if (!selectedSegmentId || selectedVertexIndices.length === 0) return;
+      const segment = lines.find((line) => line.id === selectedSegmentId);
+      if (!segment) return;
+      void mutations.updateSegmentPoints(
+        selectedSegmentId,
+        translateVertices(segment.points, selectedVertexIndices, delta),
+      );
+      return;
+    }
+    const ids = selectedSegmentIdsOf({
+      anchorId: selectedSegmentId,
+      groupIds: selectedSegmentIds,
+    });
+    if (ids.length > 0) void mutations.moveSegments(ids, delta);
+  }
+
   function deleteSelection() {
     if (selectedSegmentId) void mutations.deleteSelectedSegment();
     if (selectedLineId) void mutations.resetSelectedLine();
   }
 
+  const canNudge =
+    level === "points"
+      ? selectedVertexIndices.length > 0
+      : Boolean(selectedSegmentId) || selectedSegmentIds.length > 0;
+
   return {
     hasSelection: Boolean(selectedSegmentId || selectedLineId),
+    level,
+    canNudge,
     vertexCommitSignal,
     selectedVertexIndices,
     selectVertex,
     selectVertices,
+    setVertexSelection,
     removeSelectedVertices,
     addSegmentsToGroup,
     selectSegment,
     selectLine,
     selectRegion,
+    enterPointLevel,
+    leavePointLevel,
+    selectAll,
     clearSelection,
-    removeSelectedVertex,
+    escape,
+    nudge,
     deleteSelection,
   };
 }

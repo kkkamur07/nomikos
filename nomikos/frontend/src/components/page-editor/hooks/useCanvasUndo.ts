@@ -79,7 +79,7 @@ function removedSegmentId(
   edit: CanvasEdit,
   direction: Direction,
 ): string | null {
-  if (edit.kind === "points") return null;
+  if (edit.kind === "points" || edit.kind === "move") return null;
   return (edit.kind === "create") === (direction === "undo")
     ? edit.line.id
     : null;
@@ -141,6 +141,19 @@ async function replayEdit(
     await api.patchPartLine(projectId, documentId, partId, edit.segmentId, {
       points: direction === "undo" ? edit.before : edit.after,
     });
+    return edit;
+  }
+  if (edit.kind === "move") {
+    applyLocalLines(apply(previous, edit));
+    const side = direction === "undo" ? "before" : "after";
+    await Promise.all(
+      edit.moves.map((move) =>
+        api.patchPartLine(projectId, documentId, partId, move.segmentId, {
+          points: move[side].points,
+          ...(move[side].baseline ? { baseline: move[side].baseline } : {}),
+        }),
+      ),
+    );
     return edit;
   }
   // Undoing a create and redoing a delete both remove the line.

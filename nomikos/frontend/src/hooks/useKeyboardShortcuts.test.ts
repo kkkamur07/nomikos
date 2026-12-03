@@ -1,6 +1,7 @@
 import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { markLineTextBaseline } from "../components/page-editor/lineTextUndo";
 import { useKeyboardShortcuts } from "./useKeyboardShortcuts";
 
 function focused<K extends keyof HTMLElementTagNameMap>(tag: K) {
@@ -117,4 +118,101 @@ describe("useKeyboardShortcuts", () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
   });
+
+  describe("in a line text box", () => {
+    function lineBox(value: string) {
+      const box = focused("textarea");
+      box.value = value;
+      markLineTextBaseline(box);
+      return box;
+    }
+
+    it("hands Cmd+Z to the page when nothing was typed since focus", () => {
+      const onUndo = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onUndo }));
+      const box = lineBox("abc");
+
+      const notPrevented = fireEvent.keyDown(box, { key: "z", metaKey: true });
+
+      expect(onUndo).toHaveBeenCalledTimes(1);
+      expect(notPrevented).toBe(false);
+    });
+
+    it("leaves Cmd+Z to the browser while there is typing to undo", () => {
+      const onUndo = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onUndo }));
+      const box = lineBox("abc");
+      box.value = "abcd";
+
+      const notPrevented = fireEvent.keyDown(box, { key: "z", metaKey: true });
+
+      expect(onUndo).not.toHaveBeenCalled();
+      expect(notPrevented).toBe(true);
+    });
+
+    it("hands Redo (Cmd+Shift+Z, Ctrl+Y) to the page on the same rule", () => {
+      const onRedo = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onRedo }));
+      const box = lineBox("abc");
+
+      fireEvent.keyDown(box, { key: "z", metaKey: true, shiftKey: true });
+      fireEvent.keyDown(box, { key: "y", ctrlKey: true });
+      box.value = "ab";
+      const typed = [
+        fireEvent.keyDown(box, { key: "z", metaKey: true, shiftKey: true }),
+        fireEvent.keyDown(box, { key: "y", ctrlKey: true }),
+      ];
+
+      expect(onRedo).toHaveBeenCalledTimes(2);
+      expect(typed).toEqual([true, true]);
+    });
+
+    it("counts a newly saved text as nothing typed", () => {
+      const onUndo = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onUndo }));
+      const box = lineBox("abc");
+      box.value = "abcd";
+      markLineTextBaseline(box);
+
+      fireEvent.keyDown(box, { key: "z", ctrlKey: true });
+
+      expect(onUndo).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps every other shortcut suppressed", () => {
+      const onMerge = vi.fn();
+      const onDelete = vi.fn();
+      const onEscape = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onMerge, onDelete, onEscape }));
+      const box = lineBox("abc");
+
+      const results = ["m", "Delete", "Backspace", "Escape"].map((key) =>
+        fireEvent.keyDown(box, { key }),
+      );
+
+      expect(onMerge).not.toHaveBeenCalled();
+      expect(onDelete).not.toHaveBeenCalled();
+      expect(onEscape).not.toHaveBeenCalled();
+      expect(results).toEqual([true, true, true, true]);
+    });
+  });
+
+  it.each(["input", "textarea"] as const)(
+    "never hands Cmd+Z from an unregistered <%s> to the page",
+    (tag) => {
+      const onUndo = vi.fn();
+      const onRedo = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onUndo, onRedo }));
+      const control = focused(tag);
+
+      const results = [
+        fireEvent.keyDown(control, { key: "z", metaKey: true }),
+        fireEvent.keyDown(control, { key: "y", ctrlKey: true }),
+      ];
+
+      expect(onUndo).not.toHaveBeenCalled();
+      expect(onRedo).not.toHaveBeenCalled();
+      expect(results).toEqual([true, true]);
+    },
+  );
 });

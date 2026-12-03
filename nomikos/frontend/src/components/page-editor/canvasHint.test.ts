@@ -40,7 +40,6 @@ const IDLE: CanvasHintState = {
   draftPointCount: 0,
   selectedSegment: null,
   selectedSegmentNumber: null,
-  selectedVertexIndex: null,
 };
 
 describe("canvasHintFor", () => {
@@ -79,26 +78,55 @@ describe("canvasHintFor", () => {
     [
       "nothing selected",
       {},
-      "Drag to pan · Shift+drag to box select · scroll to zoom · Page Up/Down for pages",
+      "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom",
     ],
     [
-      "a selected vertex",
+      "point level with nothing picked",
       {
         selectedSegment: segment(null),
         selectedSegmentNumber: 4,
-        selectedVertexIndex: 1,
+        pointLevel: true,
       },
-      "Segment 4 · vertex 2 selected · Delete removes point · Esc deselects",
+      "Segment 4 · click or drag to select points · click an edge to add one",
+    ],
+    [
+      "point level with one point picked",
+      {
+        selectedSegment: segment(null),
+        selectedSegmentNumber: 4,
+        pointLevel: true,
+        selectedVertexCount: 1,
+      },
+      "Segment 4 · 1 point selected · drag or arrows move · Delete removes",
+    ],
+    [
+      "point level with three points picked",
+      {
+        selectedSegment: segment(null),
+        selectedSegmentNumber: 4,
+        pointLevel: true,
+        selectedVertexCount: 3,
+      },
+      "Segment 4 · 3 points selected · drag or arrows move · Delete removes",
+    ],
+    [
+      "a group",
+      {
+        selectedSegment: segment(null),
+        selectedSegmentNumber: 4,
+        groupSize: 3,
+      },
+      "3 segments selected · drag or arrows move · M merges · Delete removes",
     ],
     [
       "an unpaired segment",
       { selectedSegment: segment(null), selectedSegmentNumber: 4 },
-      "Segment 4 unpaired · click edge to add · click handle to select · Esc deselects",
+      "Segment 4 unpaired · drag or arrows move · double-click to edit points",
     ],
     [
       "a paired segment",
       { selectedSegment: segment("λόγος"), selectedSegmentNumber: 4 },
-      "Segment 4 paired · click edge to add · click handle to select · Esc deselects",
+      "Segment 4 paired · drag or arrows move · double-click to edit points",
     ],
   ])("describes %s", (_case, overrides, hint) => {
     expect(canvasHintFor({ ...IDLE, ...overrides })).toBe(hint);

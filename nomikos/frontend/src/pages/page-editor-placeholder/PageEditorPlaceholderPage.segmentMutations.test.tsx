@@ -154,7 +154,11 @@ describe("PageEditorPlaceholderPage segment mutations", () => {
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
+    // Rewritten: a click used to show the handles; point level is a
+    // double-click now.
+    const shape = await screen.findByRole("button", { name: /^Segment 1/ });
+    fireEvent.click(shape);
+    fireEvent.doubleClick(shape);
     const vertex = await screen.findByLabelText(/Segment vertex 2/);
     fireEvent.pointerDown(vertex, { clientX: 80, clientY: 10, pointerId: 1 });
     fireEvent.pointerUp(vertex, { clientX: 80, clientY: 10, pointerId: 1 });
@@ -219,7 +223,9 @@ describe("PageEditorPlaceholderPage segment mutations", () => {
     renderPageEditor();
 
     const segment = await screen.findByRole("button", { name: /^Segment 1/ });
+    // Rewritten: edge clicks add vertices at point level (double-click).
     fireEvent.click(segment);
+    fireEvent.doubleClick(segment);
     // Midpoint of top edge in image coords; SVG maps client → viewBox via getBoundingClientRect.
     Object.defineProperty(segment, "ownerSVGElement", {
       configurable: true,
@@ -264,7 +270,11 @@ describe("PageEditorPlaceholderPage segment mutations", () => {
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
+    // Rewritten: point level is a double-click, and Esc steps out of it
+    // (the segment stays selected) before a second Esc clears.
+    const shape = await screen.findByRole("button", { name: /^Segment 1/ });
+    fireEvent.click(shape);
+    fireEvent.doubleClick(shape);
     expect(await screen.findByLabelText(/Segment vertex 1/)).toBeTruthy();
 
     fireEvent.keyDown(window, { key: "Escape" });

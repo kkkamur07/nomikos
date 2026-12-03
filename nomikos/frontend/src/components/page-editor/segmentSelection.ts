@@ -215,15 +215,18 @@ export function segmentIdsInBox(
 }
 
 /**
- * A box adds to the selection, never replaces it, and keeps the anchor the
- * strip is showing when it can. Capped at MAX_GROUP_SEGMENTS.
+ * A plain box replaces the selection with what it caught; a Shift box adds to
+ * it and keeps the anchor the strip is showing when it can. Capped at
+ * MAX_GROUP_SEGMENTS.
  */
 export function selectionAfterBox(
   current: SegmentSelection,
   boxedIds: readonly string[],
+  additive = true,
 ): SegmentSelection {
-  const base =
-    current.groupIds.length > 0
+  const base = !additive
+    ? []
+    : current.groupIds.length > 0
       ? current.groupIds
       : current.anchorId
         ? [current.anchorId]
@@ -240,6 +243,94 @@ export function selectionAfterBox(
   const anchorId =
     current.anchorId && seen.has(current.anchorId) ? current.anchorId : next[0];
   return { anchorId, groupIds: next };
+}
+
+/** Every segment picked: the group, else the anchor alone, else none. */
+export function selectedSegmentIdsOf(selection: SegmentSelection): string[] {
+  if (selection.groupIds.length > 0) return selection.groupIds;
+  return selection.anchorId ? [selection.anchorId] : [];
+}
+
+/** A click on a vertex handle: replace, or toggle when ``additive``. */
+export function vertexSelectionAfterClick(
+  current: readonly number[],
+  index: number,
+  additive: boolean,
+): number[] {
+  if (!additive) return [index];
+  return current.includes(index)
+    ? current.filter((value) => value !== index)
+    : [...current, index];
+}
+
+/** A box over vertices: replace, or add when ``additive``. */
+export function vertexSelectionAfterBox(
+  current: readonly number[],
+  boxed: readonly number[],
+  additive: boolean,
+): number[] {
+  if (!additive) return [...boxed];
+  const next = [...current];
+  for (const index of boxed) if (!next.includes(index)) next.push(index);
+  return next;
+}
+
+/** What one Esc does, stepping out one layer at a time. */
+export type EscapeStep = "clearVertices" | "leavePoints" | "clearSelection";
+
+export function escapeStep(state: {
+  pointLevel: boolean;
+  selectedVertexCount: number;
+}): EscapeStep {
+  if (!state.pointLevel) return "clearSelection";
+  return state.selectedVertexCount > 0 ? "clearVertices" : "leavePoints";
+}
+
+/** Screen pixels one arrow press moves the selection; Shift moves ten times. */
+export const NUDGE_SCREEN_PX = 2;
+
+/**
+ * The image-space step of an arrow key at this zoom, so a press moves the
+ * selection the same distance on screen however far the page is zoomed.
+ */
+export function nudgeDelta(
+  key: string,
+  shift: boolean,
+  zoomLevel: number,
+): LinePoint | null {
+  const step = (NUDGE_SCREEN_PX * (shift ? 10 : 1)) / Math.max(zoomLevel, 0.05);
+  switch (key) {
+    case "ArrowLeft":
+      return [-step, 0];
+    case "ArrowRight":
+      return [step, 0];
+    case "ArrowUp":
+      return [0, -step];
+    case "ArrowDown":
+      return [0, step];
+    default:
+      return null;
+  }
+}
+
+/** Every point moved by the same offset, rounded to whole image pixels. */
+export function translatePoints(
+  points: readonly LinePoint[],
+  [dx, dy]: LinePoint,
+): LinePoint[] {
+  return points.map(([x, y]) => [Math.round(x + dx), Math.round(y + dy)]);
+}
+
+/** Only the chosen vertices moved; the rest of the polygon stays put. */
+export function translateVertices(
+  points: readonly LinePoint[],
+  indices: readonly number[],
+  [dx, dy]: LinePoint,
+): LinePoint[] {
+  const chosen = new Set(indices);
+  return points.map(([x, y], index) =>
+    chosen.has(index) ? [Math.round(x + dx), Math.round(y + dy)] : [x, y],
+  );
 }
 
 /** Indices of the vertices inside the box. */

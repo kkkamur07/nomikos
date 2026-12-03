@@ -119,3 +119,12 @@
   text-decoration: underline;
   cursor: pointer;
 }
+/* The point-level label: the merge bar's look, parked top-left. */
+.pe-merge-bar--level {
+  top: 12px;
+  bottom: auto;
+  left: 12px;
+  transform: none;
+  color: var(--text-2);
+  pointer-events: none;
+}
