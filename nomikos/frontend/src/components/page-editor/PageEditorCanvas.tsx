@@ -18,6 +18,8 @@ import {
 import { PageEditorMergeBar } from "./PageEditorMergeBar";
 import { useCanvasDragGesture } from "./useCanvasDragGesture";
 import { useSmoothWheelZoom } from "./useSmoothWheelZoom";
+import { useShiftHeld } from "./useShiftHeld";
+import { PRESS_TAKEN_CLASS } from "./pressTaken";
 import { useSpacePan } from "./useSpacePan";
 import { useStableCallback } from "./useStableCallback";
 import { useVertexEdit } from "./useVertexEdit";
@@ -71,6 +73,7 @@ type PageEditorCanvasProps = Omit<
   | "draggedVertexIndex"
   | "pendingVertexIndex"
   | "onVertexPointerDown"
+  | "onVertexClick"
   | "onVertexPointerMove"
   | "onInsertVertexOnEdge"
   | "draftPolygonCursor"
@@ -96,9 +99,9 @@ type PageEditorCanvasProps = Omit<
   canCut?: boolean;
   /** A cut line dragged across the selected segment, in page coordinates. */
   onCutDrawn?: (points: [LinePoint, LinePoint]) => void;
-  /** A rectangle over boxes: every one it touched; Shift adds. */
+  /** A Shift+drag rectangle over boxes: every one it touched. */
   onBoxSelectSegments?: (lineIds: string[], additive: boolean) => void;
-  /** A rectangle at point level: the vertices it caught; Shift adds. */
+  /** A Shift+drag rectangle at point level: the vertices it caught. */
   onBoxSelectVertices?: (indices: number[], additive: boolean) => void;
   /** Boxes dragged together, by an offset in page coordinates. */
   onMoveSegments?: (lineIds: string[], delta: LinePoint) => void;
@@ -151,6 +154,7 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
   const drawingRectangle = drawingSegmentRectangle || drawingRegion;
   const [zoomLevel, setZoomLevel] = useState(1);
   const spaceHeld = useSpacePan();
+  const shiftHeld = useShiftHeld();
   const { transforming, markTransforming } = useZoomLayerHint();
   const [draftEnd, setDraftEnd] = useState<LinePoint | null>(null);
   const [draftPolygonCursor, setDraftPolygonCursor] =
@@ -189,11 +193,9 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
           : NO_IDS,
     lines,
     onCut: (points) => props.onCutDrawn?.(points),
-    onBoxSegments: (ids, additive) =>
-      props.onBoxSelectSegments?.(ids, additive),
-    onBoxVertices: (indices, additive) =>
-      props.onBoxSelectVertices?.(indices, additive),
-    onSelectSegment: (id, additive) => props.onSelectSegment(id, additive),
+    // Only Shift draws a rectangle, and a Shift rectangle always adds.
+    onBoxSegments: (ids) => props.onBoxSelectSegments?.(ids, true),
+    onBoxVertices: (indices) => props.onBoxSelectVertices?.(indices, true),
     onMoveSegments: (ids, delta) => props.onMoveSegments?.(ids, delta),
   });
 
@@ -373,23 +375,26 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
           // of the override. Vertex dragging still wins over both, or the page
           // would slide while a handle is being moved.
           disabled:
-            (isDrawing && !spaceHeld) ||
+            ((isDrawing || (shiftHeld && selectToolActive)) && !spaceHeld) ||
             drag.gesture !== null ||
             vertex.isVertexInteracting ||
             vertex.vertexInteractingRef.current,
           velocityDisabled: false,
           wheelPanning: false,
-          // The left button selects, draws a selection rectangle and moves
-          // what is selected; it pans only while Space is held.
-          allowLeftClickPan: spaceHeld,
+          // A plain left drag pans, from empty space or from a box that is
+          // not selected: a page is nearly all boxes. Shift+drag (above) and
+          // a plain press on a selected item (excluded below) are the canvas's.
+          allowLeftClickPan: true,
           // Middle-drag is the mouse convention for panning. The right button
           // is left free for the context menu.
           allowMiddleClickPan: true,
           allowRightClickPan: false,
-          // Only the vertex handles own their drags. The click that ends a
-          // pan is swallowed above, so releasing over a segment does not also
-          // select it.
-          excluded: ["pe-vertex-handle"],
+          // A plain left press on a selected box or picked point moves the
+          // selection; the canvas marks that press, and only that press, so
+          // Space+drag and middle-drag still pan from on top of one. The
+          // click that ends a pan is swallowed above, so releasing over a
+          // segment does not also select it.
+          excluded: [PRESS_TAKEN_CLASS],
         }}
         zoomAnimation={{
           disabled: false,
@@ -535,6 +540,7 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
                 selectedVertexIndices={props.selectedVertexIndices}
                 onSelectVertex={vertex.selectVertex}
                 onVertexPointerDown={vertex.onVertexPointerDown}
+                onVertexClick={vertex.onVertexClick}
                 onVertexPointerMove={vertex.onVertexPointerMove}
                 onInsertVertexOnEdge={vertex.onInsertVertexOnEdge}
               />

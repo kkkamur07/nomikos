@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import type { LinePoint, LineResponse } from "../../api/client";
 import {
   isAdditiveClick,
@@ -245,6 +251,20 @@ export function useVertexEdit({
     },
   );
 
+  // A click on a point the press did not take: plain picks it, a modifier
+  // toggles it, the same as a click on a box.
+  const onVertexClick = useStableCallback(
+    (vertexIndex: number, event: MouseEvent<SVGElement>) => {
+      selectVertices(
+        vertexSelectionAfterClick(
+          selectedVertexIndices,
+          vertexIndex,
+          isAdditiveClick(event),
+        ),
+      );
+    },
+  );
+
   const onVertexPointerMove = useStableCallback((point: LinePoint) => {
     setVertexEdit((current) =>
       current ? movedVertexEdit(current, point, zoomLevel) : current,
@@ -265,6 +285,7 @@ export function useVertexEdit({
     vertexInteractingRef,
     selectVertex,
     onVertexPointerDown,
+    onVertexClick,
     onVertexPointerMove,
     onInsertVertexOnEdge,
   };

@@ -78,7 +78,7 @@ describe("canvasHintFor", () => {
     [
       "nothing selected",
       {},
-      "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom · ? for shortcuts",
+      "Click to select · drag to pan · Shift+drag to select an area · ? for shortcuts",
     ],
     [
       "point level with nothing picked",
@@ -87,7 +87,7 @@ describe("canvasHintFor", () => {
         selectedSegmentNumber: 4,
         pointLevel: true,
       },
-      "Segment 4 · click or drag to select points · click an edge to add one",
+      "Segment 4 · click or Shift+drag to select points · click an edge to add one",
     ],
     [
       "point level with one point picked",

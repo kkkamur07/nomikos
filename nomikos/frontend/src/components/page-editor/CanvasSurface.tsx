@@ -30,6 +30,7 @@ import {
   type SegmentLook,
 } from "./CanvasLayers";
 import type { PageEditorCanvasSettings } from "./pageEditorSettings";
+import { takePress } from "./pressTaken";
 import { isAdditiveClick, translatePoints } from "./segmentSelection";
 import { segmentNumbersById, segmentsInNumberOrder } from "./segmentNumbering";
 import {
@@ -98,6 +99,7 @@ export type CanvasSurfaceProps = {
     vertexIndex: number,
     event: PointerEvent<SVGCircleElement>,
   ) => void;
+  onVertexClick: (vertexIndex: number, event: MouseEvent<SVGElement>) => void;
   onVertexPointerMove: (point: LinePoint) => void;
   onInsertVertexOnEdge: (nextPoints: LinePoint[]) => void;
   onSelectVertex: (vertexIndex: number | null) => void;
@@ -243,6 +245,7 @@ function useDrawingHandlers(
       };
       if (!props.onDragStart?.(toPoint(event), press)) return;
       event.stopPropagation();
+      takePress(event);
     },
     onPointerMove: (event: PointerEvent<SVGSVGElement>) => {
       if (panOverride) return;
@@ -557,7 +560,9 @@ function CanvasSurfaceInner(props: CanvasSurfaceProps) {
             dragging={draggedVertexIndex !== null}
             stroke={scale.stroke}
             handleRadius={scale.handle}
+            panOverride={props.panOverride}
             onPointerDown={props.onVertexPointerDown}
+            onClickVertex={props.onVertexClick}
             onSelectVertex={props.onSelectVertex}
           />
         )}

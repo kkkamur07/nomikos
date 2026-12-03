@@ -155,12 +155,14 @@ describe("PageEditorCanvas vertex editing after Esc", () => {
         />,
       );
 
-      fireEvent.pointerDown(
-        screen.getByRole("button", { name: /^Segment vertex 2/ }),
-      );
+      // Rewritten: a press on an unpicked point used to pick it; now the
+      // click picks it and only a press on a picked point is the handle's.
+      const handle = screen.getByRole("button", { name: /^Segment vertex 2/ });
+      fireEvent.click(handle);
+      fireEvent.pointerDown(handle);
       fireEvent.pointerUp(window);
 
-      expect(selections).toEqual([[1], [1]]);
+      expect(selections).toEqual([[1], [1], [1]]);
     },
   );
 
@@ -180,6 +182,8 @@ describe("PageEditorCanvas vertex editing after Esc", () => {
       new DOMRect(0, 0, 100, 300),
     );
 
+    // Rewritten: the point is picked first; a drag on an unpicked one pans.
+    fireEvent.click(handle);
     fireEvent.pointerDown(handle);
     fireEvent.pointerMove(svg, { clientX: 70, clientY: 60 });
     fireEvent.pointerMove(svg, { clientX: 70, clientY: 60 });
@@ -255,7 +259,12 @@ describe("PageEditorCanvas re-render cost", () => {
   it("redraws only the dragged segment while a vertex moves", () => {
     render(
       <PageEditorCanvas
-        {...canvasProps({ lines: LINES, selectedSegmentId: "L0" })}
+        {...canvasProps({
+          lines: LINES,
+          selectedSegmentId: "L0",
+          // Rewritten: only a picked point drags.
+          selectedVertexIndices: [0],
+        })}
       />,
     );
     const handle = screen.getByRole("button", { name: /^Segment vertex 1/ });

@@ -11,6 +11,8 @@ import type {
 } from "../../api/client";
 import { normalizeGeometryPoints, points } from "./canvasGeometry";
 import { regionName } from "./regions";
+import { takePress } from "./pressTaken";
+import { isAdditiveClick } from "./segmentSelection";
 import { tagColour } from "./PageEditorTagPicker";
 import { useTagsContext } from "./tagsContext";
 
@@ -336,6 +338,10 @@ type VertexHandlesProps = {
     vertexIndex: number,
     event: PointerEvent<SVGCircleElement>,
   ) => void;
+  /** Space is held: every press pans, none moves a point. */
+  panOverride: boolean;
+  /** A click that the handle's own press did not settle. */
+  onClickVertex: (vertexIndex: number, event: MouseEvent<SVGElement>) => void;
   onSelectVertex: (vertexIndex: number) => void;
 };
 
@@ -350,7 +356,9 @@ export function VertexHandles({
   dragging,
   stroke,
   handleRadius,
+  panOverride,
   onPointerDown,
+  onClickVertex,
   onSelectVertex,
 }: VertexHandlesProps) {
   const boxed = new Set(selectedVertexIndices ?? []);
@@ -374,13 +382,24 @@ export function VertexHandles({
         tabIndex={0}
         aria-label={`Segment vertex ${index + 1}${selectedVertex ? ", selected" : ""} · drag to move · Delete to remove`}
         aria-current={selectedVertex ? "true" : undefined}
+        // Only a plain left press on a picked point is the handle's: it
+        // moves the picked points. Any other press reaches the canvas, where
+        // Shift draws a rectangle and a plain drag, Space+drag or a middle
+        // drag pans.
         onPointerDown={(event) => {
+          if (!selectedVertex || isAdditiveClick(event)) return;
+          if (panOverride || event.button !== 0) return;
           event.stopPropagation();
+          takePress(event);
           onPointerDown(index, event);
         }}
-        // The handle settles its own selection on release; the click must
-        // not reach the canvas, where it would read as empty space.
-        onClick={(event) => event.stopPropagation()}
+        // The click must not reach the canvas, where it would read as empty
+        // space. A plain press on a picked point settled on release already.
+        onClick={(event) => {
+          event.stopPropagation();
+          if (selectedVertex && !isAdditiveClick(event)) return;
+          onClickVertex(index, event);
+        }}
         onKeyDown={(event) =>
           activateWithKeyboard(event, () => onSelectVertex(index))
         }
