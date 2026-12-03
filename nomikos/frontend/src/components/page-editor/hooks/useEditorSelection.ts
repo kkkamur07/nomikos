@@ -68,6 +68,11 @@ export function useEditorSelection({
     selectedSegmentIds.length === 0
       ? "points"
       : "page";
+  // Leaving the box ends point level for good: selecting it again later is a
+  // plain selection, and only a double-click brings its points back.
+  useEffect(() => {
+    if (pointOwnerId !== null && level === "page") setPointOwnerId(null);
+  }, [pointOwnerId, level]);
   // The picked vertices are only ever about the box at point level, so they
   // go when it changes.
   const [selectedVertexIndices, setSelectedVertexIndices] = useState<number[]>(

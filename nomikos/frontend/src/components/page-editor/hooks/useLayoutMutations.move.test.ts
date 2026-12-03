@@ -124,4 +124,90 @@ describe("useLayoutMutations moveSegments", () => {
     expect(patchPartLine).toHaveBeenCalledTimes(1);
     expect(patchPartLine.mock.calls[0][3]).toBe("a");
   });
+
+  it("saves quick moves in press order, whatever order the server answers", async () => {
+    const { view, current } = setup();
+    const pending: { id: string; body: unknown; resolve: () => void }[] = [];
+    patchPartLine.mockImplementation(
+      (_p, _d, _part, id, body) =>
+        new Promise((resolve) =>
+          pending.push({ id, body, resolve: () => resolve({ id, ...body }) }),
+        ),
+    );
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = view.result.current.moveSegments(["a"], [5, 0]);
+      second = view.result.current.moveSegments(["a"], [5, 0]);
+    });
+    // Both show at once; only the first press is on the wire.
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([10, 0]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(pending).toHaveLength(1);
+
+    await act(async () => {
+      pending[0].resolve();
+      await first;
+    });
+    expect(pending).toHaveLength(2);
+    await act(async () => {
+      pending[1].resolve();
+      await second;
+    });
+
+    const saved = pending.map(
+      (call) => (call.body as { points: number[][] }).points[0],
+    );
+    expect(saved).toEqual([
+      [5, 0],
+      [10, 0],
+    ]);
+
+    // History in press order: one undo takes back the second press only.
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      Promise.resolve({ id, ...body }),
+    );
+    patchPartLine.mockClear();
+    await act(() => view.result.current.undoEdit());
+    expect(patchPartLine.mock.calls[0][4].points[0]).toEqual([5, 0]);
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([5, 0]);
+  });
+
+  it("an undo that half fails keeps the saved boxes and retries only the rest", async () => {
+    const { view, current, setLineError } = setup();
+    await act(() => view.result.current.moveSegments(["a", "b"], [5, 0]));
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      id === "b"
+        ? Promise.reject(new Error("nope"))
+        : Promise.resolve({ id, ...body }),
+    );
+
+    await act(() => view.result.current.undoEdit());
+
+    // a is back where it started (the server took it); b still shows moved,
+    // which is what the server still holds for it.
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([0, 0]);
+    expect(current().find((l) => l.id === "b")?.points[0]).toEqual([5, 10]);
+    expect(setLineError).toHaveBeenLastCalledWith(expect.any(String));
+
+    patchPartLine.mockClear();
+    patchPartLine.mockImplementation((_p, _d, _part, id, body) =>
+      Promise.resolve({ id, ...body }),
+    );
+    await act(() => view.result.current.undoEdit());
+    expect(patchPartLine).toHaveBeenCalledTimes(1);
+    expect(patchPartLine.mock.calls[0][3]).toBe("b");
+    expect(current().find((l) => l.id === "b")?.points[0]).toEqual([0, 10]);
+
+    // Redo walks back the same way: b's retried half first, then a's.
+    patchPartLine.mockClear();
+    await act(() => view.result.current.redoEdit());
+    expect(patchPartLine.mock.calls.map((call) => call[3])).toEqual(["b"]);
+    patchPartLine.mockClear();
+    await act(() => view.result.current.redoEdit());
+    expect(patchPartLine.mock.calls.map((call) => call[3])).toEqual(["a"]);
+  });
 });

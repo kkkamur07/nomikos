@@ -45,6 +45,7 @@ import { PageEditorTranscriptionPdfSlot } from "../components/page-editor/PageEd
 import { PageEditorBaselineBar } from "../components/page-editor/PageEditorBaselineBar";
 import { PageEditorCanvasHint } from "../components/page-editor/PageEditorCanvasHint";
 import { canvasHintFor } from "../components/page-editor/canvasHint";
+import { transcriptionStripView } from "../components/page-editor/transcriptionStripView";
 import { rectanglePoints } from "../components/page-editor/canvasGeometry";
 import {
   useDocumentPaging,
@@ -506,7 +507,14 @@ export function PageEditorPlaceholderPage() {
     canMerge: !segmentMerge.merging,
     canDelete: deleteNow !== undefined,
     canTag: projectTags.enabled,
-    canApprove: Boolean(selectedSegment),
+    // Only what the strip's Approve allows: an untouched model reading on a
+    // box with no Ground truth, never a copy over corrected text.
+    canApprove:
+      transcriptionStripView({
+        selectedSegment: selectedSegment ?? null,
+        selectedTranscriptionLayer: pairing.selectedTranscriptionLayer,
+        approvedTextDraft: pairing.approvedTextDraft,
+      }).accept?.action === "approve",
     handlers: {
       merge: segmentEdits.mergeSelected,
       split: () => pickDrawMode("cut"),

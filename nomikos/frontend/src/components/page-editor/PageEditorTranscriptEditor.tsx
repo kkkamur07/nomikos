@@ -20,7 +20,7 @@ import type {
   Script,
   TextDirection,
 } from "../../utils/scriptDirection";
-import { approvedText } from "./hooks/utils";
+import { approvedText, modelTranscriptionForLine } from "./hooks/utils";
 import { segmentNumbersById, segmentsInNumberOrder } from "./segmentNumbering";
 import { regionSeparators, type Region } from "./regions";
 import { displayText, maskStripHeight } from "./textPanelGeometry";
@@ -116,7 +116,7 @@ export type PageEditorTranscriptEditorProps = {
   /**
    * Backspace at the very start of a row: merge its line into the previous
    * one in reading order. Called only once both rows' drafts are saved, with
-   * what each row then shows (see joinSideToSaveFirst); resolves the
+   * what each row then shows (see joinSidesToSaveFirst); resolves the
    * surviving line's id, or null when nothing was merged.
    */
   onJoinWithPrevious?: (
@@ -355,6 +355,8 @@ type TranscriptRowProps = {
   /** The line's stored Ground truth text ("" when none). */
   baseText: string;
   seedSource: TextSource;
+  /** The model layer a model-sourced seed was read from, else null. */
+  seedLayerId: string | null;
   selected: boolean;
   hovered: boolean;
   pageDirection: TextDirection;
@@ -401,6 +403,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     seedText,
     baseText,
     seedSource,
+    seedLayerId,
     selected,
     hovered,
     pageDirection,
@@ -619,13 +622,22 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     return run;
   }, [saveLoop, spansDirty]);
 
+  const seedLayerIdRef = useRef(seedLayerId);
+  seedLayerIdRef.current = seedLayerId;
   useEffect(() => {
     registerJoinHandle(line.id, {
       commit: commitNow,
-      side: () => ({
-        groundTruth: baseRef.current.trim() !== "",
-        text: draftRef.current,
-      }),
+      side: () => {
+        const groundTruth = baseRef.current.trim() !== "";
+        // Only an untouched model reading belongs to a layer; anything
+        // typed was saved by the join's commit and is Ground truth.
+        const showsSeed = draftRef.current === seedRef.current;
+        return {
+          groundTruth,
+          text: draftRef.current,
+          layerId: groundTruth || !showsSeed ? null : seedLayerIdRef.current,
+        };
+      },
     });
     return () => registerJoinHandle(line.id, null);
   }, [line.id, commitNow, registerJoinHandle]);
@@ -1196,6 +1208,12 @@ export function PageEditorTranscriptEditor(
               seedText={seeds.get(line.id)?.text ?? ""}
               baseText={approvedText(line) ?? ""}
               seedSource={seeds.get(line.id)?.source ?? "none"}
+              seedLayerId={
+                seeds.get(line.id)?.source === "model"
+                  ? (modelTranscriptionForLine(line, preferredLayerId)
+                      ?.transcription_id ?? null)
+                  : null
+              }
               selected={line.id === selectedSegmentId}
               hovered={line.id === hoveredSegmentId}
               pageDirection={pageDirection}

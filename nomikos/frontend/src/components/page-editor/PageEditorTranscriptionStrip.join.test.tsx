@@ -16,7 +16,13 @@ import { PageEditorTranscriptionStrip } from "./PageEditorTranscriptionStrip";
 
 type Props = Parameters<typeof PageEditorTranscriptionStrip>[0];
 
-function line(id: string, order: number, groundTruth: string | null) {
+function line(
+  id: string,
+  order: number,
+  groundTruth: string | null,
+  layer = "model-1",
+  reading = "model reading",
+) {
   return {
     id,
     order,
@@ -25,9 +31,9 @@ function line(id: string, order: number, groundTruth: string | null) {
         ? [
             {
               id: `${id}-model`,
-              transcription_id: "model-1",
+              transcription_id: layer,
               transcription_kind: "model",
-              text: "model reading",
+              text: reading,
               confidence: 0.9,
             },
           ]
@@ -109,8 +115,8 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
     await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalled());
     expect(calls).toEqual(["save", "join b"]);
     expect(onJoinWithPrevious).toHaveBeenCalledWith("b", {
-      previous: { groundTruth: true, text: "first" },
-      current: { groundTruth: true, text: "second!" },
+      previous: { groundTruth: true, text: "first", layerId: null },
+      current: { groundTruth: true, text: "second!", layerId: null },
     });
   });
 
@@ -199,8 +205,12 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
       [line("a", 0, null), line("b", 1, "second")],
       "second",
       {
-        previous: { groundTruth: false, text: "model reading" },
-        current: { groundTruth: true, text: "second" },
+        previous: {
+          groundTruth: false,
+          text: "model reading",
+          layerId: "model-1",
+        },
+        current: { groundTruth: true, text: "second", layerId: null },
       },
     ],
     [
@@ -208,8 +218,12 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
       [line("a", 0, "first"), line("b", 1, null)],
       "model reading",
       {
-        previous: { groundTruth: true, text: "first" },
-        current: { groundTruth: false, text: "model reading" },
+        previous: { groundTruth: true, text: "first", layerId: null },
+        current: {
+          groundTruth: false,
+          text: "model reading",
+          layerId: "model-1",
+        },
       },
     ],
   ])(
@@ -305,5 +319,41 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
     expect(box.readOnly).toBe(false);
     expect(box.getAttribute("aria-busy")).toBeNull();
     expect(box.value).toBe("second");
+  });
+
+  it("tells the join each model-only line's layer when they differ", async () => {
+    const onApproveModelReading = vi.fn(() => Promise.resolve(true));
+    const onJoinWithPrevious = vi.fn(() => Promise.resolve("a"));
+    render(
+      <PageEditorTranscriptionStrip
+        {...props({
+          lines: [
+            line("a", 0, null, "model-1", "old reading"),
+            line("b", 1, null, "model-2", "new reading"),
+          ],
+          approvedTextDraft: "new reading",
+          onApproveModelReading,
+          onJoinWithPrevious,
+        })}
+      />,
+    );
+
+    backspaceAtStart();
+
+    await waitFor(() =>
+      expect(onJoinWithPrevious).toHaveBeenCalledWith("b", {
+        previous: {
+          groundTruth: false,
+          text: "old reading",
+          layerId: "model-1",
+        },
+        current: {
+          groundTruth: false,
+          text: "new reading",
+          layerId: "model-2",
+        },
+      }),
+    );
+    expect(onApproveModelReading).not.toHaveBeenCalled();
   });
 });
