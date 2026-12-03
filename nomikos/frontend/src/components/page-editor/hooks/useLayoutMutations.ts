@@ -67,6 +67,12 @@ type LayoutMutationsInput = {
   isLiveTag?: (tagId: string) => boolean;
 };
 
+type SavedMovePosition = {
+  geometry: SegmentMove["before"];
+  source: LineResponse["source"];
+  pending: number;
+};
+
 function samePoints(before: LinePoint[], after: LinePoint[]): boolean {
   return (
     before.length === after.length &&
@@ -103,6 +109,12 @@ export function useLayoutMutations({
   linesRef.current = lines;
   // The tail of the queued group moves; see moveSegments.
   const moveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  // Per box with queued moves: the position the server last confirmed and how
+  // many moves are still queued. A box leaves the map once its queue drains.
+  const moveSavedRef = useRef(new Map<string, SavedMovePosition>());
+  // Per box: bumped when a queued move fails, so the moves queued behind it
+  // for that box are dropped rather than written over the rollback.
+  const moveEpochRef = useRef(new Map<string, number>());
 
   /**
    * Called once per committed write, after the server has taken it.
@@ -311,31 +323,45 @@ export function useLayoutMutations({
   /**
    * Several segments moved by one offset, outline and baseline together, as
    * a single undo step. One request per segment (there is no batch geometry
-   * route); a segment whose write fails goes back where it was, and only the
-   * ones the server took are recorded.
+   * route); a segment whose write fails goes back to the last position the
+   * server confirmed, and only the ones the server took are recorded.
    */
   async function moveSegments(segmentIds: string[], delta: LinePoint) {
     if (!projectId || !documentId || !partId) return;
     if (delta[0] === 0 && delta[1] === 0) return;
     const chosen = new Set(segmentIds);
-    const moves: SegmentMove[] = linesRef.current
-      .filter((line) => chosen.has(line.id))
-      .map((line) => ({
-        segmentId: line.id,
-        before: { points: line.points, baseline: line.baseline },
-        after: {
-          points: translatePoints(line.points, delta),
-          baseline: line.baseline
-            ? (withGeometryPoints(
-                line.baseline,
-                translatePoints(normalizeGeometryPoints(line.baseline), delta),
-              ) as LineResponse["baseline"])
-            : line.baseline,
-        },
-      }));
+    const moved = linesRef.current.filter((line) => chosen.has(line.id));
+    const moves: SegmentMove[] = moved.map((line) => ({
+      segmentId: line.id,
+      before: { points: line.points, baseline: line.baseline },
+      after: {
+        points: translatePoints(line.points, delta),
+        baseline: line.baseline
+          ? (withGeometryPoints(
+              line.baseline,
+              translatePoints(normalizeGeometryPoints(line.baseline), delta),
+            ) as LineResponse["baseline"])
+          : line.baseline,
+      },
+    }));
     if (moves.length === 0) return;
-    const sources = new Map(
-      linesRef.current.map((line) => [line.id, line.source]),
+    // A box with nothing queued shows what the server holds, so that is its
+    // last saved position until one of these writes lands.
+    for (const line of moved) {
+      const saved = moveSavedRef.current.get(line.id);
+      if (saved) saved.pending += 1;
+      else
+        moveSavedRef.current.set(line.id, {
+          geometry: { points: line.points, baseline: line.baseline },
+          source: line.source,
+          pending: 1,
+        });
+    }
+    const epochs = new Map(
+      moves.map((move) => [
+        move.segmentId,
+        moveEpochRef.current.get(move.segmentId) ?? 0,
+      ]),
     );
     const afterById = new Map(moves.map((move) => [move.segmentId, move]));
     applyLocalLines(
@@ -350,7 +376,7 @@ export function useLayoutMutations({
     // entry wait for the move before it, so a quick run of arrow presses can
     // never leave the server (or the undo stack) at an older position.
     const write = moveQueueRef.current.then(() =>
-      saveMove(projectId, documentId, partId, moves, sources),
+      saveMove(projectId, documentId, partId, moves, epochs),
     );
     moveQueueRef.current = write.catch(() => undefined);
     await write;
@@ -360,9 +386,16 @@ export function useLayoutMutations({
     projectId: string,
     documentId: string,
     partId: string,
-    moves: SegmentMove[],
-    sources: Map<string, LineResponse["source"]>,
+    queued: SegmentMove[],
+    epochs: Map<string, number>,
   ) {
+    // A box whose earlier queued move failed is already back at its saved
+    // position; this move was built on the failed one, so it is dropped.
+    const moves = queued.filter(
+      (move) =>
+        (moveEpochRef.current.get(move.segmentId) ?? 0) ===
+        epochs.get(move.segmentId),
+    );
     const results = await Promise.allSettled(
       moves.map((move) =>
         api.patchPartLine(projectId, documentId, partId, move.segmentId, {
@@ -374,31 +407,37 @@ export function useLayoutMutations({
     const failed = new Set<string>();
     let firstError: unknown = null;
     results.forEach((result, index) => {
+      const { segmentId, after } = moves[index];
+      const saved = moveSavedRef.current.get(segmentId);
       if (result.status === "rejected") {
-        failed.add(moves[index].segmentId);
+        failed.add(segmentId);
         firstError ??= result.reason;
+        moveEpochRef.current.set(
+          segmentId,
+          (moveEpochRef.current.get(segmentId) ?? 0) + 1,
+        );
+      } else if (saved) {
+        saved.geometry = after;
+        saved.source = "manual";
       }
     });
     if (failed.size > 0) {
-      const afterById = new Map(moves.map((move) => [move.segmentId, move]));
-      // Put back only a failed box that no later move has carried on from.
       applyLocalLines(
         linesRef.current.map((line) => {
-          const move = afterById.get(line.id);
-          return move &&
-            failed.has(line.id) &&
-            samePoints(line.points, move.after.points)
-            ? {
-                ...line,
-                ...move.before,
-                source: sources.get(line.id) ?? line.source,
-              }
+          const saved = moveSavedRef.current.get(line.id);
+          return saved && failed.has(line.id)
+            ? { ...line, ...saved.geometry, source: saved.source }
             : line;
         }),
       );
       setLineError(layoutMutationMessage(firstError));
-    } else {
+    } else if (moves.length > 0) {
       setLineError(null);
+    }
+    for (const move of queued) {
+      const saved = moveSavedRef.current.get(move.segmentId);
+      if (saved && --saved.pending === 0)
+        moveSavedRef.current.delete(move.segmentId);
     }
     const saved = moves.filter((move) => !failed.has(move.segmentId));
     if (saved.length === 0) return;

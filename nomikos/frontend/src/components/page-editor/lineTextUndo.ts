@@ -10,13 +10,14 @@
  *
  * Redo has a second condition: after a text undo the box holds its baseline
  * again but has a text redo of its own, which the press must reach. So each
- * box also notes whether its last input was a history undo, until the next
- * typed input or a new baseline.
+ * box also counts its text redo depth: one more for each history undo, one
+ * less for each history redo, and back to nothing on new typing or a new
+ * baseline. Redo stays with the box only while that count is above zero.
  *
  * Only boxes that register here are affected: the tag picker, settings and
  * every other input keep all their keys.
  */
-type LineTextState = { baseline: string; redoAvailable: boolean };
+type LineTextState = { baseline: string; redoDepth: number };
 
 const states = new WeakMap<HTMLElement, LineTextState>();
 
@@ -24,9 +25,11 @@ function noteInput(event: Event): void {
   const state = states.get(event.currentTarget as HTMLElement);
   if (!state) return;
   const { inputType } = event as InputEvent;
-  if (inputType === "historyUndo") state.redoAvailable = true;
-  // A redo may leave more to redo; only new typing ends the redo history.
-  else if (inputType !== "historyRedo") state.redoAvailable = false;
+  if (inputType === "historyUndo") state.redoDepth += 1;
+  else if (inputType === "historyRedo")
+    state.redoDepth = Math.max(0, state.redoDepth - 1);
+  // New typing ends the text's redo history.
+  else state.redoDepth = 0;
 }
 
 /** The text ``element`` holds now counts as nothing typed, nothing to redo. */
@@ -36,7 +39,7 @@ export function markLineTextBaseline(
 ): void {
   if (!element) return;
   if (!states.has(element)) element.addEventListener("input", noteInput);
-  states.set(element, { baseline: value, redoAvailable: false });
+  states.set(element, { baseline: value, redoDepth: 0 });
 }
 
 /** True for a registered line text box that holds its baseline text. */
@@ -47,12 +50,12 @@ export function lineTextHasNoTypingToUndo(target: EventTarget | null): boolean {
 }
 
 /**
- * True for a registered line text box with no text redo of its own: no text
- * undo has happened since the last new typing or baseline. Typed changes do
- * not matter here; the browser has nothing to redo for them either.
+ * True for a registered line text box with no text redo of its own: every
+ * text undo since the last new typing or baseline has been redone. Typed
+ * changes do not matter here; the browser has nothing to redo for them either.
  */
 export function lineTextHasNothingToRedo(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLTextAreaElement)) return false;
   const state = states.get(target);
-  return state !== undefined && !state.redoAvailable;
+  return state !== undefined && state.redoDepth === 0;
 }
