@@ -176,6 +176,66 @@ describe("useLayoutMutations moveSegments", () => {
     expect(current().find((l) => l.id === "a")?.points[0]).toEqual([5, 0]);
   });
 
+  it("two quick moves that both fail leave the box where the server holds it", async () => {
+    const { view, current, setLineError } = setup();
+    patchPartLine.mockRejectedValue(new Error("nope"));
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = view.result.current.moveSegments(["a"], [5, 0]);
+      second = view.result.current.moveSegments(["a"], [5, 0]);
+    });
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([10, 0]);
+    await act(async () => {
+      await first;
+      await second;
+    });
+
+    // The second move was built on the failed first, so it is never sent.
+    expect(patchPartLine).toHaveBeenCalledTimes(1);
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([0, 0]);
+    expect(current().find((l) => l.id === "a")?.source).toBe("machine");
+    expect(setLineError).toHaveBeenLastCalledWith(expect.any(String));
+    expect(view.result.current.canUndo).toBe(false);
+
+    patchPartLine.mockClear();
+    await act(() => view.result.current.undoEdit());
+    expect(patchPartLine).not.toHaveBeenCalled();
+  });
+
+  it("a failed move after a saved one goes back to the saved position", async () => {
+    const { view, current, setLineError } = setup();
+    patchPartLine
+      .mockImplementationOnce((_p, _d, _part, id, body) =>
+        Promise.resolve({ id, ...body }),
+      )
+      .mockImplementationOnce(() => Promise.reject(new Error("nope")));
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = view.result.current.moveSegments(["a"], [5, 0]);
+      second = view.result.current.moveSegments(["a"], [5, 0]);
+    });
+    await act(async () => {
+      await first;
+      await second;
+    });
+
+    expect(patchPartLine).toHaveBeenCalledTimes(2);
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([5, 0]);
+    expect(setLineError).toHaveBeenLastCalledWith(expect.any(String));
+
+    // One history entry: the saved first move.
+    patchPartLine.mockClear();
+    await act(() => view.result.current.undoEdit());
+    expect(patchPartLine).toHaveBeenCalledTimes(1);
+    expect(patchPartLine.mock.calls[0][4].points[0]).toEqual([0, 0]);
+    expect(current().find((l) => l.id === "a")?.points[0]).toEqual([0, 0]);
+    expect(view.result.current.canUndo).toBe(false);
+  });
+
   it("an undo that half fails keeps the saved boxes and retries only the rest", async () => {
     const { view, current, setLineError } = setup();
     await act(() => view.result.current.moveSegments(["a", "b"], [5, 0]));

@@ -220,6 +220,29 @@ describe("useKeyboardShortcuts", () => {
       expect(onRedo).not.toHaveBeenCalled();
     });
 
+    it("hands Redo back to the page once every text undo is redone", () => {
+      const onRedo = vi.fn();
+      renderHook(() => useKeyboardShortcuts({ onRedo }));
+      const box = lineBox("abc");
+      historyInput(box, "abcd", "insertText");
+      historyInput(box, "abcde", "insertText");
+      historyInput(box, "abcd", "historyUndo");
+      historyInput(box, "abc", "historyUndo");
+      historyInput(box, "abcd", "historyRedo");
+
+      // One text redo is still left, so the press stays with the box.
+      expect(
+        fireEvent.keyDown(box, { key: "z", metaKey: true, shiftKey: true }),
+      ).toBe(true);
+      expect(onRedo).not.toHaveBeenCalled();
+
+      historyInput(box, "abcde", "historyRedo");
+      expect(
+        fireEvent.keyDown(box, { key: "z", metaKey: true, shiftKey: true }),
+      ).toBe(false);
+      expect(onRedo).toHaveBeenCalledTimes(1);
+    });
+
     it("hands Redo back to the page after new typing or a new baseline", () => {
       const onRedo = vi.fn();
       renderHook(() => useKeyboardShortcuts({ onRedo }));
