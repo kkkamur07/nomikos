@@ -53,12 +53,6 @@ export const EDITOR_SHORTCUTS: readonly ShortcutEntry[] = [
   {
     id: "select-inside",
     label: "Select inside a rectangle",
-    keys: [["Drag"]],
-    group: "selection",
-  },
-  {
-    id: "select-inside-add",
-    label: "Add inside a rectangle",
     keys: [["Shift", "Drag"]],
     group: "selection",
   },
@@ -89,7 +83,7 @@ export const EDITOR_SHORTCUTS: readonly ShortcutEntry[] = [
   {
     id: "move",
     label: "Move selected",
-    keys: [["Drag"]],
+    keys: [["Drag a selected item"]],
     group: "actions",
   },
   { id: "nudge", label: "Nudge", keys: [["Arrows"]], group: "actions" },
@@ -153,7 +147,12 @@ export const EDITOR_SHORTCUTS: readonly ShortcutEntry[] = [
     keys: [["Mod", "K"]],
     group: "text",
   },
-  { id: "pan", label: "Pan", keys: [["Space", "Drag"]], group: "navigation" },
+  {
+    id: "pan",
+    label: "Pan",
+    keys: [["Drag"], ["Space", "Drag"]],
+    group: "navigation",
+  },
   {
     id: "page-prev",
     label: "Previous page",

@@ -166,7 +166,7 @@ describe("PageEditorPlaceholderPage shortcut sheet and context menu", () => {
     fireEvent.click(menuItem("Edit points"));
 
     expect(
-      await screen.findByText(/click or drag to select points/),
+      await screen.findByText(/click or Shift\+drag to select points/),
     ).toBeTruthy();
     expect(screen.queryByRole("menu")).toBeNull();
 

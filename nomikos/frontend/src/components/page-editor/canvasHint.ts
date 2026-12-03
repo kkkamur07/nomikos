@@ -55,7 +55,7 @@ export function canvasHintFor(state: CanvasHintState): string {
     if (picked > 0) {
       return `Segment ${state.selectedSegmentNumber} · ${picked} point${picked === 1 ? "" : "s"} selected · drag or arrows move · Delete removes`;
     }
-    return `Segment ${state.selectedSegmentNumber} · click or drag to select points · click an edge to add one`;
+    return `Segment ${state.selectedSegmentNumber} · click or Shift+drag to select points · click an edge to add one`;
   }
   const groupSize = state.groupSize ?? 0;
   if (groupSize >= 2) {
@@ -63,7 +63,7 @@ export function canvasHintFor(state: CanvasHintState): string {
   }
   const segment = state.selectedSegment;
   if (!segment) {
-    return "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom · ? for shortcuts";
+    return "Click to select · drag to pan · Shift+drag to select an area · ? for shortcuts";
   }
   const pairing = segmentHasGroundTruth(segment) ? "paired" : "unpaired";
   return `Segment ${state.selectedSegmentNumber} ${pairing} · drag or arrows move · double-click to edit points`;

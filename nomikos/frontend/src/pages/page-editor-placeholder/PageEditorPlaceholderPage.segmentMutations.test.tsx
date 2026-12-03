@@ -163,6 +163,9 @@ describe("PageEditorPlaceholderPage segment mutations", () => {
     fireEvent.pointerDown(vertex, { clientX: 80, clientY: 10, pointerId: 1 });
     fireEvent.pointerUp(vertex, { clientX: 80, clientY: 10, pointerId: 1 });
     fireEvent.mouseUp(window);
+    // Rewritten: the press alone used to pick the point; an unpicked point
+    // is picked by the click that ends the press, as a browser sends it.
+    fireEvent.click(vertex, { clientX: 80, clientY: 10 });
 
     expect(
       await screen.findByLabelText(/Segment vertex 2.*selected/i),
