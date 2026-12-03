@@ -1,0 +1,46 @@
+.pe-ctx {
+  position: fixed;
+  z-index: 1000;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.pe-ctx__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 0.8125rem;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.pe-ctx__item:hover,
+.pe-ctx__item:focus-visible {
+  background: var(--surface-2);
+}
+.pe-ctx__item:focus-visible {
+  outline: none;
+}
+.pe-ctx__item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background: transparent;
+}
+.pe-ctx__key {
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.pe-ctx__sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}

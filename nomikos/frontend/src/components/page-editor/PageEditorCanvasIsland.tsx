@@ -1,7 +1,17 @@
-import { useCallback, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+} from "react";
 
+import {
+  ariaKeyShortcuts,
+  isMacPlatform,
+  shortcutHint,
+} from "./editorShortcutCatalog";
 import { CutIcon } from "./EditorIcons";
-import { PAGE_EDITOR_SHORTCUTS } from "./pageEditorShortcuts";
 
 /**
  * The tools ride the canvas, not the page header.
@@ -39,6 +49,29 @@ type PageEditorCanvasIslandProps = {
   panOverride: boolean;
 };
 
+const noSubscription = () => () => {};
+
+/**
+ * Whether to print Cmd glyphs. The server renders the Ctrl spelling and the
+ * client corrects it after hydration, so the two never disagree mid-render.
+ */
+export function useIsMacPlatform(): boolean {
+  return useSyncExternalStore(noSubscription, isMacPlatform, () => false);
+}
+
+/**
+ * Hover hint, accessible name and ``aria-keyshortcuts`` for one catalogue id.
+ * The hover hint is the short "Cut (C)"; the accessible name keeps the longer
+ * description a screen reader has no picture to stand in for.
+ */
+function hintProps(id: string, isMac: boolean, spokenLabel: string) {
+  return {
+    "aria-keyshortcuts": ariaKeyShortcuts(id),
+    "aria-label": shortcutHint(id, isMac, spokenLabel),
+    title: shortcutHint(id, isMac),
+  };
+}
+
 function toolClass(active: boolean): string {
   return active ? "pe-island__btn pe-island__btn--active" : "pe-island__btn";
 }
@@ -68,6 +101,7 @@ export function PageEditorCanvasIsland({
   onResetZoom,
   panOverride,
 }: PageEditorCanvasIslandProps) {
+  const isMac = useIsMacPlatform();
   const islandRef = useRef<HTMLDivElement>(null);
   const [focusIndex, setFocusIndex] = useState(0);
 
@@ -133,9 +167,7 @@ export function PageEditorCanvasIsland({
         {...rove(0)}
         className={toolClass(tool === "none")}
         aria-pressed={tool === "none"}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.SELECT}
-        aria-label={`Select and pan (${PAGE_EDITOR_SHORTCUTS.SELECT})`}
-        title={`Select and pan (${PAGE_EDITOR_SHORTCUTS.SELECT}). Hold Space to pan from any tool.`}
+        {...hintProps("tool-select", isMac, "Select and pan")}
         onClick={onSelectTool}
       >
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -149,9 +181,7 @@ export function PageEditorCanvasIsland({
         {...rove(1)}
         className={toolClass(tool === "rectangle")}
         aria-pressed={tool === "rectangle"}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.RECTANGLE}
-        aria-label={`Rectangle segment (${PAGE_EDITOR_SHORTCUTS.RECTANGLE})`}
-        title={`Draw rectangle segment (${PAGE_EDITOR_SHORTCUTS.RECTANGLE})`}
+        {...hintProps("tool-box", isMac, "Rectangle segment")}
         onClick={() => onPickDrawMode("rectangle")}
       >
         <svg
@@ -163,7 +193,7 @@ export function PageEditorCanvasIsland({
         >
           <rect x="2.5" y="3.5" width="11" height="9" rx="1" />
         </svg>
-        <span className="pe-island__label">Rect</span>
+        <span className="pe-island__label">Box</span>
       </button>
 
       <button
@@ -171,9 +201,7 @@ export function PageEditorCanvasIsland({
         {...rove(2)}
         className={toolClass(tool === "polygon")}
         aria-pressed={tool === "polygon"}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.POLYGON}
-        aria-label={`Polygon segment (${PAGE_EDITOR_SHORTCUTS.POLYGON})`}
-        title={`Draw polygon segment (${PAGE_EDITOR_SHORTCUTS.POLYGON})`}
+        {...hintProps("tool-polygon", isMac, "Polygon segment")}
         onClick={() => onPickDrawMode("polygon")}
       >
         <svg
@@ -194,9 +222,7 @@ export function PageEditorCanvasIsland({
         {...rove(3)}
         className={toolClass(tool === "region")}
         aria-pressed={tool === "region"}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.REGION}
-        aria-label={`Region (${PAGE_EDITOR_SHORTCUTS.REGION})`}
-        title={`Draw a region around a folio or column (${PAGE_EDITOR_SHORTCUTS.REGION})`}
+        {...hintProps("tool-region", isMac, "Region")}
         onClick={() => onPickDrawMode("region")}
       >
         <svg
@@ -219,9 +245,7 @@ export function PageEditorCanvasIsland({
         className={toolClass(tool === "cut")}
         aria-pressed={tool === "cut"}
         disabled={!canCut && tool !== "cut"}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.CUT}
-        aria-label={`Cut segment in two (${PAGE_EDITOR_SHORTCUTS.CUT})`}
-        title={`Cut segment in two (${PAGE_EDITOR_SHORTCUTS.CUT}): drag a line across the selected segment, Esc cancels. In text, ${PAGE_EDITOR_SHORTCUTS.SPLIT} splits at the caret.`}
+        {...hintProps("tool-cut", isMac, "Cut segment in two")}
         onClick={() => onPickDrawMode("cut")}
       >
         <CutIcon />
@@ -233,9 +257,7 @@ export function PageEditorCanvasIsland({
         {...rove(5)}
         className="pe-island__btn"
         disabled={!canDelete}
-        aria-keyshortcuts={PAGE_EDITOR_SHORTCUTS.DELETE}
-        aria-label={`Delete selected (${PAGE_EDITOR_SHORTCUTS.DELETE})`}
-        title={`Delete selected (${PAGE_EDITOR_SHORTCUTS.DELETE})`}
+        {...hintProps("delete", isMac, "Delete selected")}
         onClick={onDeleteSelected}
       >
         <svg
