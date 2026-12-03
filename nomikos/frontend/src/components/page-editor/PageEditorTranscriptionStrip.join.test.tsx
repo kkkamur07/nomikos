@@ -106,8 +106,12 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
 
     expect(backspaceAtStart()).toBe(false);
 
-    await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalledWith("b"));
+    await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalled());
     expect(calls).toEqual(["save", "join b"]);
+    expect(onJoinWithPrevious).toHaveBeenCalledWith("b", {
+      previous: { groundTruth: true, text: "first" },
+      current: { groundTruth: true, text: "second!" },
+    });
   });
 
   it("joins without saving when the draft is what is stored", async () => {
@@ -121,7 +125,8 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
 
     backspaceAtStart();
 
-    await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalledWith("b"));
+    await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalled());
+    expect(onJoinWithPrevious.mock.calls[0][0]).toBe("b");
     expect(onSaveText).not.toHaveBeenCalled();
   });
 
@@ -186,5 +191,119 @@ describe("PageEditorTranscriptionStrip Backspace join", () => {
     ) as HTMLTextAreaElement;
     await waitFor(() => expect(box.selectionStart).toBe("first ".length));
     expect(document.activeElement).toBe(box);
+  });
+
+  it.each([
+    [
+      "previous model-only, current Ground truth",
+      [line("a", 0, null), line("b", 1, "second")],
+      "second",
+      {
+        previous: { groundTruth: false, text: "model reading" },
+        current: { groundTruth: true, text: "second" },
+      },
+    ],
+    [
+      "previous Ground truth, current model-only",
+      [line("a", 0, "first"), line("b", 1, null)],
+      "model reading",
+      {
+        previous: { groundTruth: true, text: "first" },
+        current: { groundTruth: false, text: "model reading" },
+      },
+    ],
+  ])(
+    "%s: tells the join what each line shows, approving nothing",
+    async (_name, lines, draft, sides) => {
+      const onSaveText = vi.fn(() => Promise.resolve(true));
+      const onApproveModelReading = vi.fn(() => Promise.resolve(true));
+      const onJoinWithPrevious = vi.fn(() => Promise.resolve("a"));
+      render(
+        <PageEditorTranscriptionStrip
+          {...props({
+            lines,
+            approvedTextDraft: draft,
+            onSaveText,
+            onApproveModelReading,
+            onJoinWithPrevious,
+          })}
+        />,
+      );
+
+      backspaceAtStart();
+
+      await waitFor(() =>
+        expect(onJoinWithPrevious).toHaveBeenCalledWith("b", sides),
+      );
+      expect(onSaveText).not.toHaveBeenCalled();
+      expect(onApproveModelReading).not.toHaveBeenCalled();
+    },
+  );
+
+  it("takes no typing and no second join while the join is out", async () => {
+    let settle: (survivor: string | null) => void = () => {};
+    const onJoinWithPrevious = vi.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    const onApprovedTextDraftChange = vi.fn();
+    const view = render(
+      <PageEditorTranscriptionStrip
+        {...props({ onJoinWithPrevious, onApprovedTextDraftChange })}
+      />,
+    );
+
+    backspaceAtStart();
+    await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalledTimes(1));
+    const box = document.getElementById("strip-edit") as HTMLTextAreaElement;
+    expect(box.readOnly).toBe(true);
+    expect(box.getAttribute("aria-busy")).toBe("true");
+    fireEvent.change(box, { target: { value: "typed meanwhile" } });
+    backspaceAtStart();
+    await act(async () => {});
+
+    expect(onApprovedTextDraftChange).not.toHaveBeenCalled();
+    expect(box.value).toBe("second");
+    expect(onJoinWithPrevious).toHaveBeenCalledTimes(1);
+
+    await act(async () => settle("a"));
+    view.rerender(
+      <PageEditorTranscriptionStrip
+        {...props({
+          lines: [line("a", 0, "first second")],
+          selectedSegmentId: "a",
+          approvedTextDraft: "first second",
+          onJoinWithPrevious,
+          onApprovedTextDraftChange,
+        })}
+      />,
+    );
+    const merged = document.getElementById("strip-edit") as HTMLTextAreaElement;
+    expect(merged.value).toBe("first second");
+    await waitFor(() => expect(merged.selectionStart).toBe("first ".length));
+    expect(merged.readOnly).toBe(false);
+    expect(merged.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("is editable again, text unchanged, when the join fails", async () => {
+    let settle: (survivor: string | null) => void = () => {};
+    const onJoinWithPrevious = vi.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    render(<PageEditorTranscriptionStrip {...props({ onJoinWithPrevious })} />);
+
+    backspaceAtStart();
+    await waitFor(() => expect(onJoinWithPrevious).toHaveBeenCalled());
+    await act(async () => settle(null));
+
+    const box = document.getElementById("strip-edit") as HTMLTextAreaElement;
+    expect(box.readOnly).toBe(false);
+    expect(box.getAttribute("aria-busy")).toBeNull();
+    expect(box.value).toBe("second");
   });
 });

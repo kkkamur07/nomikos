@@ -44,6 +44,8 @@ type StripEditBoxProps = {
   onJoinWithPrevious?: (text: string) => void;
   /** A joined line's caret, placed once; a new object asks again. */
   caretRequest?: StripCaretRequest | null;
+  /** A join is out: no typing, split or second join until it settles. */
+  busy?: boolean;
 };
 
 /**
@@ -71,6 +73,7 @@ export function StripEditBox({
   onSplitAtCaret,
   onJoinWithPrevious,
   caretRequest = null,
+  busy = false,
 }: StripEditBoxProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // What the researcher last typed. A draft that differs came from outside
@@ -168,8 +171,11 @@ export function StripEditBox({
         placeholder="Type the transcription…"
         value={draft}
         disabled={disabled}
+        readOnly={busy}
+        aria-busy={busy || undefined}
         onFocus={(event) => markLineTextBaseline(event.currentTarget)}
         onChange={(event) => {
+          if (busy) return;
           typedRef.current = event.target.value;
           onChange(event.target.value);
           syncScroll();
@@ -188,6 +194,7 @@ export function StripEditBox({
             : undefined
         }
         onKeyDown={(event) => {
+          if (busy) return;
           if (onSplitAtCaret && isSplitChord(event)) {
             event.preventDefault();
             const { selectionStart, selectionEnd, value } = event.currentTarget;

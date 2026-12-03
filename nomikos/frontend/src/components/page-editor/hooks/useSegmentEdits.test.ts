@@ -29,8 +29,12 @@ function line(id: string, order: number): LineResponse {
 // Listed out of reading order on purpose: "previous" follows ``order``.
 const LINES = [line("c", 2), line("a", 0), line("b", 1)];
 
-function setup(selectedSegmentIds: string[] = []) {
+function setup(
+  selectedSegmentIds: string[] = [],
+  commitLineText = vi.fn(() => Promise.resolve()),
+) {
   const selectMergedSurvivor = vi.fn();
+  const setLineError = vi.fn();
   const view = renderHook(() =>
     useSegmentEdits({
       projectId: "project-1",
@@ -40,8 +44,9 @@ function setup(selectedSegmentIds: string[] = []) {
       setLines: vi.fn(),
       setTextLines: vi.fn(),
       setPairingProgress: vi.fn(),
-      setLineError: vi.fn(),
+      setLineError,
       pairing: {
+        commitLineText,
         selectMergedSurvivor,
         selectedSegmentIds,
         selectedSegmentId: selectedSegmentIds[0] ?? null,
@@ -50,7 +55,7 @@ function setup(selectedSegmentIds: string[] = []) {
       editRevision: 0,
     }),
   );
-  return { ...view, selectMergedSurvivor };
+  return { ...view, selectMergedSurvivor, setLineError, commitLineText };
 }
 
 describe("useSegmentEdits", () => {
@@ -157,6 +162,85 @@ describe("useSegmentEdits", () => {
         ["b", "c"],
       );
       expect(survivor).toBeNull();
+    });
+
+    it.each([
+      [
+        "previous Ground truth, current model-only",
+        { groundTruth: true, text: "abc" },
+        { groundTruth: false, text: " model " },
+        "b",
+      ],
+      [
+        "previous model-only, current Ground truth",
+        { groundTruth: false, text: "model" },
+        { groundTruth: true, text: "abc" },
+        "a",
+      ],
+    ])(
+      "%s: saves the model-only line's shown text first, unapproved",
+      async (_name, previous, current, savedId) => {
+        const calls: string[] = [];
+        const commitLineText = vi.fn(async (id: string) => {
+          calls.push(`save ${id}`);
+        });
+        api.mergePartLines.mockImplementation(async () => {
+          calls.push("merge");
+          return [line("a", 0), line("c", 1)];
+        });
+        const view = setup([], commitLineText);
+
+        await act(async () => {
+          await view.result.current.joinWithPrevious("b", {
+            previous,
+            current,
+          });
+        });
+
+        expect(calls).toEqual([`save ${savedId}`, "merge"]);
+        // previousText "" and no model layer id: a plain save, no approval.
+        expect(commitLineText).toHaveBeenCalledWith(savedId, "model", "");
+      },
+    );
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])(
+      "saves nothing first when both sides have Ground truth: %s",
+      async (previousTruth, currentTruth) => {
+        api.mergePartLines.mockResolvedValue([line("a", 0), line("c", 1)]);
+        const view = setup();
+
+        await act(async () => {
+          await view.result.current.joinWithPrevious("b", {
+            previous: { groundTruth: previousTruth, text: "abc" },
+            current: { groundTruth: currentTruth, text: "def" },
+          });
+        });
+
+        expect(view.commitLineText).not.toHaveBeenCalled();
+        expect(api.mergePartLines).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("does not merge when the model-only line could not be saved", async () => {
+      const commitLineText = vi.fn(() => Promise.reject(new Error("offline")));
+      const view = setup([], commitLineText);
+
+      let survivor: string | null = "unset";
+      await act(async () => {
+        survivor = await view.result.current.joinWithPrevious("b", {
+          previous: { groundTruth: true, text: "abc" },
+          current: { groundTruth: false, text: "model" },
+        });
+      });
+
+      expect(survivor).toBeNull();
+      expect(api.mergePartLines).not.toHaveBeenCalled();
+      expect(view.setLineError).toHaveBeenCalledWith(
+        expect.stringContaining("Line 2 was not saved"),
+      );
     });
   });
 });

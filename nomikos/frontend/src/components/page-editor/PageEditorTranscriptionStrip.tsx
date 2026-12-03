@@ -8,6 +8,8 @@ import type {
 import { PageEditorModelSelect } from "./PageEditorModelSelect";
 import { PageEditorSegmentNav } from "./PageEditorSegmentNav";
 import { StripEditBox, type StripCaretRequest } from "./StripEditBox";
+import { approvedText, modelReadingFor } from "./hooks/utils";
+import type { JoinSide, JoinSides } from "./lineJoin";
 import { markLineTextBaseline } from "./lineTextUndo";
 import { segmentsInNumberOrder } from "./segmentNumbering";
 import { useStripResize } from "./hooks/useStripResize";
@@ -47,10 +49,14 @@ type PageEditorTranscriptionStripProps = {
   onSplitAtCaret?: (lineId: string, offset: number, text: string) => void;
   /**
    * Backspace at the very start of the box: merge the open line into the
-   * previous one in reading order. Called once the draft is saved; resolves
-   * the surviving line's id, or null when nothing was merged.
+   * previous one in reading order. Called once the draft is saved, with what
+   * each line shows (see joinSideToSaveFirst); resolves the surviving line's
+   * id, or null when nothing was merged.
    */
-  onJoinWithPrevious?: (lineId: string) => Promise<string | null>;
+  onJoinWithPrevious?: (
+    lineId: string,
+    sides?: JoinSides,
+  ) => Promise<string | null>;
   onDismiss: () => void;
   lines: LineResponse[];
   selectedSegmentId: string | null;
@@ -248,6 +254,8 @@ export function PageEditorTranscriptionStrip(
     null,
   );
   const joiningRef = useRef(false);
+  // A join is out: the box takes no typing until it settles.
+  const [joining, setJoining] = useState(false);
 
   if (!props.visible) {
     return null;
@@ -299,28 +307,49 @@ export function PageEditorTranscriptionStrip(
   }
 
   const ordered = segmentsInNumberOrder(props.lines);
-  const hasPrevious =
-    ordered.findIndex((line) => line.id === selectedSegmentId) > 0;
+  const selectedIndex = ordered.findIndex(
+    (line) => line.id === selectedSegmentId,
+  );
+  const previousLine = selectedIndex > 0 ? ordered[selectedIndex - 1] : null;
 
-  // Backspace at the start joins the open line onto the one before it. A
-  // typed draft is saved first so the server joins it, not its older text; a
-  // model reading still on offer needs no save, the merge joins it as is.
+  // What the previous line shows, read as the strip would show it if opened.
+  function previousSide(line: LineResponse): JoinSide {
+    const stored = approvedText(line) ?? "";
+    if (stored.trim() !== "") return { groundTruth: true, text: stored };
+    const reading = modelReadingFor(line, props.selectedTranscriptionLayer);
+    return { groundTruth: false, text: reading?.text ?? "" };
+  }
+
+  // Backspace at the start joins the open line onto the one before it. The
+  // box stops taking typing at once. A typed draft is saved first so the
+  // server joins it, not its older text; a model reading still on offer is
+  // not approved here (useSegmentEdits saves it when the other line has
+  // Ground truth). A failed save or merge leaves the box as it was.
   async function joinWithPrevious(text: string) {
     const join = props.onJoinWithPrevious;
     const lineId = selectedSegmentId;
-    if (!join || !lineId || joiningRef.current) return;
+    const segment = props.selectedSegment;
+    if (!join || !lineId || !segment || !previousLine) return;
+    if (joiningRef.current) return;
     joiningRef.current = true;
+    setJoining(true);
     try {
+      let groundTruth = (approvedText(segment) ?? "").trim() !== "";
       if (accept?.action === "save" && !accept.disabled) {
         if (!(await runAccept(accept, props, textTags.save))) return;
+        groundTruth = text.trim() !== "";
       }
       if (currentSegmentIdRef.current !== lineId) return;
-      const survivorId = await join(lineId);
+      const survivorId = await join(lineId, {
+        previous: previousSide(previousLine),
+        current: { groundTruth, text },
+      });
       if (survivorId !== null) {
         setCaretRequest({ segmentId: survivorId, tail: text.trim() });
       }
     } finally {
       joiningRef.current = false;
+      setJoining(false);
     }
   }
 
@@ -378,11 +407,12 @@ export function PageEditorTranscriptionStrip(
                 : undefined
             }
             onJoinWithPrevious={
-              props.onJoinWithPrevious && hasPrevious
+              props.onJoinWithPrevious && previousLine
                 ? (text) => void joinWithPrevious(text)
                 : undefined
             }
             caretRequest={caretRequest}
+            busy={joining}
           />
         </div>
 

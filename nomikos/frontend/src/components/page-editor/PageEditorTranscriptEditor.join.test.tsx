@@ -240,4 +240,71 @@ describe("PageEditorTranscriptEditor Backspace join", () => {
     expect(join).not.toHaveBeenCalled();
     expect(onCommitText).not.toHaveBeenCalled();
   });
+
+  function slowJoin() {
+    let settle: (survivor: string | null) => void = () => {};
+    const join = vi.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          settle = resolve;
+        }),
+    );
+    return { join, settle: (survivor: string | null) => settle(survivor) };
+  }
+
+  it("locks both rows while the join is out, then shows the merged line", async () => {
+    const { join, settle } = slowJoin();
+    render(<Harness onCommitText={() => Promise.resolve()} join={join} />);
+    const first = textarea("Segment 1 text");
+    const second = textarea("Segment 2 text");
+
+    backspaceAt(second, 0);
+    await waitFor(() => expect(join).toHaveBeenCalledTimes(1));
+    for (const box of [first, second]) {
+      expect(box.readOnly).toBe(true);
+      expect(box.getAttribute("aria-busy")).toBe("true");
+    }
+    fireEvent.change(second, { target: { value: "typed meanwhile" } });
+    fireEvent.change(first, { target: { value: "typed meanwhile" } });
+    backspaceAt(second, 0);
+    await act(async () => {});
+
+    expect(second.value).toBe("second");
+    expect(first.value).toBe("abc def");
+    expect(join).toHaveBeenCalledTimes(1);
+
+    await act(async () => settle("line-a"));
+    await waitFor(() =>
+      expect(textarea("Segment 1 text").value).toBe("abc def second"),
+    );
+    const merged = textarea("Segment 1 text");
+    await waitFor(() => expect(document.activeElement).toBe(merged));
+    expect(merged.selectionStart).toBe("abc def ".length);
+    expect(merged.readOnly).toBe(false);
+    expect(merged.getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("unlocks both rows, text unchanged, when the join fails", async () => {
+    const { join, settle } = slowJoin();
+    render(<Harness onCommitText={() => Promise.resolve()} join={join} />);
+    const second = textarea("Segment 2 text");
+    second.focus();
+    fireEvent.change(second, { target: { value: "second!" } });
+
+    backspaceAt(second, 0);
+    await waitFor(() => expect(join).toHaveBeenCalled());
+    await act(async () => settle(null));
+
+    const first = textarea("Segment 1 text");
+    expect(first.value).toBe("abc def");
+    expect(textarea("Segment 2 text").value).toBe("second!");
+    for (const box of [first, textarea("Segment 2 text")]) {
+      expect(box.readOnly).toBe(false);
+      expect(box.getAttribute("aria-busy")).toBeNull();
+    }
+    fireEvent.change(textarea("Segment 2 text"), {
+      target: { value: "second!!" },
+    });
+    expect(textarea("Segment 2 text").value).toBe("second!!");
+  });
 });
