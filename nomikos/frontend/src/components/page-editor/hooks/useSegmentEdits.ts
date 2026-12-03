@@ -2,7 +2,7 @@ import { useCallback } from "react";
 
 import type { LinePoint, LineResponse } from "../../../api/client";
 import { useTranscriptDraftResets } from "../PageEditorTranscriptEditor";
-import { joinSideToSaveFirst, type JoinSides } from "../lineJoin";
+import { joinSidesToSaveFirst, type JoinSides } from "../lineJoin";
 import { segmentsInNumberOrder } from "../segmentNumbering";
 import { inPageOrder } from "../segmentSelection";
 import { layoutMutationMessage, type SetState } from "./editorHookTypes";
@@ -144,9 +144,10 @@ export function useSegmentEdits({
   // before it in reading order, the order the transcript rows and the strip's
   // Previous button walk. The caller saves both drafts first; the server joins
   // the texts, so this only names the pair. ``sides`` says what each box
-  // showed: a model-only line joined to a Ground truth one has its shown
-  // reading saved as Ground truth first (the plain save a row's Cmd+Enter
-  // makes, not an approval), or the joined row would show only one half.
+  // showed: a model-only line joined to a Ground truth one, or two model-only
+  // lines on different layers, have their shown readings saved as Ground
+  // truth first (the plain save a row's Cmd+Enter makes, not an approval),
+  // or the joined row would show only one half (see joinSidesToSaveFirst).
   // Resolves the survivor's id, or null when nothing was merged.
   const { mergeSegments } = merge;
   const { commitLineText } = pairing;
@@ -156,13 +157,13 @@ export function useSegmentEdits({
       const index = ordered.findIndex((line) => line.id === lineId);
       if (index <= 0) return null;
       const previousId = ordered[index - 1].id;
-      const saveFirst = sides ? joinSideToSaveFirst(sides) : null;
-      if (sides && saveFirst) {
-        const id = saveFirst === "previous" ? previousId : lineId;
+      const toSave = sides ? joinSidesToSaveFirst(sides) : [];
+      for (const key of toSave) {
+        const id = key === "previous" ? previousId : lineId;
         try {
-          await commitLineText(id, sides[saveFirst].text.trim(), "");
+          await commitLineText(id, sides?.[key].text.trim() ?? "", "");
         } catch (err) {
-          const number = saveFirst === "previous" ? index : index + 1;
+          const number = key === "previous" ? index : index + 1;
           setLineError(
             `Line ${number} was not saved, so the lines were not joined. ${layoutMutationMessage(err, "")}`.trim(),
           );

@@ -1,6 +1,9 @@
 import { useEffect, useRef } from "react";
 
-import { lineTextHasNoTypingToUndo } from "../components/page-editor/lineTextUndo";
+import {
+  lineTextHasNothingToRedo,
+  lineTextHasNoTypingToUndo,
+} from "../components/page-editor/lineTextUndo";
 
 interface ShortcutHandlers {
   onDrawBox?: () => void;
@@ -97,18 +100,17 @@ function ownsKeyboard(target: EventTarget | null): boolean {
 }
 
 /**
- * Undo and Redo reach the page from a line's text box once the box has no
- * typing of its own to undo (see lineTextUndo). Every other key stays the
- * box's.
+ * Undo reaches the page from a line's text box once the box has no typing of
+ * its own to undo, Redo once it also has no text redo (see lineTextUndo).
+ * Every other key stays the box's.
  */
 function passesThroughTextBox(
   target: EventTarget | null,
   handler: keyof ShortcutHandlers,
 ): boolean {
-  return (
-    (handler === "onUndo" || handler === "onRedo") &&
-    lineTextHasNoTypingToUndo(target)
-  );
+  if (handler === "onUndo") return lineTextHasNoTypingToUndo(target);
+  if (handler === "onRedo") return lineTextHasNothingToRedo(target);
+  return false;
 }
 
 /**

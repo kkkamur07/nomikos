@@ -298,7 +298,14 @@ export function nudgeDelta(
   shift: boolean,
   zoomLevel: number,
 ): LinePoint | null {
-  const step = (NUDGE_SCREEN_PX * (shift ? 10 : 1)) / Math.max(zoomLevel, 0.05);
+  // Whole image pixels, and never less than one (ten with Shift): at high
+  // zoom the screen step is a fraction of a pixel that would round to nothing.
+  const step = Math.max(
+    shift ? 10 : 1,
+    Math.round(
+      (NUDGE_SCREEN_PX * (shift ? 10 : 1)) / Math.max(zoomLevel, 0.05),
+    ),
+  );
   switch (key) {
     case "ArrowLeft":
       return [-step, 0];

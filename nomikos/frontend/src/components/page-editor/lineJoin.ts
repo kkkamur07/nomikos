@@ -16,21 +16,34 @@ export type JoinSide = {
   groundTruth: boolean;
   /** The text the box shows: its Ground truth, or else its model reading. */
   text: string;
+  /** The model layer the shown reading comes from; null for Ground truth. */
+  layerId: string | null;
 };
 
 export type JoinSides = { previous: JoinSide; current: JoinSide };
 
 /**
- * The line whose shown model reading must be saved as Ground truth before the
- * join, or null. The server joins Ground truth with Ground truth and a model
- * layer with its own layer, so a Ground truth line joined to a model-only one
- * would show only the Ground truth half; saving the model reading first puts
- * both halves in the joined Ground truth. Two Ground truth lines, or two
- * model-only ones, join as they are.
+ * The lines whose shown model reading must be saved as Ground truth before
+ * the join, in reading order. The server joins Ground truth with Ground
+ * truth and each model layer with the same layer, so the joined row shows
+ * only one half when the two lines show different kinds of text:
+ *
+ * - one Ground truth line and one model-only line: save the model reading;
+ * - two model-only lines showing readings from different layers: save both.
+ *
+ * Saved first, both halves land in the joined Ground truth. Two Ground truth
+ * lines, or two model-only lines on one layer, join as they are. A line
+ * showing no text has nothing to lose and is never saved.
  */
-export function joinSideToSaveFirst(sides: JoinSides): keyof JoinSides | null {
+export function joinSidesToSaveFirst(sides: JoinSides): (keyof JoinSides)[] {
   const { previous, current } = sides;
-  if (previous.groundTruth === current.groundTruth) return null;
-  const modelOnly = previous.groundTruth ? "current" : "previous";
-  return sides[modelOnly].text.trim() === "" ? null : modelOnly;
+  let toSave: (keyof JoinSides)[];
+  if (previous.groundTruth !== current.groundTruth) {
+    toSave = [previous.groundTruth ? "current" : "previous"];
+  } else if (!previous.groundTruth && previous.layerId !== current.layerId) {
+    toSave = ["previous", "current"];
+  } else {
+    toSave = [];
+  }
+  return toSave.filter((key) => sides[key].text.trim() !== "");
 }

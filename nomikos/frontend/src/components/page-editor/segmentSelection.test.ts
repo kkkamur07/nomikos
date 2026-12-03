@@ -322,6 +322,13 @@ describe("selection model helpers", () => {
     expect(nudgeDelta("a", false, 1)).toBeNull();
   });
 
+  it("an arrow always moves at least 1 image px, Shift at least 10", () => {
+    expect(nudgeDelta("ArrowRight", false, 8)).toEqual([1, 0]);
+    expect(nudgeDelta("ArrowLeft", false, 8)).toEqual([-1, 0]);
+    expect(nudgeDelta("ArrowDown", true, 8)).toEqual([0, 10]);
+    expect(nudgeDelta("ArrowUp", true, 8)).toEqual([0, -10]);
+  });
+
   it("translates whole outlines or only the chosen vertices", () => {
     expect(
       translatePoints(

@@ -50,7 +50,7 @@ type PageEditorTranscriptionStripProps = {
   /**
    * Backspace at the very start of the box: merge the open line into the
    * previous one in reading order. Called once the draft is saved, with what
-   * each line shows (see joinSideToSaveFirst); resolves the surviving line's
+   * each line shows (see joinSidesToSaveFirst); resolves the surviving line's
    * id, or null when nothing was merged.
    */
   onJoinWithPrevious?: (
@@ -315,22 +315,33 @@ export function PageEditorTranscriptionStrip(
   // What the previous line shows, read as the strip would show it if opened.
   function previousSide(line: LineResponse): JoinSide {
     const stored = approvedText(line) ?? "";
-    if (stored.trim() !== "") return { groundTruth: true, text: stored };
+    if (stored.trim() !== "") {
+      return { groundTruth: true, text: stored, layerId: null };
+    }
     const reading = modelReadingFor(line, props.selectedTranscriptionLayer);
-    return { groundTruth: false, text: reading?.text ?? "" };
+    return {
+      groundTruth: false,
+      text: reading?.text ?? "",
+      layerId: reading?.transcription_id ?? null,
+    };
   }
 
   // Backspace at the start joins the open line onto the one before it. The
   // box stops taking typing at once. A typed draft is saved first so the
   // server joins it, not its older text; a model reading still on offer is
-  // not approved here (useSegmentEdits saves it when the other line has
-  // Ground truth). A failed save or merge leaves the box as it was.
+  // not approved here (useSegmentEdits saves it when the other line shows
+  // Ground truth or another layer). A failed save or merge leaves the box as
+  // it was.
   async function joinWithPrevious(text: string) {
     const join = props.onJoinWithPrevious;
     const lineId = selectedSegmentId;
     const segment = props.selectedSegment;
     if (!join || !lineId || !segment || !previousLine) return;
     if (joiningRef.current) return;
+    // The layer of the reading the box shows untouched, read at the press.
+    let layerId = view.showsModelReading
+      ? (output?.transcription_id ?? null)
+      : null;
     joiningRef.current = true;
     setJoining(true);
     try {
@@ -338,11 +349,12 @@ export function PageEditorTranscriptionStrip(
       if (accept?.action === "save" && !accept.disabled) {
         if (!(await runAccept(accept, props, textTags.save))) return;
         groundTruth = text.trim() !== "";
+        layerId = null;
       }
       if (currentSegmentIdRef.current !== lineId) return;
       const survivorId = await join(lineId, {
         previous: previousSide(previousLine),
-        current: { groundTruth, text },
+        current: { groundTruth, text, layerId },
       });
       if (survivorId !== null) {
         setCaretRequest({ segmentId: survivorId, tail: text.trim() });

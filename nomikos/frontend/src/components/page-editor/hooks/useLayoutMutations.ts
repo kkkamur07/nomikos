@@ -101,6 +101,8 @@ export function useLayoutMutations({
 }: LayoutMutationsInput) {
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  // The tail of the queued group moves; see moveSegments.
+  const moveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   /**
    * Called once per committed write, after the server has taken it.
@@ -344,6 +346,23 @@ export function useLayoutMutations({
           : line;
       }),
     );
+    // Shown at once, saved in press order: each move's writes and its history
+    // entry wait for the move before it, so a quick run of arrow presses can
+    // never leave the server (or the undo stack) at an older position.
+    const write = moveQueueRef.current.then(() =>
+      saveMove(projectId, documentId, partId, moves, sources),
+    );
+    moveQueueRef.current = write.catch(() => undefined);
+    await write;
+  }
+
+  async function saveMove(
+    projectId: string,
+    documentId: string,
+    partId: string,
+    moves: SegmentMove[],
+    sources: Map<string, LineResponse["source"]>,
+  ) {
     const results = await Promise.allSettled(
       moves.map((move) =>
         api.patchPartLine(projectId, documentId, partId, move.segmentId, {
@@ -361,10 +380,14 @@ export function useLayoutMutations({
       }
     });
     if (failed.size > 0) {
+      const afterById = new Map(moves.map((move) => [move.segmentId, move]));
+      // Put back only a failed box that no later move has carried on from.
       applyLocalLines(
         linesRef.current.map((line) => {
           const move = afterById.get(line.id);
-          return move && failed.has(line.id)
+          return move &&
+            failed.has(line.id) &&
+            samePoints(line.points, move.after.points)
             ? {
                 ...line,
                 ...move.before,
@@ -415,6 +438,9 @@ export function useLayoutMutations({
 
   async function replayEdit(direction: "undo" | "redo") {
     if (!projectId || !documentId || !partId) return;
+    // A move still saving has not reached the stack yet: undo it, not the
+    // edit before it.
+    await moveQueueRef.current;
     let edit: Awaited<ReturnType<typeof undo.replay>>;
     try {
       edit = await undo.replay(direction);

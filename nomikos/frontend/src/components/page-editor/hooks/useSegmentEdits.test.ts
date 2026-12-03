@@ -167,14 +167,14 @@ describe("useSegmentEdits", () => {
     it.each([
       [
         "previous Ground truth, current model-only",
-        { groundTruth: true, text: "abc" },
-        { groundTruth: false, text: " model " },
+        { groundTruth: true, text: "abc", layerId: null },
+        { groundTruth: false, text: " model ", layerId: "m1" },
         "b",
       ],
       [
         "previous model-only, current Ground truth",
-        { groundTruth: false, text: "model" },
-        { groundTruth: true, text: "abc" },
+        { groundTruth: false, text: "model", layerId: "m1" },
+        { groundTruth: true, text: "abc", layerId: null },
         "a",
       ],
     ])(
@@ -207,15 +207,23 @@ describe("useSegmentEdits", () => {
       [true, true],
       [false, false],
     ])(
-      "saves nothing first when both sides have Ground truth: %s",
+      "saves nothing first when Ground truth is %s and %s (one layer)",
       async (previousTruth, currentTruth) => {
         api.mergePartLines.mockResolvedValue([line("a", 0), line("c", 1)]);
         const view = setup();
 
         await act(async () => {
           await view.result.current.joinWithPrevious("b", {
-            previous: { groundTruth: previousTruth, text: "abc" },
-            current: { groundTruth: currentTruth, text: "def" },
+            previous: {
+              groundTruth: previousTruth,
+              text: "abc",
+              layerId: previousTruth ? null : "m1",
+            },
+            current: {
+              groundTruth: currentTruth,
+              text: "def",
+              layerId: currentTruth ? null : "m1",
+            },
           });
         });
 
@@ -224,6 +232,44 @@ describe("useSegmentEdits", () => {
       },
     );
 
+    it("saves both model-only lines first when they show different layers", async () => {
+      const calls: string[] = [];
+      const commitLineText = vi.fn(async (id: string, text: string) => {
+        calls.push(`save ${id} ${text}`);
+      });
+      api.mergePartLines.mockImplementation(async () => {
+        calls.push("merge");
+        return [line("a", 0), line("c", 1)];
+      });
+      const view = setup([], commitLineText);
+
+      await act(async () => {
+        await view.result.current.joinWithPrevious("b", {
+          previous: { groundTruth: false, text: "one ", layerId: "m1" },
+          current: { groundTruth: false, text: "two", layerId: "m2" },
+        });
+      });
+
+      expect(calls).toEqual(["save a one", "save b two", "merge"]);
+      expect(commitLineText).toHaveBeenCalledWith("a", "one", "");
+      expect(commitLineText).toHaveBeenCalledWith("b", "two", "");
+    });
+
+    it("saves nothing first for two model-only lines on one layer", async () => {
+      api.mergePartLines.mockResolvedValue([line("a", 0), line("c", 1)]);
+      const view = setup();
+
+      await act(async () => {
+        await view.result.current.joinWithPrevious("b", {
+          previous: { groundTruth: false, text: "one", layerId: "m1" },
+          current: { groundTruth: false, text: "two", layerId: "m1" },
+        });
+      });
+
+      expect(view.commitLineText).not.toHaveBeenCalled();
+      expect(api.mergePartLines).toHaveBeenCalledTimes(1);
+    });
+
     it("does not merge when the model-only line could not be saved", async () => {
       const commitLineText = vi.fn(() => Promise.reject(new Error("offline")));
       const view = setup([], commitLineText);
@@ -231,8 +277,8 @@ describe("useSegmentEdits", () => {
       let survivor: string | null = "unset";
       await act(async () => {
         survivor = await view.result.current.joinWithPrevious("b", {
-          previous: { groundTruth: true, text: "abc" },
-          current: { groundTruth: false, text: "model" },
+          previous: { groundTruth: true, text: "abc", layerId: null },
+          current: { groundTruth: false, text: "model", layerId: "m1" },
         });
       });
 

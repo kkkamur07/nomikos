@@ -21,9 +21,14 @@ function setup({
   selectedSegmentId = "a" as string | null,
   selectedSegmentIds = [] as string[],
 } = {}) {
+  let current = { selectedSegmentId, selectedSegmentIds };
   const pairing = {
-    selectedSegmentId,
-    selectedSegmentIds,
+    get selectedSegmentId() {
+      return current.selectedSegmentId;
+    },
+    get selectedSegmentIds() {
+      return current.selectedSegmentIds;
+    },
     setSelectedSegmentId: vi.fn(),
     setSelectedSegmentIds: vi.fn(),
     setApprovedTextDraft: vi.fn(),
@@ -49,7 +54,12 @@ function setup({
       resetTools,
     }),
   );
-  return { ...view, pairing, mutations, resetTools };
+  // What a click on another box does to the pairing state, then a render.
+  const select = (id: string) => {
+    current = { selectedSegmentId: id, selectedSegmentIds: [] };
+    view.rerender();
+  };
+  return { ...view, pairing, mutations, resetTools, select };
 }
 
 describe("useEditorSelection levels", () => {
@@ -183,5 +193,17 @@ describe("useEditorSelection levels", () => {
     act(() => view.result.current.enterPointLevel("a"));
 
     expect(view.pairing.selectSegment).toHaveBeenCalledWith("a", false);
+  });
+
+  it("double-click A, click B, click A: A is selected, not in point level", () => {
+    const view = setup({ selectedSegmentId: "a" });
+    act(() => view.result.current.enterPointLevel("a"));
+    expect(view.result.current.level).toBe("points");
+
+    act(() => view.select("b"));
+    expect(view.result.current.level).toBe("page");
+    act(() => view.select("a"));
+
+    expect(view.result.current.level).toBe("page");
   });
 });

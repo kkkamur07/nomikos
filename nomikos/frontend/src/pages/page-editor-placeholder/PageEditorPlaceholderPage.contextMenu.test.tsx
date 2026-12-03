@@ -173,4 +173,69 @@ describe("PageEditorPlaceholderPage shortcut sheet and context menu", () => {
     fireEvent.contextMenu(segmentButton(1), { clientX: 40, clientY: 40 });
     expect(menuItem("Done editing points")).toBeTruthy();
   });
+
+  // Approve copies the model reading into Ground truth: offered only where the
+  // strip offers it, never over text a researcher already corrected.
+  it("offers Approve only for an untouched model reading", async () => {
+    const reading = (
+      id: string,
+      kind: "ground_truth" | "model",
+      text: string,
+    ) => ({
+      id: `tx-${id}`,
+      transcription_id: kind === "model" ? "model-1" : "ground-truth-1",
+      transcription_kind: kind,
+      text,
+      confidence: null,
+      character_confidences: null,
+    });
+    mockedApi.listPartLines.mockResolvedValue([
+      {
+        ...THREE[0],
+        line_transcriptions: [
+          reading("1", "ground_truth", "fixed"),
+          reading("1m", "model", "guess"),
+        ],
+      },
+      {
+        ...THREE[1],
+        line_transcriptions: [reading("2m", "model", "guess two")],
+      },
+      THREE[2],
+    ]);
+    mockedApi.listTranscriptions.mockResolvedValue([
+      {
+        id: "ground-truth-1",
+        document_id: "doc-1",
+        name: "Ground truth",
+        kind: "ground_truth",
+        created_by_job_id: null,
+        created_at: "2026-06-16T10:00:00Z",
+      },
+      {
+        id: "model-1",
+        document_id: "doc-1",
+        name: "Kraken run",
+        kind: "model",
+        created_by_job_id: "job-1",
+        created_at: "2026-06-16T10:01:00Z",
+      },
+    ]);
+    renderPageEditor();
+    await screen.findByRole("button", { name: /^Segment 1(,|$)/ });
+
+    fireEvent.contextMenu(segmentButton(1), { clientX: 40, clientY: 40 });
+    await waitFor(() =>
+      expect(menuItem("Approve").hasAttribute("disabled")).toBe(true),
+    );
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    fireEvent.contextMenu(segmentButton(2), { clientX: 40, clientY: 60 });
+    await waitFor(() =>
+      expect(menuItem("Approve").hasAttribute("disabled")).toBe(false),
+    );
+  });
 });

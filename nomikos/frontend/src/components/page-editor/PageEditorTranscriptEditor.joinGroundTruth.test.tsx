@@ -17,7 +17,8 @@ type Stored = {
   id: string;
   order: number;
   gt: string | null;
-  model: string | null;
+  /** Model readings by layer id. */
+  models: Record<string, string>;
 };
 
 const server = vi.hoisted(() => ({
@@ -27,12 +28,12 @@ const server = vi.hoisted(() => ({
 
 function toResponse(row: Stored): LineResponse {
   const transcriptions = [];
-  if (row.model !== null) {
+  for (const [layer, text] of Object.entries(row.models)) {
     transcriptions.push({
-      id: `${row.id}-model`,
-      transcription_id: "model-1",
+      id: `${row.id}-${layer}`,
+      transcription_id: layer,
       transcription_kind: "model",
-      text: row.model,
+      text,
       confidence: 0.9,
     });
   }
@@ -79,7 +80,15 @@ vi.mock("../../api/client", () => ({
           .sort((a, b) => a.order - b.order);
         const survivor = selected.find((row) => row.gt?.trim()) ?? selected[0];
         survivor.gt = joined(selected.map((row) => row.gt));
-        survivor.model = joined(selected.map((row) => row.model));
+        const layers = new Set(
+          selected.flatMap((row) => Object.keys(row.models)),
+        );
+        survivor.models = Object.fromEntries(
+          [...layers].map((layer) => [
+            layer,
+            joined(selected.map((row) => row.models[layer] ?? null)) ?? "",
+          ]),
+        );
         survivor.order = selected[0].order;
         server.rows = server.rows.filter(
           (row) => row === survivor || !ids.includes(row.id),
@@ -151,14 +160,14 @@ describe("PageEditorTranscriptEditor join of Ground truth and a model reading", 
   it.each([
     [
       "previous Ground truth, current model-only",
-      { gt: "first line", model: "frst line" },
-      { gt: null, model: "model second" },
+      { gt: "first line", models: { m1: "frst line" } },
+      { gt: null, models: { m1: "model second" } },
       "save b model second",
     ],
     [
       "previous model-only, current Ground truth",
-      { gt: null, model: "model first" },
-      { gt: "second line", model: "secnd line" },
+      { gt: null, models: { m1: "model first" } },
+      { gt: "second line", models: { m1: "secnd line" } },
       "save a model first",
     ],
   ])("%s: both texts end up in the joined row", async (_name, a, b, save) => {
@@ -177,7 +186,7 @@ describe("PageEditorTranscriptEditor join of Ground truth and a model reading", 
     await waitFor(() => expect(server.calls).toContain("merge"));
     expect(server.calls).toEqual([save, "merge"]);
     const merged = textarea("Segment 1 text");
-    const shownFirst = a.gt ?? a.model;
+    const shownFirst = a.gt ?? a.models.m1;
     await waitFor(() =>
       expect(merged.value).toBe(`${shownFirst} ${shownSecond}`),
     );
@@ -186,10 +195,10 @@ describe("PageEditorTranscriptEditor join of Ground truth and a model reading", 
     expect(merged.selectionStart).toBe(`${shownFirst} `.length);
   });
 
-  it("joins two model-only lines without saving either", async () => {
+  it("joins two model-only lines on one layer without saving either", async () => {
     server.rows = [
-      { id: "a", order: 0, gt: null, model: "one" },
-      { id: "b", order: 1, gt: null, model: "two" },
+      { id: "a", order: 0, gt: null, models: { m1: "one" } },
+      { id: "b", order: 1, gt: null, models: { m1: "two" } },
     ];
     render(<Harness />);
     const second = textarea("Segment 2 text");
@@ -202,5 +211,26 @@ describe("PageEditorTranscriptEditor join of Ground truth and a model reading", 
       expect(textarea("Segment 1 text").value).toBe("one two"),
     );
     expect(server.calls).toEqual(["merge"]);
+  });
+
+  it("saves both readings first when two model-only lines show different layers", async () => {
+    server.rows = [
+      { id: "a", order: 0, gt: null, models: { m1: "one" } },
+      { id: "b", order: 1, gt: null, models: { m2: "two" } },
+    ];
+    render(<Harness />);
+    const second = textarea("Segment 2 text");
+    second.focus();
+    second.setSelectionRange(0, 0);
+
+    fireEvent.keyDown(second, { key: "Backspace" });
+
+    await waitFor(() =>
+      expect(textarea("Segment 1 text").value).toBe("one two"),
+    );
+    expect(server.calls).toEqual(["save a one", "save b two", "merge"]);
+    const merged = textarea("Segment 1 text");
+    await waitFor(() => expect(document.activeElement).toBe(merged));
+    expect(merged.selectionStart).toBe("one ".length);
   });
 });
