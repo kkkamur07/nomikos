@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { toast } from "../ui/toast";
+import { undoAriaKeyshortcuts, undoShortcutLabel } from "./platformKeys";
 import type { StatusMessage } from "./statusMessage";
 
 /**
@@ -41,7 +42,10 @@ type PageEditorStatusAlertsProps = {
   pairingError: string | null;
   layoutError: string | null;
   lineError: string | null;
-  /** "Deleted 37 segments." with its Undo, while the offer stands. */
+  /**
+   * "Deleted 37 lines", shown as "Deleted 37 lines · Undo ⌘Z" (Ctrl+Z off a
+   * Mac) while the offer stands.
+   */
   undoOffer?: { text: string; onUndo: () => void } | null;
 };
 
@@ -105,12 +109,18 @@ export function PageEditorStatusAlerts(props: PageEditorStatusAlertsProps) {
       {undoOffer && (
         <div className="pe-status-item" role="status">
           <span>{undoOffer.text}</span>
+          <span aria-hidden="true">·</span>
+          {/* The chord is a hint: the button's name stays "Undo". */}
           <button
             type="button"
             className="pe-status-undo"
+            aria-keyshortcuts={undoAriaKeyshortcuts()}
             onClick={undoOffer.onUndo}
           >
-            Undo
+            Undo{" "}
+            <kbd aria-hidden="true" style={{ font: "inherit" }}>
+              {undoShortcutLabel()}
+            </kbd>
           </button>
         </div>
       )}

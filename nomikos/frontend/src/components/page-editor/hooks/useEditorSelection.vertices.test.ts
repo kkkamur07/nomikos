@@ -34,8 +34,6 @@ function setup() {
       layoutLines: [],
       pairing,
       mutations,
-      selectedVertexIndex: null,
-      setSelectedVertexIndex: vi.fn(),
       setStripDismissed: vi.fn(),
       setSelectedRegionId: vi.fn(),
       resetTools: vi.fn(),
@@ -74,11 +72,13 @@ describe("useEditorSelection box-selected vertices", () => {
     );
   });
 
-  it("picking one vertex drops the box's vertices", () => {
+  // Rewritten: a single click used to empty the box's picks (one selected
+  // vertex was separate state); now it replaces them with that vertex.
+  it("clicking one vertex replaces the picked vertices with it", () => {
     const view = setup();
     act(() => view.result.current.selectVertices([1, 2]));
     act(() => view.result.current.selectVertex(3));
 
-    expect(view.result.current.selectedVertexIndices).toEqual([]);
+    expect(view.result.current.selectedVertexIndices).toEqual([3]);
   });
 });

@@ -250,11 +250,15 @@ export function usePairingState({
     );
   }
 
-  /** A box adds every segment it touched to the group; see selectionAfterBox. */
-  function addSegmentsToGroup(lineIds: string[]) {
+  /**
+   * A box picks every segment it touched: replacing the selection, or adding
+   * to it when ``additive`` (Shift); see selectionAfterBox.
+   */
+  function addSegmentsToGroup(lineIds: string[], additive = true) {
     const next = selectionAfterBox(
       { anchorId: selectedSegmentId, groupIds: selectedSegmentIds },
       lineIds,
+      additive,
     );
     setSelectedSegmentIds(next.groupIds);
     if (next.anchorId === selectedSegmentId) return;

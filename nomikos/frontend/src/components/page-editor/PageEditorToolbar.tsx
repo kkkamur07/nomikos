@@ -9,12 +9,12 @@ import type {
 import type { components } from "../../api/schema";
 import { FeedbackDialog } from "../layout/FeedbackDialog";
 import { useFeedbackButton } from "../layout/useFeedbackButton";
+import { ariaKeyShortcuts, primaryChord } from "./editorShortcutCatalog";
 import { CheckIcon, FeedbackIcon, TranscriptIcon } from "./EditorIcons";
 import { PageEditorBackLink } from "./PageEditorNavHeader";
 import { PageEditorModelSelect } from "./PageEditorModelSelect";
 import { PageEditorPager } from "./PageEditorPager";
 import type { PageEditorCanvasSettings } from "./pageEditorSettings";
-import { PAGE_EDITOR_SHORTCUTS } from "./pageEditorShortcuts";
 import { toolbarButton, ToolbarRunButtons } from "./ToolbarRunButtons";
 import { SettingsPopover, type ToolbarSegmentHealth } from "./ToolbarPanels";
 import { checkableItem, ToolbarWorkflowMenu } from "./ToolbarWorkflowMenu";
@@ -301,7 +301,9 @@ export function PageEditorToolbar(props: PageEditorToolbarProps) {
 
   const segmentModelName =
     modelName(props.segmentModels, props.selectedSegmentModelId) ?? null;
-  const transcriptKey = PAGE_EDITOR_SHORTCUTS.TRANSCRIPT;
+  // Single letters read the same on every platform, so no Mac check here.
+  const transcriptKey = primaryChord("transcript", false);
+  const transcriptAria = ariaKeyShortcuts("transcript");
   const transcriptTitle = `${transcriptOpen ? "Hide" : "Show"} transcript pane (${transcriptKey})`;
   const workflowMenu = {
     iconOnly,
@@ -438,7 +440,7 @@ export function PageEditorToolbar(props: PageEditorToolbarProps) {
               type="button"
               className={`${toolbarButton(iconOnly)}${transcriptOpen ? " pe-tb-btn--on" : ""}`}
               aria-pressed={transcriptOpen}
-              aria-keyshortcuts={transcriptKey}
+              aria-keyshortcuts={transcriptAria}
               aria-label={iconOnly ? "Transcript" : undefined}
               title={transcriptTitle}
               onClick={props.onToggleTranscript}
@@ -457,7 +459,7 @@ export function PageEditorToolbar(props: PageEditorToolbarProps) {
                   role="menuitemcheckbox"
                   className={checkableItem(transcriptOpen)}
                   aria-checked={transcriptOpen}
-                  aria-keyshortcuts={transcriptKey}
+                  aria-keyshortcuts={transcriptAria}
                   title={transcriptTitle}
                   onClick={() => {
                     onActionsOpenChange(false);

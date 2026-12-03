@@ -16,6 +16,7 @@ import {
   applyCanvasEditInverse,
   pushEditOntoStack,
   type CanvasEdit,
+  type SegmentMove,
 } from "../editUndo";
 import type { SetState } from "./editorHookTypes";
 
@@ -79,7 +80,7 @@ function removedSegmentId(
   edit: CanvasEdit,
   direction: Direction,
 ): string | null {
-  if (edit.kind === "points") return null;
+  if (edit.kind === "points" || edit.kind === "move") return null;
   return (edit.kind === "create") === (direction === "undo")
     ? edit.line.id
     : null;
@@ -143,6 +144,29 @@ async function replayEdit(
     });
     return edit;
   }
+  if (edit.kind === "move") {
+    applyLocalLines(apply(previous, edit));
+    const side = direction === "undo" ? "before" : "after";
+    const results = await Promise.allSettled(
+      edit.moves.map((move) =>
+        api.patchPartLine(projectId, documentId, partId, move.segmentId, {
+          points: move[side].points,
+          ...(move[side].baseline ? { baseline: move[side].baseline } : {}),
+        }),
+      ),
+    );
+    const rejected = results.findIndex(
+      (result) => result.status === "rejected",
+    );
+    if (rejected >= 0) {
+      throw new PartialMoveError(
+        edit.moves.filter((_, index) => results[index].status === "fulfilled"),
+        edit.moves.filter((_, index) => results[index].status === "rejected"),
+        (results[rejected] as PromiseRejectedResult).reason,
+      );
+    }
+    return edit;
+  }
   // Undoing a create and redoing a delete both remove the line.
   const removes = (edit.kind === "create") === (direction === "undo");
   if (removes) {
@@ -164,6 +188,20 @@ async function replayEdit(
   const restored: CanvasEdit = { kind: edit.kind, line: saved };
   applyLocalLines(apply(previous, restored));
   return restored;
+}
+
+/**
+ * A group move replay where some boxes were written and some were not. The
+ * replay splits the entry so history matches what the server holds.
+ */
+class PartialMoveError extends Error {
+  constructor(
+    readonly done: SegmentMove[],
+    readonly failed: SegmentMove[],
+    readonly reason: unknown,
+  ) {
+    super("Some segments could not be moved.");
+  }
 }
 
 /**
@@ -300,6 +338,25 @@ export function useCanvasUndo({
       to.current = pushEntry(to.current, done);
       return edit;
     } catch (err) {
+      if (err instanceof PartialMoveError) {
+        // The written boxes stay where the replay put them and move to the
+        // other stack; only the failed ones go back, on screen and in history.
+        if (err.done.length > 0) {
+          to.current = pushEntry(to.current, { kind: "move", moves: err.done });
+        }
+        from.current = pushEntry(from.current, {
+          kind: "move",
+          moves: err.failed,
+        });
+        const failedIds = new Set(err.failed.map((move) => move.segmentId));
+        const before = new Map(previous.map((line) => [line.id, line]));
+        applyLocalLines(
+          linesRef.current.map((line) =>
+            failedIds.has(line.id) ? (before.get(line.id) ?? line) : line,
+          ),
+        );
+        throw err.reason;
+      }
       from.current = pushEntry(from.current, edit);
       applyLocalLines(previous);
       throw err;

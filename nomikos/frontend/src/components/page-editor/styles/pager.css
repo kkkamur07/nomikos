@@ -119,3 +119,21 @@
   text-decoration: underline;
   cursor: pointer;
 }
+/*
+ * The point-level label: the merge bar's look, parked top-centre, clear of
+ * the segment tag panel (top-left) and the segment legend (top-right). The
+ * width cap keeps it off the legend on a narrow canvas.
+ */
+.pe-merge-bar--level {
+  top: 12px;
+  bottom: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  display: block;
+  max-width: calc(100% - 300px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+  pointer-events: none;
+}

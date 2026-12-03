@@ -73,32 +73,38 @@ export function useSegmentMerge({
     setMergeError(null);
   }, [pageKey]);
 
+  /**
+   * Resolves the surviving line once the merge is on screen, or null when
+   * nothing was merged (refused, failed, or the page changed meanwhile).
+   */
   const mergeSegments = useCallback(
-    async (lineIds: string[]) => {
-      if (!projectId || !documentId || !partId) return;
+    async (lineIds: string[]): Promise<LineResponse | null> => {
+      if (!projectId || !documentId || !partId) return null;
       if (lineIds.length < 2) {
         setMergeError("Select at least two segments to merge.");
-        return;
+        return null;
       }
       if (lineIds.length > MAX_MERGE_SEGMENTS) {
         setMergeError(
           `Merging is limited to ${MAX_MERGE_SEGMENTS} segments at a time.`,
         );
-        return;
+        return null;
       }
       const stillOnPage = begin();
       setMerging(true);
       setMergeError(null);
       try {
         const undoPointId = takeUndoPoint ? await takeUndoPoint() : null;
-        if (takeUndoPoint && undoPointId === null) return;
+        if (takeUndoPoint && undoPointId === null) return null;
         const lines = await api.mergePartLines(
           projectId,
           documentId,
           partId,
           lineIds,
         );
-        await replaceLinesAndRefreshPairing({
+        const survivor =
+          lines.find((line) => lineIds.includes(line.id)) ?? null;
+        const applied = await replaceLinesAndRefreshPairing({
           projectId,
           documentId,
           partId,
@@ -107,17 +113,14 @@ export function useSegmentMerge({
           setLines,
           setTextLines,
           setPairingProgress,
-          afterApply: () =>
-            onMerged(
-              lines.find((line) => lineIds.includes(line.id)) ?? null,
-              lineIds,
-              undoPointId,
-            ),
+          afterApply: () => onMerged(survivor, lineIds, undoPointId),
         });
+        return applied ? survivor : null;
       } catch (err) {
         if (stillOnPage()) {
           setMergeError(layoutMutationMessage(err, "Merge failed."));
         }
+        return null;
       } finally {
         setMerging(false);
       }

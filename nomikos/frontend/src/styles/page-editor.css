@@ -19,3 +19,5 @@
 @import "../components/page-editor/styles/page-rail.css";
 @import "../components/page-editor/styles/pager.css";
 @import "../components/page-editor/styles/tags.css";
+@import "../components/page-editor/styles/shortcut-sheet.css";
+@import "../components/page-editor/styles/context-menu.css";

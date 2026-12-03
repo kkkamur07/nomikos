@@ -199,6 +199,65 @@ describe("PageEditorCanvasIsland", () => {
     );
     expect(screen.queryByRole("button", { name: /transcript/i })).toBeNull();
   });
+
+  function island(tool: "none" | "cut" = "none", onSelectTool = vi.fn()) {
+    render(
+      <PageEditorCanvasIsland
+        tool={tool}
+        onSelectTool={onSelectTool}
+        onPickDrawMode={vi.fn()}
+        canDelete
+        onDeleteSelected={vi.fn()}
+        zoomPercent={100}
+        onZoomIn={vi.fn()}
+        onZoomOut={vi.fn()}
+        onFitToView={vi.fn()}
+        onResetZoom={vi.fn()}
+        panOverride={false}
+      />,
+    );
+  }
+
+  it("names every tool with its key from the catalogue", () => {
+    island();
+    const hints = [
+      ["Select (V)", "Select (V)", "V"],
+      ["Rectangle segment (B)", "Box (B)", "B"],
+      ["Polygon segment (P)", "Polygon (P)", "P"],
+      ["Region (G)", "Region (G)", "G"],
+      ["Cut segment in two (C)", "Cut (C)", "C X"],
+      ["Delete selected (Backspace)", "Delete (Backspace)", "Backspace Delete"],
+    ];
+    for (const [name, title, aria] of hints) {
+      const button = screen.getByRole("button", { name });
+      expect(button.getAttribute("title")).toBe(title);
+      expect(button.getAttribute("aria-keyshortcuts")).toBe(aria);
+    }
+  });
+
+  it("puts Select first, pressed while no draw tool is armed", () => {
+    const onSelectTool = vi.fn();
+    island("none", onSelectTool);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons[0].getAttribute("title")).toBe("Select (V)");
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(buttons[0]);
+    expect(onSelectTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases Select while a draw tool is armed", () => {
+    island("cut");
+    expect(
+      screen
+        .getByRole("button", { name: "Select (V)" })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(
+      screen
+        .getByRole("button", { name: "Cut segment in two (C)" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
 });
 
 describe("PageEditorToolbar popovers and Escape", () => {

@@ -20,6 +20,13 @@ import {
   prunedGroup,
   segmentIdsInBox,
   selectionAfterBox,
+  selectedSegmentIdsOf,
+  vertexSelectionAfterClick,
+  vertexSelectionAfterBox,
+  escapeStep,
+  nudgeDelta,
+  translatePoints,
+  translateVertices,
   selectionAfterClick,
   vertexIndicesInBox,
   withoutVertices,
@@ -258,5 +265,97 @@ describe("vertexIndicesInBox and withoutVertices", () => {
 
   it("refuses when fewer than three vertices would remain", () => {
     expect(withoutVertices(polygon, [0, 1, 2])).toBeNull();
+  });
+});
+
+describe("selection model helpers", () => {
+  it("a plain box replaces the selection; Shift adds", () => {
+    expect(
+      selectionAfterBox({ anchorId: "a", groupIds: [] }, ["b", "c"], false),
+    ).toEqual({ anchorId: "b", groupIds: ["b", "c"] });
+    expect(
+      selectionAfterBox({ anchorId: "a", groupIds: [] }, ["b"], true),
+    ).toEqual({ anchorId: "a", groupIds: ["a", "b"] });
+    expect(
+      selectionAfterBox({ anchorId: "a", groupIds: [] }, [], false),
+    ).toEqual(EMPTY_SELECTION);
+  });
+
+  it("lists the selected ids, group first", () => {
+    expect(selectedSegmentIdsOf({ anchorId: "a", groupIds: [] })).toEqual([
+      "a",
+    ]);
+    expect(
+      selectedSegmentIdsOf({ anchorId: "b", groupIds: ["a", "b"] }),
+    ).toEqual(["a", "b"]);
+    expect(selectedSegmentIdsOf(EMPTY_SELECTION)).toEqual([]);
+  });
+
+  it("vertex clicks replace or toggle", () => {
+    expect(vertexSelectionAfterClick([1, 2], 3, false)).toEqual([3]);
+    expect(vertexSelectionAfterClick([1, 2], 3, true)).toEqual([1, 2, 3]);
+    expect(vertexSelectionAfterClick([1, 2], 2, true)).toEqual([1]);
+  });
+
+  it("vertex boxes replace or add without repeats", () => {
+    expect(vertexSelectionAfterBox([1], [2, 3], false)).toEqual([2, 3]);
+    expect(vertexSelectionAfterBox([1, 2], [2, 3], true)).toEqual([1, 2, 3]);
+  });
+
+  it("Esc steps out one layer at a time", () => {
+    expect(escapeStep({ pointLevel: true, selectedVertexCount: 2 })).toBe(
+      "clearVertices",
+    );
+    expect(escapeStep({ pointLevel: true, selectedVertexCount: 0 })).toBe(
+      "leavePoints",
+    );
+    expect(escapeStep({ pointLevel: false, selectedVertexCount: 0 })).toBe(
+      "clearSelection",
+    );
+  });
+
+  it("an arrow moves 2 screen px, Shift ten times that, at any zoom", () => {
+    expect(nudgeDelta("ArrowRight", false, 1)).toEqual([2, 0]);
+    expect(nudgeDelta("ArrowLeft", true, 1)).toEqual([-20, 0]);
+    expect(nudgeDelta("ArrowUp", false, 2)).toEqual([0, -1]);
+    expect(nudgeDelta("ArrowDown", false, 0.5)).toEqual([0, 4]);
+    expect(nudgeDelta("a", false, 1)).toBeNull();
+  });
+
+  it("an arrow always moves at least 1 image px, Shift at least 10", () => {
+    expect(nudgeDelta("ArrowRight", false, 8)).toEqual([1, 0]);
+    expect(nudgeDelta("ArrowLeft", false, 8)).toEqual([-1, 0]);
+    expect(nudgeDelta("ArrowDown", true, 8)).toEqual([0, 10]);
+    expect(nudgeDelta("ArrowUp", true, 8)).toEqual([0, -10]);
+  });
+
+  it("translates whole outlines or only the chosen vertices", () => {
+    expect(
+      translatePoints(
+        [
+          [0, 0],
+          [10, 5],
+        ],
+        [2.4, -1],
+      ),
+    ).toEqual([
+      [2, -1],
+      [12, 4],
+    ]);
+    expect(
+      translateVertices(
+        [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+        ],
+        [1],
+        [5, 5],
+      ),
+    ).toEqual([
+      [0, 0],
+      [15, 5],
+      [10, 10],
+    ]);
   });
 });

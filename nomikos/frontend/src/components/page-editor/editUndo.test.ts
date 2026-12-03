@@ -85,3 +85,42 @@ describe("editUndo", () => {
     expect(stack[1]).toEqual(edits[2]);
   });
 });
+
+describe("editUndo move", () => {
+  it("applies and inverts a group move, outline and baseline, as one step", () => {
+    const a = baseLine({ id: "a", source: "machine" });
+    const b = baseLine({ id: "b", order: 1 });
+    const other = baseLine({ id: "c", order: 2 });
+    const shifted: [number, number][] = [
+      [5, 0],
+      [15, 0],
+      [15, 10],
+      [5, 10],
+    ];
+    const edit: CanvasEdit = {
+      kind: "move",
+      moves: ["a", "b"].map((segmentId) => ({
+        segmentId,
+        before: { points: a.points, baseline: { points: [[0, 8]] } },
+        after: { points: shifted, baseline: { points: [[5, 8]] } },
+      })),
+    };
+
+    const moved = applyCanvasEdit([a, b, other], edit);
+    expect(moved.map((line) => line.points)).toEqual([
+      shifted,
+      shifted,
+      other.points,
+    ]);
+    expect(moved[0].baseline).toEqual({ points: [[5, 8]] });
+    expect(moved[0].source).toBe("manual");
+
+    const back = applyCanvasEditInverse(moved, edit);
+    expect(back.map((line) => line.points)).toEqual([
+      a.points,
+      b.points,
+      other.points,
+    ]);
+    expect(back[1].baseline).toEqual({ points: [[0, 8]] });
+  });
+});

@@ -9,17 +9,21 @@ function input(overrides: Partial<Input> = {}): Input {
   return {
     selectedSegmentId: null,
     selectedLineId: null,
-    selectedVertexIndex: null,
+    pointLevel: false,
     selectedVertexCount: 0,
     segmentGroupSize: 0,
     onPickDrawMode: vi.fn(),
+    onSelectTool: vi.fn(),
     canCut: false,
-    onRemoveSelectedVertex: vi.fn(),
     onRemoveSelectedVertices: vi.fn(),
     onDeleteSelection: vi.fn(),
     onDeleteGroup: vi.fn(),
     onEscape: vi.fn(),
     onMerge: undefined,
+    onSelectAll: vi.fn(),
+    canNudge: false,
+    onNudge: vi.fn(),
+    getZoomLevel: () => 1,
     onUndo: vi.fn(),
     onRedo: vi.fn(),
     canCompletePolygon: false,
@@ -30,8 +34,8 @@ function input(overrides: Partial<Input> = {}): Input {
   };
 }
 
-function pressDelete(key = "Delete") {
-  fireEvent.keyDown(window, { key });
+function press(key: string, init: Partial<KeyboardEventInit> = {}) {
+  fireEvent.keyDown(window, { key, ...init });
 }
 
 describe("useEditorShortcuts Delete", () => {
@@ -39,50 +43,123 @@ describe("useEditorShortcuts Delete", () => {
     const handlers = input({ selectedSegmentId: "a", segmentGroupSize: 2 });
     renderHook(() => useEditorShortcuts(handlers));
 
-    pressDelete("Backspace");
+    press("Backspace");
 
     expect(handlers.onDeleteGroup).toHaveBeenCalledTimes(1);
     expect(handlers.onDeleteSelection).not.toHaveBeenCalled();
   });
 
-  it("removes box-selected vertices before the segment", () => {
-    const handlers = input({ selectedSegmentId: "a", selectedVertexCount: 3 });
-    renderHook(() => useEditorShortcuts(handlers));
-
-    pressDelete();
-
+  // Rewritten: picked vertices used to win whenever the segment had any; now
+  // Delete removes them at point level only.
+  it("at point level removes the picked vertices, never the segment", () => {
+    const handlers = input({
+      selectedSegmentId: "a",
+      pointLevel: true,
+      selectedVertexCount: 3,
+    });
+    const first = renderHook(() => useEditorShortcuts(handlers));
+    press("Delete");
     expect(handlers.onRemoveSelectedVertices).toHaveBeenCalledTimes(1);
     expect(handlers.onDeleteSelection).not.toHaveBeenCalled();
-  });
-
-  it("keeps the single vertex and single segment paths", () => {
-    const vertex = input({ selectedSegmentId: "a", selectedVertexIndex: 1 });
-    const first = renderHook(() => useEditorShortcuts(vertex));
-    pressDelete();
-    expect(vertex.onRemoveSelectedVertex).toHaveBeenCalledTimes(1);
     first.unmount();
 
+    const none = input({ selectedSegmentId: "a", pointLevel: true });
+    renderHook(() => useEditorShortcuts(none));
+    press("Delete");
+    expect(none.onDeleteSelection).not.toHaveBeenCalled();
+    expect(none.onRemoveSelectedVertices).not.toHaveBeenCalled();
+  });
+
+  // Rewritten: the single selected vertex path is gone (one vertex is a
+  // selection of one); the single segment path stays.
+  it("at page level deletes the selected segment", () => {
     const single = input({ selectedSegmentId: "a" });
     renderHook(() => useEditorShortcuts(single));
-    pressDelete();
+    press("Delete");
     expect(single.onDeleteSelection).toHaveBeenCalledTimes(1);
     expect(single.onDeleteGroup).not.toHaveBeenCalled();
   });
 });
 
-describe("useEditorShortcuts X", () => {
-  it("arms the Cut tool only while one segment can be cut", () => {
+// Rewritten: was "useEditorShortcuts X" with X the only Cut key.
+describe("useEditorShortcuts tools", () => {
+  it("C arms the Cut tool, X too, only while one segment can be cut", () => {
     const idle = input();
     const first = renderHook(() => useEditorShortcuts(idle));
-    fireEvent.keyDown(window, { key: "x" });
+    press("c");
     expect(idle.onPickDrawMode).not.toHaveBeenCalled();
     first.unmount();
 
     const ready = input({ selectedSegmentId: "a", canCut: true });
     renderHook(() => useEditorShortcuts(ready));
-    fireEvent.keyDown(window, { key: "X" });
-    expect(ready.onPickDrawMode).toHaveBeenCalledWith("cut");
-    fireEvent.keyDown(window, { key: "x", metaKey: true });
-    expect(ready.onPickDrawMode).toHaveBeenCalledTimes(1);
+    press("C");
+    press("x");
+    expect(ready.onPickDrawMode).toHaveBeenNthCalledWith(1, "cut");
+    expect(ready.onPickDrawMode).toHaveBeenNthCalledWith(2, "cut");
+    press("c", { metaKey: true });
+    press("x", { ctrlKey: true });
+    expect(ready.onPickDrawMode).toHaveBeenCalledTimes(2);
+  });
+
+  it("V is the Select tool", () => {
+    const handlers = input();
+    renderHook(() => useEditorShortcuts(handlers));
+    press("v");
+    expect(handlers.onSelectTool).toHaveBeenCalledTimes(1);
+  });
+
+  it("M and Cmd/Ctrl+J merge, Cmd+M does not", () => {
+    const onMerge = vi.fn();
+    renderHook(() => useEditorShortcuts(input({ onMerge })));
+    press("m");
+    press("j", { metaKey: true });
+    press("j", { ctrlKey: true });
+    press("m", { metaKey: true });
+    press("j");
+    expect(onMerge).toHaveBeenCalledTimes(3);
+  });
+
+  it("Cmd/Ctrl+A selects all and keeps the browser from selecting the page", () => {
+    const handlers = input();
+    renderHook(() => useEditorShortcuts(handlers));
+    const event = new KeyboardEvent("keydown", {
+      key: "a",
+      metaKey: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    press("a");
+    expect(handlers.onSelectAll).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("Esc goes to the escape handler", () => {
+    const handlers = input();
+    renderHook(() => useEditorShortcuts(handlers));
+    press("Escape");
+    expect(handlers.onEscape).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useEditorShortcuts arrows", () => {
+  it("nudge 2 screen px, Shift ten times, scaled by the zoom", () => {
+    const handlers = input({ canNudge: true, getZoomLevel: () => 2 });
+    renderHook(() => useEditorShortcuts(handlers));
+    press("ArrowRight");
+    press("ArrowUp", { shiftKey: true });
+    expect(handlers.onNudge).toHaveBeenNthCalledWith(1, [1, 0]);
+    expect(handlers.onNudge).toHaveBeenNthCalledWith(2, [0, -10]);
+  });
+
+  it("leave the arrows alone with nothing to move", () => {
+    const handlers = input();
+    renderHook(() => useEditorShortcuts(handlers));
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      cancelable: true,
+    });
+    window.dispatchEvent(event);
+    expect(handlers.onNudge).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
   });
 });

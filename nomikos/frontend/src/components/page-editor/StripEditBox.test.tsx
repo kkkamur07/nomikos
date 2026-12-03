@@ -2,6 +2,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { LineTranscriptionResponse } from "../../api/client";
+import { lineTextHasNoTypingToUndo } from "./lineTextUndo";
 import { StripEditBox } from "./StripEditBox";
 
 function reading(
@@ -284,5 +285,87 @@ describe("StripEditBox tags beside the split chord", () => {
     });
     expect(onSplitAtCaret).toHaveBeenCalledWith(3, "abc def");
     expect(onKeyDown).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("StripEditBox Backspace join", () => {
+  const plain = { showsModelReading: false, modelReading: null };
+
+  it("Backspace at the very start asks to join, with the box's text", () => {
+    const onJoinWithPrevious = vi.fn();
+    const onKeyDown = vi.fn();
+    const { textarea } = setup({
+      ...plain,
+      draft: "second",
+      onJoinWithPrevious,
+      onKeyDown,
+    });
+    textarea().setSelectionRange(0, 0);
+
+    const notPrevented = fireEvent.keyDown(textarea(), { key: "Backspace" });
+
+    expect(notPrevented).toBe(false);
+    expect(onJoinWithPrevious).toHaveBeenCalledWith("second");
+    expect(onKeyDown).not.toHaveBeenCalled();
+  });
+
+  it("leaves Backspace alone past the start, over a selection, or with no join", () => {
+    const onJoinWithPrevious = vi.fn();
+    const { textarea, again } = setup({
+      ...plain,
+      draft: "second",
+      onJoinWithPrevious,
+    });
+    textarea().setSelectionRange(2, 2);
+    const pastStart = fireEvent.keyDown(textarea(), { key: "Backspace" });
+    textarea().setSelectionRange(0, 3);
+    const overRange = fireEvent.keyDown(textarea(), { key: "Backspace" });
+    again({ ...plain, draft: "second", onJoinWithPrevious: undefined });
+    textarea().setSelectionRange(0, 0);
+    const noJoin = fireEvent.keyDown(textarea(), { key: "Backspace" });
+
+    expect([pastStart, overRange, noJoin]).toEqual([true, true, true]);
+    expect(onJoinWithPrevious).not.toHaveBeenCalled();
+  });
+
+  it("puts the caret where the joined line's later text begins, once", () => {
+    const { textarea, again } = setup({ ...plain, draft: "second" });
+    const request = { segmentId: "seg-0", tail: "second" };
+
+    again({
+      ...plain,
+      segmentId: "seg-0",
+      draft: "abc def second",
+      caretRequest: request,
+    });
+
+    expect(document.activeElement).toBe(textarea());
+    expect(textarea().selectionStart).toBe("abc def ".length);
+    textarea().setSelectionRange(2, 2);
+    again({
+      ...plain,
+      segmentId: "seg-0",
+      draft: "abc def second",
+      caretRequest: request,
+    });
+    expect(textarea().selectionStart).toBe(2);
+  });
+});
+
+describe("StripEditBox undo baseline", () => {
+  const plain = { showsModelReading: false, modelReading: null };
+
+  it("counts the text a line opens with as nothing typed", () => {
+    const onChange = vi.fn();
+    const { textarea, again } = setup({ ...plain, draft: "abc", onChange });
+    expect(lineTextHasNoTypingToUndo(textarea())).toBe(true);
+
+    fireEvent.change(textarea(), { target: { value: "abcd" } });
+    again({ ...plain, draft: "abcd", onChange });
+    expect(lineTextHasNoTypingToUndo(textarea())).toBe(false);
+
+    // Another line opens: its text is not the researcher's typing.
+    again({ ...plain, segmentId: "seg-2", draft: "other", onChange });
+    expect(lineTextHasNoTypingToUndo(textarea())).toBe(true);
   });
 });

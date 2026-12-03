@@ -16,7 +16,18 @@ import {
   confirmLeaveWithUnsavedRows,
   PageEditorTranscriptEditor,
 } from "../components/page-editor/PageEditorTranscriptEditor";
-import { prunedGroup } from "../components/page-editor/segmentSelection";
+import {
+  prunedGroup,
+  selectedSegmentIdsOf,
+} from "../components/page-editor/segmentSelection";
+import {
+  PageEditorContextMenu,
+  pageEditorMenuItems,
+} from "../components/page-editor/PageEditorContextMenu";
+import {
+  PageEditorShortcutSheet,
+  useShortcutSheet,
+} from "../components/page-editor/PageEditorShortcutSheet";
 import { PageEditorPageRailSlot } from "../components/page-editor/PageEditorPageRailSlot";
 import { PageEditorTranscriptionStrip } from "../components/page-editor/PageEditorTranscriptionStrip";
 import { PageEditorShell } from "../components/page-editor/PageEditorShell";
@@ -34,6 +45,7 @@ import { PageEditorTranscriptionPdfSlot } from "../components/page-editor/PageEd
 import { PageEditorBaselineBar } from "../components/page-editor/PageEditorBaselineBar";
 import { PageEditorCanvasHint } from "../components/page-editor/PageEditorCanvasHint";
 import { canvasHintFor } from "../components/page-editor/canvasHint";
+import { transcriptionStripView } from "../components/page-editor/transcriptionStripView";
 import { rectanglePoints } from "../components/page-editor/canvasGeometry";
 import {
   useDocumentPaging,
@@ -49,7 +61,10 @@ import {
 } from "../components/page-editor/hooks";
 import { useEditorDrawState } from "../components/page-editor/hooks/useEditorDrawState";
 import { useEditorSelection } from "../components/page-editor/hooks/useEditorSelection";
-import { useEditorShortcuts } from "../components/page-editor/hooks/useEditorShortcuts";
+import {
+  deleteHandler,
+  useEditorShortcuts,
+} from "../components/page-editor/hooks/useEditorShortcuts";
 import { useLineTag } from "../components/page-editor/hooks/useLineTag";
 import {
   layoutWithoutTag,
@@ -109,15 +124,23 @@ export function PageEditorPlaceholderPage() {
   const [transcriptionPdfRefreshKey, setTranscriptionPdfRefreshKey] =
     useState(0);
   const [stripDismissed, setStripDismissed] = useState(false);
-  const [selectedVertexIndex, setSelectedVertexIndex] = useState<number | null>(
-    null,
-  );
+  // The canvas zoom as of its last transform, so an arrow nudge moves the
+  // same distance on screen at any zoom. A ref: nothing renders from it.
+  const zoomLevelRef = useRef(1);
+  // The vertex picks go with a whole-list edit; selection is built below.
+  const clearVerticesRef = useRef<() => void>(() => {});
   // The platform refused a submission because no **inference host** had
   // capacity. Held on the page, not in a toast: it is an explanation to act on.
   const [submissionRefusal, setSubmissionRefusal] = useState<string | null>(
     null,
   );
   const [hoveredSegmentId, setHoveredSegmentId] = useState<string | null>(null);
+  const shortcutSheet = useShortcutSheet();
+  // The right-click menu, at the pointer in viewport pixels.
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   const [focusRequest, setFocusRequest] = useState<{
     segmentId: string;
     nonce: number;
@@ -136,7 +159,7 @@ export function PageEditorPlaceholderPage() {
   const editorData = usePageEditorData(projectId, documentId, partId, () => {
     draw.resetDrawing();
     setStripDismissed(false);
-    setSelectedVertexIndex(null);
+    clearVerticesRef.current();
     setHoveredSegmentId(null);
     setFocusRequest(null);
   });
@@ -262,7 +285,7 @@ export function PageEditorPlaceholderPage() {
     setPairingProgress,
     setLineError,
     pairing,
-    onLinesReplaced: () => setSelectedVertexIndex(null),
+    onLinesReplaced: () => clearVerticesRef.current(),
     editRevision: layoutMutations.editUndoRevision,
   });
   const undoOffer = segmentEdits.undoOffer;
@@ -328,13 +351,13 @@ export function PageEditorPlaceholderPage() {
     layoutLines: layout.lines,
     pairing,
     mutations: layoutMutations,
-    selectedVertexIndex,
-    setSelectedVertexIndex,
     setStripDismissed,
     setSelectedRegionId,
     resetTools,
     setLineError,
   });
+  clearVerticesRef.current = () => selection.selectVertex(null);
+  const pointLevel = selection.level === "points";
 
   const pairedIds = useMemo(() => segmentIdsWithGroundTruth(lines), [lines]);
   const stripVisible =
@@ -417,20 +440,27 @@ export function PageEditorPlaceholderPage() {
   const completeDraftPolygon = () =>
     draw.completeDraftPolygon(replaceWithManualLine);
 
-  useEditorShortcuts({
+  const shortcutInput = {
     selectedSegmentId,
     selectedLineId,
-    selectedVertexIndex,
+    pointLevel,
     selectedVertexCount: selection.selectedVertexIndices.length,
     segmentGroupSize: groupSize,
     onPickDrawMode: pickDrawMode,
+    onSelectTool: resetTools,
     canCut: Boolean(selectedSegmentId) && groupSize === 0,
-    onRemoveSelectedVertex: selection.removeSelectedVertex,
     onRemoveSelectedVertices: selection.removeSelectedVertices,
     onDeleteSelection: selection.deleteSelection,
     onDeleteGroup: segmentEdits.deleteSelectedGroup,
-    onEscape: selection.clearSelection,
+    // An armed tool goes first (back to Select, selection kept); then Esc
+    // steps out of the selection one layer at a time.
+    onEscape: () =>
+      draw.drawMode !== "none" ? resetTools() : selection.escape(),
     onMerge: groupSize >= 2 ? segmentEdits.mergeSelected : undefined,
+    onSelectAll: selection.selectAll,
+    canNudge: draw.drawMode === "none" && selection.canNudge,
+    onNudge: selection.nudge,
+    getZoomLevel: () => zoomLevelRef.current,
     // The Undo line stands only until a newer edit is recorded, so while it
     // shows it is the latest thing to take back.
     onUndo: () =>
@@ -440,6 +470,69 @@ export function PageEditorPlaceholderPage() {
     onCompletePolygon: completeDraftPolygon,
     onPreviousPage: pageTurns.turnBack,
     onNextPage: pageTurns.turnForward,
+  };
+  useEditorShortcuts(shortcutInput);
+  // The menu's Delete is the Delete key's: the group, the picked points, or
+  // the one box, whichever the key would take now.
+  const deleteNow = deleteHandler(shortcutInput);
+  const canCut = Boolean(selectedSegmentId) && groupSize === 0;
+
+  /**
+   * Right-click: an armed draw tool is put down, then a box outside the selection becomes the selection first (at
+   * page level); a selected box, empty space or point level keeps it.
+   */
+  function openContextMenu(x: number, y: number, lineId: string | null) {
+    // An armed tool goes back to Select first, as V does; a half-drawn
+    // polygon goes with it.
+    if (draw.drawMode !== "none") resetTools();
+    if (lineId && !pointLevel) {
+      const selected = selectedSegmentIdsOf({
+        anchorId: selectedSegmentId,
+        groupIds: pairing.selectedSegmentIds,
+      });
+      if (!selected.includes(lineId)) selection.selectSegment(lineId);
+    }
+    setContextMenu({ x, y });
+  }
+
+  // Reads the selection as rendered, so a box selected by the right-click
+  // counts once the page re-renders with the menu open.
+  const contextMenuItems = pageEditorMenuItems({
+    selectionCount: selectedSegmentIdsOf({
+      anchorId: selectedSegmentId,
+      groupIds: pairing.selectedSegmentIds,
+    }).length,
+    level: selection.level,
+    canSplit: canCut,
+    canMerge: !segmentMerge.merging,
+    canDelete: deleteNow !== undefined,
+    canTag: projectTags.enabled,
+    // Only what the strip's Approve allows: an untouched model reading on a
+    // box with no Ground truth, never a copy over corrected text.
+    canApprove:
+      transcriptionStripView({
+        selectedSegment: selectedSegment ?? null,
+        selectedTranscriptionLayer: pairing.selectedTranscriptionLayer,
+        approvedTextDraft: pairing.approvedTextDraft,
+      }).accept?.action === "approve",
+    handlers: {
+      merge: segmentEdits.mergeSelected,
+      split: () => pickDrawMode("cut"),
+      delete: () => deleteNow?.(),
+      // The structure tag picker in the panel beside the canvas; focusing it
+      // opens its list.
+      tag: () =>
+        window.document
+          .querySelector<HTMLInputElement>(
+            'input[role="combobox"][aria-label="Segment tag"]',
+          )
+          ?.focus(),
+      approve: () => void pairing.promoteSelectedSegmentToGroundTruth(),
+      editPoints: () => {
+        if (selectedSegmentId) selection.enterPointLevel(selectedSegmentId);
+      },
+      doneEditingPoints: selection.leavePointLevel,
+    },
   });
 
   function handleCanvasSettingsChange(next: typeof canvasSettings) {
@@ -492,8 +585,9 @@ export function PageEditorPlaceholderPage() {
     draftPointCount: draw.draftPolygon.length,
     selectedSegment,
     selectedSegmentNumber,
-    selectedVertexIndex,
+    pointLevel,
     selectedVertexCount: selection.selectedVertexIndices.length,
+    groupSize,
   });
 
   const preferredModelLayerId =
@@ -540,13 +634,20 @@ export function PageEditorPlaceholderPage() {
         drawingRegion={draw.drawMode === "region"}
         drawingPolygon={draw.drawMode === "polygon"}
         drawingCut={draw.drawMode === "cut"}
-        canCut={Boolean(selectedSegmentId) && groupSize === 0}
+        canCut={canCut}
         onCutDrawn={(points) => {
           draw.setDrawMode("none");
           segmentEdits.cutSelected(points);
         }}
         onBoxSelectSegments={selection.addSegmentsToGroup}
         onBoxSelectVertices={selection.selectVertices}
+        onMoveSegments={(ids, delta) =>
+          void layoutMutations.moveSegments(ids, delta)
+        }
+        onEnterPoints={selection.enterPointLevel}
+        onTransformed={({ scale }) => {
+          zoomLevelRef.current = scale;
+        }}
         selectedVertexIndices={selection.selectedVertexIndices}
         draftStart={draw.draftStart}
         draftPolygon={draw.draftPolygon}
@@ -558,19 +659,17 @@ export function PageEditorPlaceholderPage() {
         onSelectSegment={selection.selectSegment}
         selectedRegionId={selectedRegionId}
         onSelectRegion={selection.selectRegion}
-        segmentVertexEditEnabled={
-          draw.drawMode === "none" && Boolean(selectedSegmentId)
-        }
+        segmentVertexEditEnabled={draw.drawMode === "none" && pointLevel}
         onSelectTool={selection.clearSelection}
         onPickDrawMode={pickDrawMode}
+        onContextMenuAt={openContextMenu}
         canDelete={selection.hasSelection}
         onDeleteSelected={
           groupSize >= 2
             ? segmentEdits.deleteSelectedGroup
             : selection.deleteSelection
         }
-        selectedVertexIndex={selectedVertexIndex}
-        onSelectedVertexChange={selection.selectVertex}
+        onSelectedVerticesChange={selection.setVertexSelection}
         commitSignal={selection.vertexCommitSignal}
         onSegmentPointsChange={layoutMutations.updateSegmentPoints}
       />
@@ -597,6 +696,14 @@ export function PageEditorPlaceholderPage() {
         hint={canvasHint}
         processing={Boolean(runState.processingKind)}
       />
+      {contextMenu ? (
+        <PageEditorContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenuItems}
+          onClose={() => setContextMenu(null)}
+        />
+      ) : null}
     </>
   );
 
@@ -733,6 +840,7 @@ export function PageEditorPlaceholderPage() {
                       }}
                       scaleFontToMask={canvasSettings.transcriptFontFromMask}
                       onSplitLine={segmentEdits.splitAtCaret}
+                      onJoinWithPrevious={segmentEdits.joinWithPrevious}
                       draftResets={segmentEdits.draftResets}
                       onClose={() =>
                         handleCanvasSettingsChange({
@@ -786,6 +894,7 @@ export function PageEditorPlaceholderPage() {
             onSplitAtCaret={(lineId, offset, text) =>
               void segmentEdits.splitAtCaret(lineId, offset, text)
             }
+            onJoinWithPrevious={segmentEdits.joinWithPrevious}
             onDismiss={() => setStripDismissed(true)}
             lines={lines}
             selectedSegmentId={selectedSegmentId}
@@ -803,6 +912,12 @@ export function PageEditorPlaceholderPage() {
 
   // One tag vocabulary for the canvas, the region panel and both text boxes.
   return (
-    <TagsContext.Provider value={projectTags}>{shell}</TagsContext.Provider>
+    <TagsContext.Provider value={projectTags}>
+      {shell}
+      <PageEditorShortcutSheet
+        open={shortcutSheet.open}
+        onClose={() => shortcutSheet.setOpen(false)}
+      />
+    </TagsContext.Provider>
   );
 }

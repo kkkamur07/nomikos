@@ -87,8 +87,7 @@ function canvasProps(overrides: Partial<CanvasProps> = {}): CanvasProps {
     onPickDrawMode: noop,
     canDelete: false,
     onDeleteSelected: noop,
-    selectedVertexIndex: null,
-    onSelectedVertexChange: noop,
+    onSelectedVerticesChange: noop,
     commitSignal: 0,
     onDraftStart: noop,
     onRectangleDrawn: noop,
@@ -112,19 +111,19 @@ function EditorHarness({
   onCommit,
 }: {
   commitSignal: number;
-  selections: (number | null)[];
+  selections: number[][];
   onCommit: (points: LineResponse["points"]) => void;
 }) {
-  const [vertex, setVertex] = useState<number | null>(null);
+  const [vertices, setVertices] = useState<number[]>([]);
   return (
     <PageEditorCanvas
       {...canvasProps({
         selectedSegmentId: "S",
-        selectedVertexIndex: vertex,
+        selectedVertexIndices: vertices,
         commitSignal,
-        onSelectedVertexChange: (index) => {
-          selections.push(index);
-          setVertex(index);
+        onSelectedVerticesChange: (indices) => {
+          selections.push(indices);
+          setVertices(indices);
         },
         onSegmentPointsChange: (_segmentId, points) => onCommit(points),
       })}
@@ -147,7 +146,7 @@ describe("PageEditorCanvas vertex editing after Esc", () => {
   it.each([0, 1])(
     "completes a press on a vertex with commitSignal %i",
     (commitSignal) => {
-      const selections: (number | null)[] = [];
+      const selections: number[][] = [];
       render(
         <EditorHarness
           commitSignal={commitSignal}
@@ -161,13 +160,13 @@ describe("PageEditorCanvas vertex editing after Esc", () => {
       );
       fireEvent.pointerUp(window);
 
-      expect(selections).toEqual([1, 1]);
+      expect(selections).toEqual([[1], [1]]);
     },
   );
 
   it("drags a vertex once Esc has been pressed", () => {
     const commits: LineResponse["points"][] = [];
-    const selections: (number | null)[] = [];
+    const selections: number[][] = [];
     render(
       <EditorHarness
         commitSignal={1}
@@ -199,13 +198,13 @@ describe("PageEditorCanvas vertex editing after Esc", () => {
 
 describe("PageEditorCanvas vertex handles from the keyboard", () => {
   it("selects a vertex with Enter instead of removing it", () => {
-    const onSelectedVertexChange = vi.fn();
+    const onSelectedVerticesChange = vi.fn();
     const onSegmentPointsChange = vi.fn();
     render(
       <PageEditorCanvas
         {...canvasProps({
           selectedSegmentId: "S",
-          onSelectedVertexChange,
+          onSelectedVerticesChange,
           onSegmentPointsChange,
         })}
       />,
@@ -216,7 +215,7 @@ describe("PageEditorCanvas vertex handles from the keyboard", () => {
       { key: "Enter" },
     );
 
-    expect(onSelectedVertexChange).toHaveBeenCalledWith(2);
+    expect(onSelectedVerticesChange).toHaveBeenCalledWith([2]);
     expect(onSegmentPointsChange).not.toHaveBeenCalled();
   });
 });
@@ -241,7 +240,7 @@ describe("PageEditorCanvas re-render cost", () => {
           onSelectSegment={(id) => noop(id)}
           onSelectLine={(id) => noop(id)}
           onSegmentPointsChange={() => undefined}
-          onSelectedVertexChange={() => undefined}
+          onSelectedVerticesChange={() => undefined}
           onDraftStart={() => undefined}
         />,
       );

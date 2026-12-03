@@ -6,7 +6,7 @@
  * gone. Several of the sentences are constants, which is what made a repeat
  * silent.
  */
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "../ui/toast";
@@ -77,5 +77,29 @@ describe("PageEditorStatusAlerts", () => {
     expect(toast.success).toHaveBeenCalledTimes(2);
     expect(toast.success).toHaveBeenCalledWith("Manual geometry saved");
     expect(toast.success).toHaveBeenCalledWith("Saved to Ground truth");
+  });
+
+  it.each([
+    ["MacIntel", "Merged 3 lines · Undo ⌘Z", "Meta+Z"],
+    ["Win32", "Merged 3 lines · Undo Ctrl+Z", "Control+Z"],
+  ])("on %s the Undo offer reads %s", (platform, line, chord) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    const onUndo = vi.fn();
+    render(
+      <PageEditorStatusAlerts
+        {...IDLE}
+        undoOffer={{ text: "Merged 3 lines", onUndo }}
+      />,
+    );
+
+    // The pieces sit apart in a flex row; read with a space between each.
+    const pieces = Array.from(screen.getByRole("status").children, (child) =>
+      child.textContent?.trim(),
+    );
+    expect(pieces.join(" ")).toBe(line);
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo.getAttribute("aria-keyshortcuts")).toBe(chord);
+    undo.click();
+    expect(onUndo).toHaveBeenCalledTimes(1);
   });
 });

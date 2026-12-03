@@ -7,7 +7,13 @@ import {
 } from "../../../api/client";
 import type { JobCompletionEvent } from "../../../context/BackgroundJobsContext";
 import { invalidateAfter } from "../../../api/resources";
-import { cleanPolygonPoints } from "../canvasGeometry";
+import {
+  cleanPolygonPoints,
+  normalizeGeometryPoints,
+  withGeometryPoints,
+} from "../canvasGeometry";
+import type { SegmentMove } from "../editUndo";
+import { translatePoints } from "../segmentSelection";
 import { withServerOrders } from "../segmentNumbering";
 import {
   errorMessage,
@@ -61,6 +67,12 @@ type LayoutMutationsInput = {
   isLiveTag?: (tagId: string) => boolean;
 };
 
+type SavedMovePosition = {
+  geometry: SegmentMove["before"];
+  source: LineResponse["source"];
+  pending: number;
+};
+
 function samePoints(before: LinePoint[], after: LinePoint[]): boolean {
   return (
     before.length === after.length &&
@@ -95,6 +107,19 @@ export function useLayoutMutations({
 }: LayoutMutationsInput) {
   const linesRef = useRef(lines);
   linesRef.current = lines;
+  // The tail of the queued group moves; see moveSegments.
+  const moveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  // Per box with queued moves: the position the last saved move left and how
+  // many moves are still queued, the rollback when a failed move's re-read
+  // fails too. A box leaves the map once its queue drains.
+  const moveSavedRef = useRef(new Map<string, SavedMovePosition>());
+  // Per box: bumped when a queued move fails, so the moves queued behind it
+  // for that box are dropped rather than written over the rollback.
+  const moveEpochRef = useRef(new Map<string, number>());
+  // Boxes whose failed move is being re-read from the server. Until the box
+  // is restored, a new move would build on the failed position, so it is
+  // ignored.
+  const moveResyncRef = useRef(new Set<string>());
 
   /**
    * Called once per committed write, after the server has taken it.
@@ -300,6 +325,150 @@ export function useLayoutMutations({
     }
   }
 
+  /**
+   * Several segments moved by one offset, outline and baseline together, as
+   * a single undo step. One request per segment (there is no batch geometry
+   * route); a segment whose write fails is re-read and shows what the server
+   * holds, and only the ones the server took are recorded.
+   */
+  async function moveSegments(segmentIds: string[], delta: LinePoint) {
+    if (!projectId || !documentId || !partId) return;
+    if (delta[0] === 0 && delta[1] === 0) return;
+    if (segmentIds.some((id) => moveResyncRef.current.has(id))) return;
+    const chosen = new Set(segmentIds);
+    const moved = linesRef.current.filter((line) => chosen.has(line.id));
+    const moves: SegmentMove[] = moved.map((line) => ({
+      segmentId: line.id,
+      before: { points: line.points, baseline: line.baseline },
+      after: {
+        points: translatePoints(line.points, delta),
+        baseline: line.baseline
+          ? (withGeometryPoints(
+              line.baseline,
+              translatePoints(normalizeGeometryPoints(line.baseline), delta),
+            ) as LineResponse["baseline"])
+          : line.baseline,
+      },
+    }));
+    if (moves.length === 0) return;
+    // A box with nothing queued shows what the server holds, so that is its
+    // last saved position until one of these writes lands.
+    for (const line of moved) {
+      const saved = moveSavedRef.current.get(line.id);
+      if (saved) saved.pending += 1;
+      else
+        moveSavedRef.current.set(line.id, {
+          geometry: { points: line.points, baseline: line.baseline },
+          source: line.source,
+          pending: 1,
+        });
+    }
+    const epochs = new Map(
+      moves.map((move) => [
+        move.segmentId,
+        moveEpochRef.current.get(move.segmentId) ?? 0,
+      ]),
+    );
+    const afterById = new Map(moves.map((move) => [move.segmentId, move]));
+    applyLocalLines(
+      linesRef.current.map((line) => {
+        const move = afterById.get(line.id);
+        return move
+          ? { ...line, ...move.after, source: "manual" as const }
+          : line;
+      }),
+    );
+    // Shown at once, saved in press order: each move's writes and its history
+    // entry wait for the move before it, so a quick run of arrow presses can
+    // never leave the server (or the undo stack) at an older position.
+    const write = moveQueueRef.current.then(() =>
+      saveMove(projectId, documentId, partId, moves, epochs),
+    );
+    moveQueueRef.current = write.catch(() => undefined);
+    await write;
+  }
+
+  async function saveMove(
+    projectId: string,
+    documentId: string,
+    partId: string,
+    queued: SegmentMove[],
+    epochs: Map<string, number>,
+  ) {
+    // A box whose earlier queued move failed is already back at its saved
+    // position; this move was built on the failed one, so it is dropped.
+    const moves = queued.filter(
+      (move) =>
+        (moveEpochRef.current.get(move.segmentId) ?? 0) ===
+        epochs.get(move.segmentId),
+    );
+    const results = await Promise.allSettled(
+      moves.map((move) =>
+        api.patchPartLine(projectId, documentId, partId, move.segmentId, {
+          points: move.after.points,
+          ...(move.after.baseline ? { baseline: move.after.baseline } : {}),
+        }),
+      ),
+    );
+    const failed = new Set<string>();
+    let firstError: unknown = null;
+    results.forEach((result, index) => {
+      const { segmentId, after } = moves[index];
+      const saved = moveSavedRef.current.get(segmentId);
+      if (result.status === "rejected") {
+        failed.add(segmentId);
+        firstError ??= result.reason;
+        moveEpochRef.current.set(
+          segmentId,
+          (moveEpochRef.current.get(segmentId) ?? 0) + 1,
+        );
+      } else if (saved) {
+        saved.geometry = after;
+        saved.source = "manual";
+      }
+    });
+    if (failed.size > 0) {
+      // Another write (a vertex save, say) may have landed while this move
+      // was pending, so the failed boxes show what the server now holds.
+      // Without that read, the last position a move saved is the best guess.
+      for (const segmentId of failed) moveResyncRef.current.add(segmentId);
+      let serverLines: Map<string, LineResponse> | null = null;
+      try {
+        const fresh = await api.listPartLines(projectId, documentId, partId);
+        serverLines = new Map(fresh.map((line) => [line.id, line]));
+      } catch {
+        serverLines = null;
+      }
+      applyLocalLines(
+        linesRef.current.map((line) => {
+          if (!failed.has(line.id)) return line;
+          const server = serverLines?.get(line.id);
+          if (server) {
+            const { points, baseline, source } = server;
+            return { ...line, points, baseline, source };
+          }
+          const saved = moveSavedRef.current.get(line.id);
+          return saved
+            ? { ...line, ...saved.geometry, source: saved.source }
+            : line;
+        }),
+      );
+      for (const segmentId of failed) moveResyncRef.current.delete(segmentId);
+      setLineError(layoutMutationMessage(firstError));
+    } else if (moves.length > 0) {
+      setLineError(null);
+    }
+    for (const move of queued) {
+      const saved = moveSavedRef.current.get(move.segmentId);
+      if (saved && --saved.pending === 0)
+        moveSavedRef.current.delete(move.segmentId);
+    }
+    const saved = moves.filter((move) => !failed.has(move.segmentId));
+    if (saved.length === 0) return;
+    recordEdit({ kind: "move", moves: saved });
+    notePartContentChanged();
+  }
+
   async function deleteSelectedSegment() {
     if (!projectId || !documentId || !partId || !selectedSegmentId) return;
     if (
@@ -332,6 +501,9 @@ export function useLayoutMutations({
 
   async function replayEdit(direction: "undo" | "redo") {
     if (!projectId || !documentId || !partId) return;
+    // A move still saving has not reached the stack yet: undo it, not the
+    // edit before it.
+    await moveQueueRef.current;
     let edit: Awaited<ReturnType<typeof undo.replay>>;
     try {
       edit = await undo.replay(direction);
@@ -346,7 +518,9 @@ export function useLayoutMutations({
     notePartContentChanged();
     setLineError(null);
     if (isRegionEdit(edit)) return;
-    if (edit.kind !== "points") await syncServerOrders();
+    if (edit.kind !== "points" && edit.kind !== "move") {
+      await syncServerOrders();
+    }
     await refreshPairing(projectId, documentId, partId);
   }
 
@@ -365,6 +539,7 @@ export function useLayoutMutations({
     resetSelectedLine: baseline.resetSelectedLine,
     replaceWithManualLine,
     updateSegmentPoints,
+    moveSegments,
     deleteSelectedSegment,
     undoEdit: () => replayEdit("undo"),
     redoEdit: () => replayEdit("redo"),
