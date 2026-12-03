@@ -477,10 +477,13 @@ export function PageEditorPlaceholderPage() {
   const canCut = Boolean(selectedSegmentId) && groupSize === 0;
 
   /**
-   * Right-click: a box outside the selection becomes the selection first (at
+   * Right-click: an armed draw tool is put down, then a box outside the selection becomes the selection first (at
    * page level); a selected box, empty space or point level keeps it.
    */
   function openContextMenu(x: number, y: number, lineId: string | null) {
+    // An armed tool goes back to Select first, as V does; a half-drawn
+    // polygon goes with it.
+    if (draw.drawMode !== "none") resetTools();
     if (lineId && !pointLevel) {
       const selected = selectedSegmentIdsOf({
         anchorId: selectedSegmentId,
