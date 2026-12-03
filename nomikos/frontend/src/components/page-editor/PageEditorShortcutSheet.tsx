@@ -32,13 +32,14 @@ export function PageEditorShortcutSheet({
     const panel = panelRef.current;
     if (panel) (getFocusableElements(panel)[0] ?? panel).focus();
 
-    // Esc and Tab only: the "?" toggle belongs to useShortcutSheet.
+    // Captured on the window, ahead of every editor listener: while the sheet
+    // is open no editor key reaches the page. Esc closes, Tab stays inside,
+    // and "?" passes on to useShortcutSheet, which closes it.
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "?") return;
+      event.stopImmediatePropagation();
       if (event.key === "Escape") {
-        // Closing the sheet is all this Esc does: the editor's own window
-        // listener must not also clear the selection.
         event.preventDefault();
-        event.stopPropagation();
         closeRef.current();
         return;
       }
@@ -61,9 +62,9 @@ export function PageEditorShortcutSheet({
         first.focus();
       }
     }
-    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
-      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       if (previousFocus?.isConnected) previousFocus.focus();
     };
   }, [open]);

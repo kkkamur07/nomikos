@@ -68,6 +68,60 @@ describe("PageEditorPlaceholderPage shortcut sheet and context menu", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("keeps editor keys from the page while the sheet is open", async () => {
+    // Delete asks first; say yes, so only the sheet can stop it.
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderPageEditor();
+    await screen.findByRole("button", { name: /^Segment 1(,|$)/ });
+    fireEvent.click(segmentButton(1));
+    const box = () =>
+      screen.getByRole("button", { name: "Rectangle segment (B)" });
+
+    fireEvent.keyDown(window, { key: "?", shiftKey: true });
+    await screen.findByRole("dialog");
+    const inSheet = document.activeElement ?? document.body;
+    fireEvent.keyDown(inSheet, { key: "Delete" });
+    await flushPageEditorEffects();
+    fireEvent.keyDown(inSheet, { key: "b" });
+    await flushPageEditorEffects();
+    expect(mockedApi.deletePartLine).not.toHaveBeenCalled();
+    expect(mockedApi.deletePartLines).not.toHaveBeenCalled();
+    expect(box().getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.keyDown(window, { key: "b" });
+    await waitFor(() =>
+      expect(box().getAttribute("aria-pressed")).toBe("true"),
+    );
+  });
+
+  it("puts an armed tool down before opening the menu", async () => {
+    renderPageEditor();
+    await screen.findByRole("button", { name: /^Segment 1(,|$)/ });
+    fireEvent.keyDown(window, { key: "b" });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "Rectangle segment (B)" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+
+    fireEvent.contextMenu(segmentButton(1), { clientX: 40, clientY: 40 });
+
+    expect(
+      await screen.findByRole("menu", { name: "Segment actions" }),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("button", { name: "Select (V)" })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
   it("selects an unselected box on right-click and opens the menu there", async () => {
     renderPageEditor();
     await screen.findByRole("button", { name: /^Segment 1(,|$)/ });
