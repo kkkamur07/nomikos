@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from shapely.geometry import Polygon
 
+from backend.annotation.application import line_shapes
 from backend.annotation.application.line_shapes import (
     MAX_RING_POINTS,
+    SLIT_WIDTH_PX,
     CutError,
     offset_cut_x,
     piece_baseline,
@@ -16,6 +21,7 @@ from backend.annotation.application.line_shapes import (
     split_by_line,
     union_polygon_group,
 )
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring
 
 
 def _rect(x0: float, x1: float, y0: float, y1: float) -> list[list[float]]:
@@ -83,6 +89,127 @@ class TestUnion:
 
         assert 4 <= len(ring) <= MAX_RING_POINTS
         _shape(ring)
+
+
+#: Real neighbour-line pairs from the 2026-12-03 point-density study pages.
+PAIRS = json.loads((Path(__file__).parent / "fixtures" / "union_pairs.json").read_text())
+
+
+def _deepest_crack(ring: list[list[float]], pieces: list[list[list[float]]]) -> float:
+    """Length of the longest inlet narrower than ``SLIT_WIDTH_PX`` that runs between two pieces.
+
+    Hairlines a hundredth of a pixel wide, which the buffer round trip leaves along
+    any long edge, are opened away first; they are not cracks.
+    """
+    shape, radius = Polygon(ring), SLIT_WIDTH_PX / 2
+    closed = shape.buffer(radius, join_style="mitre").buffer(-radius, join_style="mitre")
+    gaps = closed.difference(shape).buffer(-0.1).buffer(0.1)
+    near = [Polygon(piece).buffer(1.0) for piece in pieces]
+    depth = 0.0
+    for part in getattr(gaps, "geoms", [gaps]):
+        if part.is_empty or sum(part.intersects(piece) for piece in near) < 2:
+            continue
+        x0, y0, x1, y1 = part.bounds
+        depth = max(depth, x1 - x0, y1 - y0)
+    return depth
+
+
+def _without_slit_fill(monkeypatch: pytest.MonkeyPatch, pieces: list) -> list[list[float]]:
+    with monkeypatch.context() as patch:
+        patch.setattr(line_shapes, "_fill_slits", lambda merged, polygons, grid=None: merged)
+        return union_polygon_group(pieces)
+
+
+class TestSlits:
+    """Two nearly touching lines used to leave a 1 to 2 px crack deep into their union."""
+
+    def test_a_one_pixel_slit_between_two_pieces_is_filled(self) -> None:
+        upper = _rect(0, 100, 0, 10)
+        lower = [[0, 11], [90, 11], [90, 10], [100, 10], [100, 20], [0, 20]]
+
+        ring = union_polygon_group([upper, lower])
+
+        assert _shape(ring).area == 2000
+        assert sorted(map(tuple, ring)) == [(0, 0), (0, 20), (100, 0), (100, 20)]
+
+    def test_a_gap_wider_than_the_slit_width_is_left_open(self) -> None:
+        upper = _rect(0, 100, 0, 10)
+        lower = [[0, 14], [90, 14], [90, 10], [100, 10], [100, 20], [0, 20]]
+
+        ring = union_polygon_group([upper, lower])
+
+        assert _shape(ring).area == 2000 - 90 * 4
+
+    def test_a_notch_in_one_piece_is_not_a_slit(self) -> None:
+        notched = [[0, 0], [40, 0], [40, 8], [41, 8], [41, 0], [100, 0], [100, 10], [0, 10]]
+
+        ring = union_polygon_group([notched, _rect(0, 100, 10, 20)])
+
+        assert _shape(ring).area == 2000 - 8
+
+    @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_real_nearly_touching_lines_merge_without_a_crack(
+        self, pair: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pieces = pair["pieces"]
+        before = _without_slit_fill(monkeypatch, pieces)
+
+        ring = union_polygon_group(pieces)
+
+        shape = _shape(ring)
+        assert _deepest_crack(before, pieces) >= 10, (
+            "the fixture pair should crack without the fill"
+        )
+        assert _deepest_crack(ring, pieces) <= 5
+        assert all(shape.buffer(0.6).covers(Polygon(piece)) for piece in pieces)
+        # Only the inlets were filled, and any bay they sealed: nothing grows past
+        # the outer outline of the old union's close.
+        radius = SLIT_WIDTH_PX / 2
+        closed = (
+            Polygon(before).buffer(radius, join_style="mitre").buffer(-radius, join_style="mitre")
+        )
+        assert Polygon(closed.exterior).buffer(1.0).covers(shape)
+
+    @pytest.mark.parametrize("pair", PAIRS["apart"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_real_lines_further_apart_than_a_slit_merge_as_before(
+        self, pair: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pieces = pair["pieces"]
+
+        assert union_polygon_group(pieces) == _without_slit_fill(monkeypatch, pieces)
+
+    @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_a_real_line_split_and_rejoined_is_unchanged_by_the_fill(
+        self, pair: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        line = pair["pieces"][0]
+        xs = [point[0] for point in line]
+        halves = list(split_at_x(line, (min(xs) + max(xs)) / 2, rtl=False))
+
+        rejoined = union_polygon_group(halves)
+
+        assert rejoined == _without_slit_fill(monkeypatch, halves)
+        original = Polygon(line)
+        assert _shape(rejoined).symmetric_difference(original).area / original.area < 0.03
+
+
+class TestTidy:
+    """Merge and split outputs go through ``tidy_ring`` at 0.5 px."""
+
+    @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_union_and_split_outputs_are_tidy(self, pair: dict) -> None:
+        line = pair["pieces"][0]
+        xs = [point[0] for point in line]
+        left, right = split_at_x(line, (min(xs) + max(xs)) / 2, rtl=False)
+        union = union_polygon_group(pair["pieces"])
+
+        for ring in (left, right, union):
+            assert tidy_ring(ring) == ring
+
+    def test_collinear_run_left_by_a_cut_goes(self) -> None:
+        slanted = [[0, 0], [50, 0.3], [100, 0], [100, 20], [0, 20]]
+
+        assert union_polygon_group([slanted]) == [[0, 0], [100, 0], [100, 20], [0, 20]]
 
 
 class TestSimplify:

@@ -297,3 +297,23 @@ def test_commit_false_leaves_the_transaction_to_the_caller() -> None:
     # The run record, then deletes and new blocks, are flushed so the inserts that
     # follow see them.
     assert session.flushes == 3
+
+
+def test_ingest_tidies_points_and_mask_and_keeps_a_tidy_ring_as_is() -> None:
+    """Results from an inference server older than the serving-side tidy are tidied here."""
+    cluttered = [[0.0, 0.0], [50.0, 0.0], [50.0, 0.0], [100.0, 0.3], [100.0, 20.0], [0.0, 20.0]]
+    tidy = _box(0, 40, 100, 60)
+    session = _Session(_part([]))
+    segment = CanonicalSegmentResult(
+        lines=[_canonical_line("cluttered", cluttered), _canonical_line("tidy", tidy, order=1)]
+    )
+
+    SegmentMergeService().apply_sync(
+        session, part_id=uuid.uuid4(), canonical_segment=segment, job_id=uuid.uuid4()
+    )
+
+    first, second = _added_lines(session)
+    assert first.points == [[0.0, 0.0], [100.0, 0.3], [100.0, 20.0], [0.0, 20.0]]
+    assert first.mask == {"points": first.points}
+    assert second.points == tidy
+    assert second.mask == {"points": tidy}

@@ -9,6 +9,23 @@ import numpy as np
 
 MIN_VERTEX_SPACING_PX = 3.0
 
+#: Douglas-Peucker budget of ``tidy_ring``: the most a removed vertex may sit
+#: off the outline that replaces it. At 0.5 px no recognition crop box moves on
+#: the study pages (docs/inference/point-density-study-2026-12-03).
+TIDY_TOLERANCE_PX = 0.5
+
+#: ppocr serving's budget. Its traced outlines carry one-pixel steps that 0.5 px
+#: keeps; 1 px removes them at the measured cost of a crop box moving on about
+#: 2% of lines (13 of 572 on the study pages).
+PPOCR_TIDY_TOLERANCE_PX = 1.0
+
+#: Passes of Douglas-Peucker before ``tidy_ring`` stops looking for a fixed point.
+_TIDY_PASSES = 8
+
+#: pyclipper works on integers; coordinates are scaled by this before the
+#: simplicity check, so a tenth of a pixel is still resolved exactly.
+_CLIPPER_SCALE = 1000
+
 
 def distance(a: list[float], b: list[float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
@@ -62,6 +79,110 @@ def approx_polygon(points: list[list[float]], *, epsilon: float) -> list[list[fl
     if simplified is None or len(simplified) < 3:
         return points
     return [[float(x), float(y)] for x, y in simplified.reshape(-1, 2)]
+
+
+def _signed_area(ring: list[tuple[float, float]]) -> float:
+    total = 0.0
+    for index, (x0, y0) in enumerate(ring):
+        x1, y1 = ring[(index + 1) % len(ring)]
+        total += x0 * y1 - x1 * y0
+    return total / 2
+
+
+def _is_simple_like(ring: list[tuple[float, float]], area: float) -> bool:
+    """One simple piece with the same signed area: no self-intersection, no pinch.
+
+    ``pyclipper.SimplifyPolygon`` splits a ring at every crossing and every
+    touching vertex, so a valid ring comes back as one piece of the same area.
+    """
+    import pyclipper
+
+    scaled = [(round(x * _CLIPPER_SCALE), round(y * _CLIPPER_SCALE)) for x, y in ring]
+    try:
+        pieces = pyclipper.SimplifyPolygon(scaled, pyclipper.PFT_NONZERO)
+    except pyclipper.ClipperException:
+        return False
+    if len(pieces) != 1:
+        return False
+    piece_area = abs(pyclipper.Area(pieces[0])) / _CLIPPER_SCALE**2
+    return abs(piece_area - abs(area)) <= max(1e-6 * abs(area), 0.01)
+
+
+def _dp_pass(ring: list[tuple[float, float]], tolerance_px: float) -> list[tuple[float, float]]:
+    """One closed ``cv2.approxPolyDP`` pass, mapped back onto the input vertices."""
+    import cv2
+
+    contour = np.array(ring, dtype=np.float32).reshape(-1, 1, 2)
+    kept = cv2.approxPolyDP(contour, tolerance_px, closed=True)
+    if kept is None:
+        return ring
+    # approxPolyDP hands back float32 copies; look each one up so the result is
+    # made of the caller's own coordinates and never a rounded neighbour.
+    by_key = {}
+    for point in ring:
+        by_key.setdefault(tuple(np.float32(point).tolist()), point)
+    out = [by_key.get(tuple(point)) for point in kept.reshape(-1, 2).tolist()]
+    if any(point is None for point in out):
+        return ring
+    return out
+
+
+def tidy_ring(
+    points: list[list[float]], *, tolerance_px: float = TIDY_TOLERANCE_PX
+) -> list[list[float]]:
+    """Drop vertices that change the outline by less than ``tolerance_px``.
+
+    Removes exact repeats and a closing point, then runs closed Douglas-Peucker
+    (``cv2.approxPolyDP``) at ``tolerance_px`` until it removes nothing more.
+    The result is kept only when it has at least 4 points and is still one simple
+    ring with the same signed area as the input; otherwise the input comes back
+    unchanged, as given. Never adds or moves a vertex, and
+    ``tidy_ring(tidy_ring(x)) == tidy_ring(x)``.
+
+    Douglas-Peucker at a smaller tolerance keeps every vertex a larger one keeps,
+    so tidying at 0.5 px a ring that was tidied at 1 px changes nothing.
+    """
+    if len(points) < 4:
+        return points
+    ring: list[tuple[float, float]] = []
+    for point in points:
+        vertex = (float(point[0]), float(point[1]))
+        if not ring or vertex != ring[-1]:
+            ring.append(vertex)
+    while len(ring) > 1 and ring[0] == ring[-1]:
+        ring.pop()
+    if len(ring) < 4:
+        return points
+    area = _signed_area(ring)
+    if area == 0:
+        return points
+
+    current = ring
+    for _ in range(_TIDY_PASSES):
+        candidate = _dp_pass(current, tolerance_px)
+        if len(candidate) == len(current):
+            break
+        if len(candidate) < 4:
+            break
+        candidate_area = _signed_area(candidate)
+        if candidate_area * area <= 0 or not _is_simple_like(candidate, candidate_area):
+            break
+        current = candidate
+    if len(current) == len(points):
+        return points
+    return [[x, y] for x, y in current]
+
+
+def tidy_ring_capped(
+    points: list[list[float]],
+    max_points: int,
+    *,
+    tolerance_px: float = TIDY_TOLERANCE_PX,
+) -> list[list[float]]:
+    """``tidy_ring``, then ``clamp_polygon_vertices`` if the ring is still over the cap."""
+    return clamp_polygon_vertices(
+        tidy_ring(points, tolerance_px=tolerance_px), max_points=max_points
+    )
 
 
 def clamp_polygon_vertices(

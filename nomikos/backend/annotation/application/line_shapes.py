@@ -7,8 +7,9 @@ the platform image for the segment merge. The segment-health helpers stay for
 the narrow fixes they were written for.
 
 Every output is a single simple ring in the ``[[x, y], ...]`` form the ``lines``
-table stores, without the closing point, and with only duplicate and exactly
-collinear points removed, so the outline keeps every real corner it had.
+table stores, without the closing point, with duplicate and exactly collinear
+points removed and then ``tidy_ring`` at 0.5 px, so the outline keeps every
+corner that moves it by more than half a pixel.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import math
 import unicodedata
 
-from shapely import make_valid
+from shapely import make_valid, set_precision
 from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import split as shapely_split
@@ -25,6 +26,7 @@ from shapely.ops import unary_union
 from backend.annotation.application.line_geometry import default_baseline_from_polygon
 from backend.annotation.application.segment_health.geometry import clip_baseline, clip_half
 from backend.core.exceptions import ValidationError
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring
 
 Points = list[list[float]]
 
@@ -35,6 +37,28 @@ MIN_PIECE_AREA_RATIO = 0.005
 #: Mirrors ``MAX_LINE_GEOMETRY_POINTS`` in the document schemas, the most points
 #: a line may carry through any write route.
 MAX_RING_POINTS = 256
+
+#: A slit narrower than this between two merged pieces is filled. Two nearly
+#: touching lines leave cracks 1 to 2 px wide and up to about 375 px deep in
+#: their union (81 of 360 neighbour merges have one 10 px deep or more in the
+#: 2026-12-03 point-density study); 3 px fills them with a pixel to spare for
+#: rounding, while 4 and 6 px would fill about 2 and 4 times as much of the
+#: space between lines with them.
+SLIT_WIDTH_PX = 3.0
+
+#: Inlets smaller than this, or too thin to survive shrinking by
+#: ``_MIN_SLIT_HALF_WIDTH_PX``, are the buffer round trip's own noise along a
+#: long edge (hairlines a hundredth of a pixel wide), not cracks.
+_MIN_SLIT_AREA_PX2 = 0.05
+_MIN_SLIT_HALF_WIDTH_PX = 0.1
+
+#: An inlet this close to a piece counts as touching it: one step of the
+#: whole-pixel grid a filled outline is snapped to.
+_SLIT_TOUCH_PX = 1.0
+
+#: Fill passes before giving up; a later pass only mops up an inlet that the
+#: previous fill's new wall left behind.
+_SLIT_PASSES = 3
 
 #: How many times the gap-closing distance is widened before giving up on a
 #: morphological close and falling back to the convex hull.
@@ -94,7 +118,7 @@ def _ring_from(polygon: Polygon, integral: bool) -> Points:
         # Rounding to whole pixels folded a narrow spot onto itself. A tenth of a
         # pixel is what every other geometry path stores, so fall back to that.
         ring = simplify_ring([_round_point(x, y, False) for x, y in coords])
-    return _at_least_four(ring)
+    return _at_least_four(tidy_ring(ring))
 
 
 def _within_point_cap(polygon: Polygon) -> Polygon:
@@ -179,8 +203,45 @@ def _close_gaps(union: BaseGeometry) -> Polygon:
     return hull if isinstance(hull, Polygon) else Polygon()
 
 
+def _fill_slits(merged: Polygon, pieces: list[Polygon], *, grid: float | None = None) -> Polygon:
+    """``merged`` with the cracks between its pieces filled, and nothing else.
+
+    A morphological close at ``SLIT_WIDTH_PX`` finds every inlet narrower than
+    that; only the inlets that run between two different pieces are filled. A
+    notch in one piece's own outline touches only that piece and is left as
+    drawn, and pieces that share an edge cleanly have no inlet between them, so
+    their union comes back unchanged. A crack whose mouth closes seals off any
+    wider bay behind it too: an outline that pinches through a 1 px gap into a
+    bay and back out is the same defect as the crack itself.
+
+    With ``grid`` the filled outline is snapped to that precision (the one the
+    ring is stored at), for the rare fill whose mitred corners rounding would
+    otherwise fold. Snapping can leave a filled wall a fraction of a pixel off
+    the piece it was cut from, so a piece within ``_SLIT_TOUCH_PX`` counts as
+    touching, and the fill repeats until it finds nothing more.
+    """
+    radius = SLIT_WIDTH_PX / 2
+    for _ in range(_SLIT_PASSES):
+        closed = merged.buffer(radius, join_style="mitre").buffer(-radius, join_style="mitre")
+        slits = [
+            inlet
+            for inlet in _polygonal(closed.difference(merged))
+            if inlet.area > _MIN_SLIT_AREA_PX2
+            and not inlet.buffer(-_MIN_SLIT_HALF_WIDTH_PX).is_empty
+            and sum(inlet.distance(piece) <= _SLIT_TOUCH_PX for piece in pieces) >= 2
+        ]
+        if not slits:
+            break
+        joined = unary_union([merged, *slits])
+        filled = _polygonal(set_precision(joined, grid) if grid else joined)
+        if not filled:
+            break
+        merged = Polygon(max(filled, key=lambda part: part.area).exterior)
+    return merged
+
+
 def union_polygon_group(pieces: list[Points]) -> Points:
-    """One simple outline covering every piece, with gaps bridged and holes dropped."""
+    """One simple outline covering every piece, with gaps and slits bridged and holes dropped."""
     integral = _all_integral(pieces)
     polygons = [polygon for piece in pieces for polygon in _valid_polygon(piece)]
     if not polygons:
@@ -190,7 +251,17 @@ def union_polygon_group(pieces: list[Points]) -> Points:
     merged = parts[0] if len(parts) == 1 else _close_gaps(union)
     if merged.is_empty:
         return [list(point) for piece in pieces for point in piece]
-    return _ring_from(Polygon(merged.exterior), integral)
+    merged = Polygon(merged.exterior)
+    filled = _fill_slits(merged, polygons)
+    ring = _ring_from(filled, integral)
+    if filled is not merged and not Polygon(ring).is_valid:
+        # The fill's mitred corners did not survive rounding: fill again on the
+        # storage grid, and failing that keep the crack rather than store a ring
+        # that crosses itself.
+        ring = _ring_from(_fill_slits(merged, polygons, grid=1.0 if integral else 0.1), integral)
+        if not Polygon(ring).is_valid:
+            ring = _ring_from(merged, integral)
+    return ring
 
 
 # -- split -------------------------------------------------------------------
@@ -300,6 +371,7 @@ def piece_baseline(original: Points, piece: Points) -> Points:
 
 __all__ = [
     "MIN_PIECE_AREA_RATIO",
+    "SLIT_WIDTH_PX",
     "CutError",
     "offset_cut_x",
     "piece_baseline",
