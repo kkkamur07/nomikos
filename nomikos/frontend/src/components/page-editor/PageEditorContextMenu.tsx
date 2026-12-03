@@ -37,16 +37,25 @@ type PageEditorMenuHandlers = {
   doneEditingPoints: () => void;
 };
 
-/** The segment actions, enabled by what is selected and which level is open. */
+/**
+ * The segment actions, enabled by what is selected and which level is open.
+ * Split arms the Cut tool on the box; it does not cut at the pointer. Tag and
+ * Approve act on one box, and only while the page can (``canTag``,
+ * ``canApprove``). ``canDelete`` defaults to "anything selected".
+ */
 export function pageEditorMenuItems(args: {
   selectionCount: number;
   level: "page" | "points";
   canSplit: boolean;
   canMerge: boolean;
+  canDelete?: boolean;
+  canTag?: boolean;
+  canApprove?: boolean;
   handlers: PageEditorMenuHandlers;
 }): ContextMenuItem[] {
   const { selectionCount, level, canSplit, canMerge, handlers } = args;
-  const any = selectionCount >= 1;
+  const one = selectionCount === 1;
+  const canDelete = args.canDelete ?? selectionCount >= 1;
   const items: ContextMenuItem[] = [
     {
       id: "merge",
@@ -57,30 +66,30 @@ export function pageEditorMenuItems(args: {
     },
     {
       id: "split",
-      label: "Split here",
+      label: "Split",
       shortcutId: "tool-cut",
-      disabled: !(selectionCount === 1 && canSplit),
+      disabled: !(one && canSplit),
       onSelect: handlers.split,
     },
     {
       id: "delete",
       label: "Delete",
       shortcutId: "delete",
-      disabled: !any,
+      disabled: !canDelete,
       onSelect: handlers.delete,
     },
+    // No chord: Cmd/Ctrl+K tags a text span, not the box.
     {
       id: "tag",
       label: "Tag…",
-      shortcutId: "tag",
-      disabled: !any,
+      disabled: !(one && (args.canTag ?? true)),
       onSelect: handlers.tag,
     },
     {
       id: "approve",
       label: "Approve",
       shortcutId: "approve-next",
-      disabled: !any,
+      disabled: !(one && (args.canApprove ?? true)),
       onSelect: handlers.approve,
     },
     { id: "separator-points", separator: true },

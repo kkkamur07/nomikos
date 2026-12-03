@@ -167,7 +167,7 @@ export function PageEditorCanvasIsland({
         {...rove(0)}
         className={toolClass(tool === "none")}
         aria-pressed={tool === "none"}
-        {...hintProps("tool-select", isMac, "Select and pan")}
+        {...hintProps("tool-select", isMac, "Select")}
         onClick={onSelectTool}
       >
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

@@ -16,7 +16,18 @@ import {
   confirmLeaveWithUnsavedRows,
   PageEditorTranscriptEditor,
 } from "../components/page-editor/PageEditorTranscriptEditor";
-import { prunedGroup } from "../components/page-editor/segmentSelection";
+import {
+  prunedGroup,
+  selectedSegmentIdsOf,
+} from "../components/page-editor/segmentSelection";
+import {
+  PageEditorContextMenu,
+  pageEditorMenuItems,
+} from "../components/page-editor/PageEditorContextMenu";
+import {
+  PageEditorShortcutSheet,
+  useShortcutSheet,
+} from "../components/page-editor/PageEditorShortcutSheet";
 import { PageEditorPageRailSlot } from "../components/page-editor/PageEditorPageRailSlot";
 import { PageEditorTranscriptionStrip } from "../components/page-editor/PageEditorTranscriptionStrip";
 import { PageEditorShell } from "../components/page-editor/PageEditorShell";
@@ -49,7 +60,10 @@ import {
 } from "../components/page-editor/hooks";
 import { useEditorDrawState } from "../components/page-editor/hooks/useEditorDrawState";
 import { useEditorSelection } from "../components/page-editor/hooks/useEditorSelection";
-import { useEditorShortcuts } from "../components/page-editor/hooks/useEditorShortcuts";
+import {
+  deleteHandler,
+  useEditorShortcuts,
+} from "../components/page-editor/hooks/useEditorShortcuts";
 import { useLineTag } from "../components/page-editor/hooks/useLineTag";
 import {
   layoutWithoutTag,
@@ -120,6 +134,12 @@ export function PageEditorPlaceholderPage() {
     null,
   );
   const [hoveredSegmentId, setHoveredSegmentId] = useState<string | null>(null);
+  const shortcutSheet = useShortcutSheet();
+  // The right-click menu, at the pointer in viewport pixels.
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   const [focusRequest, setFocusRequest] = useState<{
     segmentId: string;
     nonce: number;
@@ -419,7 +439,7 @@ export function PageEditorPlaceholderPage() {
   const completeDraftPolygon = () =>
     draw.completeDraftPolygon(replaceWithManualLine);
 
-  useEditorShortcuts({
+  const shortcutInput = {
     selectedSegmentId,
     selectedLineId,
     pointLevel,
@@ -449,6 +469,59 @@ export function PageEditorPlaceholderPage() {
     onCompletePolygon: completeDraftPolygon,
     onPreviousPage: pageTurns.turnBack,
     onNextPage: pageTurns.turnForward,
+  };
+  useEditorShortcuts(shortcutInput);
+  // The menu's Delete is the Delete key's: the group, the picked points, or
+  // the one box, whichever the key would take now.
+  const deleteNow = deleteHandler(shortcutInput);
+  const canCut = Boolean(selectedSegmentId) && groupSize === 0;
+
+  /**
+   * Right-click: a box outside the selection becomes the selection first (at
+   * page level); a selected box, empty space or point level keeps it.
+   */
+  function openContextMenu(x: number, y: number, lineId: string | null) {
+    if (lineId && !pointLevel) {
+      const selected = selectedSegmentIdsOf({
+        anchorId: selectedSegmentId,
+        groupIds: pairing.selectedSegmentIds,
+      });
+      if (!selected.includes(lineId)) selection.selectSegment(lineId);
+    }
+    setContextMenu({ x, y });
+  }
+
+  // Reads the selection as rendered, so a box selected by the right-click
+  // counts once the page re-renders with the menu open.
+  const contextMenuItems = pageEditorMenuItems({
+    selectionCount: selectedSegmentIdsOf({
+      anchorId: selectedSegmentId,
+      groupIds: pairing.selectedSegmentIds,
+    }).length,
+    level: selection.level,
+    canSplit: canCut,
+    canMerge: !segmentMerge.merging,
+    canDelete: deleteNow !== undefined,
+    canTag: projectTags.enabled,
+    canApprove: Boolean(selectedSegment),
+    handlers: {
+      merge: segmentEdits.mergeSelected,
+      split: () => pickDrawMode("cut"),
+      delete: () => deleteNow?.(),
+      // The structure tag picker in the panel beside the canvas; focusing it
+      // opens its list.
+      tag: () =>
+        window.document
+          .querySelector<HTMLInputElement>(
+            'input[role="combobox"][aria-label="Segment tag"]',
+          )
+          ?.focus(),
+      approve: () => void pairing.promoteSelectedSegmentToGroundTruth(),
+      editPoints: () => {
+        if (selectedSegmentId) selection.enterPointLevel(selectedSegmentId);
+      },
+      doneEditingPoints: selection.leavePointLevel,
+    },
   });
 
   function handleCanvasSettingsChange(next: typeof canvasSettings) {
@@ -550,7 +623,7 @@ export function PageEditorPlaceholderPage() {
         drawingRegion={draw.drawMode === "region"}
         drawingPolygon={draw.drawMode === "polygon"}
         drawingCut={draw.drawMode === "cut"}
-        canCut={Boolean(selectedSegmentId) && groupSize === 0}
+        canCut={canCut}
         onCutDrawn={(points) => {
           draw.setDrawMode("none");
           segmentEdits.cutSelected(points);
@@ -578,6 +651,7 @@ export function PageEditorPlaceholderPage() {
         segmentVertexEditEnabled={draw.drawMode === "none" && pointLevel}
         onSelectTool={selection.clearSelection}
         onPickDrawMode={pickDrawMode}
+        onContextMenuAt={openContextMenu}
         canDelete={selection.hasSelection}
         onDeleteSelected={
           groupSize >= 2
@@ -611,6 +685,14 @@ export function PageEditorPlaceholderPage() {
         hint={canvasHint}
         processing={Boolean(runState.processingKind)}
       />
+      {contextMenu ? (
+        <PageEditorContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          items={contextMenuItems}
+          onClose={() => setContextMenu(null)}
+        />
+      ) : null}
     </>
   );
 
@@ -819,6 +901,12 @@ export function PageEditorPlaceholderPage() {
 
   // One tag vocabulary for the canvas, the region panel and both text boxes.
   return (
-    <TagsContext.Provider value={projectTags}>{shell}</TagsContext.Provider>
+    <TagsContext.Provider value={projectTags}>
+      {shell}
+      <PageEditorShortcutSheet
+        open={shortcutSheet.open}
+        onClose={() => shortcutSheet.setOpen(false)}
+      />
+    </TagsContext.Provider>
   );
 }

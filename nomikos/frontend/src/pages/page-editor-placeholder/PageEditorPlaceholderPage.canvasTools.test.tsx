@@ -32,7 +32,7 @@ describe("PageEditorPlaceholderPage canvas tools", () => {
     renderPageEditor();
 
     const select = await screen.findByRole("button", {
-      name: /select and pan/i,
+      name: /^select \(v\)$/i,
     });
     expect(select).toHaveAttribute("aria-pressed", "true");
     expect(
@@ -51,7 +51,7 @@ describe("PageEditorPlaceholderPage canvas tools", () => {
     fireEvent.click(rectangle);
     expect(rectangle).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByRole("button", { name: /select and pan/i }),
+      screen.getByRole("button", { name: /^select \(v\)$/i }),
     ).toHaveAttribute("aria-pressed", "false");
 
     // Clicking the armed tool disarms it rather than doing nothing, which is
@@ -59,7 +59,7 @@ describe("PageEditorPlaceholderPage canvas tools", () => {
     fireEvent.click(rectangle);
     expect(rectangle).toHaveAttribute("aria-pressed", "false");
     expect(
-      screen.getByRole("button", { name: /select and pan/i }),
+      screen.getByRole("button", { name: /^select \(v\)$/i }),
     ).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -156,7 +156,7 @@ describe("PageEditorPlaceholderPage canvas tools", () => {
     const island = await screen.findByRole("toolbar", {
       name: /canvas tools/i,
     });
-    const select = screen.getByRole("button", { name: /select and pan/i });
+    const select = screen.getByRole("button", { name: /^select \(v\)$/i });
     const rectangle = screen.getByRole("button", {
       name: /rectangle segment/i,
     });

@@ -63,7 +63,7 @@ export function canvasHintFor(state: CanvasHintState): string {
   }
   const segment = state.selectedSegment;
   if (!segment) {
-    return "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom";
+    return "Click or drag to select · Shift adds · Space+drag to pan · scroll to zoom · ? for shortcuts";
   }
   const pairing = segmentHasGroundTruth(segment) ? "paired" : "unpaired";
   return `Segment ${state.selectedSegmentNumber} ${pairing} · drag or arrows move · double-click to edit points`;

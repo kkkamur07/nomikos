@@ -221,7 +221,7 @@ describe("PageEditorCanvasIsland", () => {
   it("names every tool with its key from the catalogue", () => {
     island();
     const hints = [
-      ["Select and pan (V)", "Select (V)", "V"],
+      ["Select (V)", "Select (V)", "V"],
       ["Rectangle segment (B)", "Box (B)", "B"],
       ["Polygon segment (P)", "Polygon (P)", "P"],
       ["Region (G)", "Region (G)", "G"],
@@ -249,7 +249,7 @@ describe("PageEditorCanvasIsland", () => {
     island("cut");
     expect(
       screen
-        .getByRole("button", { name: "Select and pan (V)" })
+        .getByRole("button", { name: "Select (V)" })
         .getAttribute("aria-pressed"),
     ).toBe("false");
     expect(
