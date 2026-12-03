@@ -227,7 +227,7 @@ describe("PageEditorCanvas cut tool", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Cut segment in two (X)",
+          name: "Cut segment in two (C)",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
@@ -239,7 +239,7 @@ describe("PageEditorCanvas cut tool", () => {
     expect(
       (
         screen.getByRole("button", {
-          name: "Cut segment in two (X)",
+          name: "Cut segment in two (C)",
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(false);
