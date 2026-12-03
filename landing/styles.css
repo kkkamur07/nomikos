@@ -406,8 +406,9 @@ main {
   max-width: 960px;
 }
 
-/* Clears the sticky header when the README links to /#walkthrough. */
-#walkthrough {
+/* Clears the sticky header when the README links to a video anchor. */
+#walkthrough,
+#editor-update {
   scroll-margin-top: 6rem;
 }
 
