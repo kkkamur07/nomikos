@@ -18,10 +18,16 @@ import math
 import statistics
 from dataclasses import dataclass, field
 
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring_capped
+
 Point = list[float]  # pragma: no mutate
 Polygon = list[Point]  # pragma: no mutate
 # (min x, max x, min y, max y), the order the reference scripts used.
 Box = tuple[float, float, float, float]  # pragma: no mutate
+
+#: Mirrors ``MAX_LINE_GEOMETRY_POINTS`` in the document schemas: a merged ring
+#: over it could be stored but never saved again through the editor.
+MAX_MERGED_POINTS = 256
 
 
 def bbox(points: Polygon) -> Box:
@@ -333,7 +339,11 @@ def merge_polygon_group(pieces: list[Polygon]) -> Polygon:
     merged.extend(
         lower[index] for index in range(len(lower) - 1, -1, -1) if lower[index] != upper[index]
     )
-    return _dedupe([[round(p[0], 1), round(p[1], 1)] for p in merged])
+    # Sampling every piece at every other piece's vertex columns leaves most of
+    # these points on a straight run (52 to 66% in the 2026-12-03 study); tidy
+    # them away and hold the ring to the stored-geometry cap.
+    ring = _dedupe([[round(p[0], 1), round(p[1], 1)] for p in merged])
+    return tidy_ring_capped(ring, MAX_MERGED_POINTS)
 
 
 def merge_polygons(primary: Polygon, fragment: Polygon) -> Polygon:

@@ -38,6 +38,9 @@ def test_platform_bundle_excludes_env_files_from_all_copied_trees(tmp_path: Path
     _write_source_file(
         source_root, "nomikos_inference/registry/__pycache__/resolve.cpython-311.pyc"
     )
+    _write_source_file(source_root, "nomikos_inference/preprocessing/__init__.py")
+    _write_source_file(source_root, "nomikos_inference/preprocessing/segment_geometry.py")
+    _write_source_file(source_root, "nomikos_inference/preprocessing/line_crop.py")
     _write_source_file(source_root, "nomikos_inference/weights/production.pt")
     _write_source_file(source_root, "src/experiments/notebook.ipynb")
     _write_source_file(source_root, "data/local-page.webp")
@@ -64,6 +67,8 @@ def test_platform_bundle_excludes_env_files_from_all_copied_trees(tmp_path: Path
         "nomikos_inference/settings.py",
         "nomikos_inference/registry.yaml",
         "nomikos_inference/registry/__init__.py",
+        "nomikos_inference/preprocessing/__init__.py",
+        "nomikos_inference/preprocessing/segment_geometry.py",
         "nomikos/VERSION",
         "nomikos/backend/main.py",
         "nomikos/infrastructure/alembic.ini",
