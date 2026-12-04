@@ -376,3 +376,51 @@ def test_a_mask_that_is_not_a_ring_of_numbers_is_stored_as_sent() -> None:
 
     (added,) = _added_lines(session)
     assert added.mask == odd
+
+
+@pytest.mark.parametrize(
+    "ring",
+    [
+        [[10**400, 0], [1, 1], [2, 2], [3, 3]],
+        [[float("nan"), 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]],
+        [[float("inf"), 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]],
+    ],
+    ids=["int-too-large-for-a-float", "nan", "inf"],
+)
+def test_a_mask_with_a_coordinate_no_float_can_hold_is_stored_as_sent(
+    ring: list[list[float]],
+) -> None:
+    line = _canonical_line("odd", _box(0, 0, 100, 20))
+    odd = {"points": ring}
+    line.mask = odd
+    session = _Session(_part([]))
+
+    SegmentMergeService().apply_sync(
+        session,
+        part_id=uuid.uuid4(),
+        canonical_segment=CanonicalSegmentResult(lines=[line]),
+        job_id=uuid.uuid4(),
+    )
+
+    (added,) = _added_lines(session)
+    assert added.mask == odd
+    assert added.mask["points"] is ring
+
+
+def test_a_mask_too_long_to_tidy_with_an_int_too_large_for_a_float_is_stored_as_sent() -> None:
+    """Over ``TIDY_MAX_POINTS`` the ring is clamped first, which also converts to float."""
+    ring = [[10**400, 0]] + [[float(i), float(i % 7)] for i in range(geometry.TIDY_MAX_POINTS + 10)]
+    line = _canonical_line("odd", _box(0, 0, 100, 20))
+    odd = {"points": ring}
+    line.mask = odd
+    session = _Session(_part([]))
+
+    SegmentMergeService().apply_sync(
+        session,
+        part_id=uuid.uuid4(),
+        canonical_segment=CanonicalSegmentResult(lines=[line]),
+        job_id=uuid.uuid4(),
+    )
+
+    (added,) = _added_lines(session)
+    assert added.mask["points"] is ring

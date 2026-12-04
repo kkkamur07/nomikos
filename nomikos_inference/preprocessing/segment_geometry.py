@@ -296,7 +296,7 @@ def tidy_ring(
         return points
     try:
         values = np.asarray(points, dtype=np.float64)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return points
     if (
         values.ndim != 2

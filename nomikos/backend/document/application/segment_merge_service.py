@@ -333,8 +333,9 @@ def _tidy_mask(mask: dict | None) -> dict | None:
         return mask
     try:
         tidied = tidy_ring_capped(points, MAX_GEOMETRY_POINTS)
-    except (TypeError, ValueError, IndexError):
-        # Not a ring of [x, y] numbers: stored as the agent sent it, as before.
+    except (TypeError, ValueError, IndexError, OverflowError):
+        # Not a ring of [x, y] finite numbers (an int too large for a float
+        # overflows): stored as the agent sent it, as before.
         return mask
     return {**mask, "points": tidied}
 

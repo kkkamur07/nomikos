@@ -303,6 +303,13 @@ def test_huge_or_non_finite_coordinates_come_back_unchanged() -> None:
     assert tidy_ring(nan) is nan
 
 
+def test_an_int_too_large_for_a_float_comes_back_unchanged() -> None:
+    """``np.asarray(..., float64)`` raises OverflowError on such an int, not ValueError."""
+    overflow = [[10**400, 0], [1, 1], [2, 2], [3, 3]]
+
+    assert tidy_ring(overflow) is overflow
+
+
 def test_a_million_point_ring_is_capped_in_linear_time_and_memory() -> None:
     count = 1_000_000
     ring = [
