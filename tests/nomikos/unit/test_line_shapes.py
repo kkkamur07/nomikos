@@ -117,7 +117,9 @@ def _deepest_crack(ring: list[list[float]], pieces: list[list[list[float]]]) -> 
 
 def _without_slit_fill(monkeypatch: pytest.MonkeyPatch, pieces: list) -> list[list[float]]:
     with monkeypatch.context() as patch:
-        patch.setattr(line_shapes, "_fill_slits", lambda merged, polygons, grid=None: merged)
+        patch.setattr(
+            line_shapes, "_fill_slits", lambda merged, polygons, budget, grid=None: merged
+        )
         return union_polygon_group(pieces)
 
 
@@ -352,3 +354,35 @@ class TestHugeCoordinates:
 
         assert time.perf_counter() - started < 2.0
         assert _shape(ring).is_valid
+
+
+def _comb(x0: float, offset: float, teeth: int = 60, pitch: float = 8, depth: float = 300):
+    """A 10 px spine with ``teeth`` 3 px teeth rising ``depth`` above it (243 points)."""
+    width = teeth * pitch
+    points = [[x0, 10], [x0 + width, 10], [x0 + width, 0]]
+    for index in reversed(range(teeth)):
+        x = x0 + index * pitch + offset
+        points += [[x + 3, 0], [x + 3, -depth], [x, -depth], [x, 0]]
+    return [*points, [x0, 0]]
+
+
+class TestSlitWorkBudget:
+    """Slit filling spends a bounded amount per merge, whatever the selection."""
+
+    def test_twenty_interlocking_combs_merge_quickly_into_a_valid_outline(self) -> None:
+        # Ten pairs of combs whose teeth interleave 1 px apart: 1,200 open cracks,
+        # each 600 px around, walled by two lines. Unbounded, this took 40 s.
+        lines = []
+        for pair in range(10):
+            x0 = pair * 480
+            lines += [_comb(x0, 1), _comb(x0, 5)]
+        assert all(len(line) <= MAX_RING_POINTS and Polygon(line).is_valid for line in lines)
+
+        started = time.perf_counter()
+        ring = union_polygon_group(lines)
+
+        assert time.perf_counter() - started < 1.0
+        # Unfilled teeth push the outline over the point cap, so it comes back
+        # simplified; what matters is a valid ring under the cap.
+        assert _shape(ring).area > 0
+        assert 4 <= len(ring) <= MAX_RING_POINTS

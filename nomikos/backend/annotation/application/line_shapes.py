@@ -79,12 +79,45 @@ _MAX_SLIT_OUTLINE_PX = 100_000.0
 #: previous fill's new wall left behind.
 _SLIT_PASSES = 3
 
+#: The most inlets one merge wall-checks, across every pass and the grid retry,
+#: largest first. A real neighbour pair has at most 8 (2026-12-03 point-density
+#: study), so a full 20-line merge of cracked neighbours fits; a selection of
+#: comb-shaped outlines can have a thousand.
+_SLIT_MAX_INLETS = 128
+
+#: The most sample-to-piece distances one merge computes to share inlet walls
+#: out, across every pass and the grid retry: under 0.1 s of GEOS time on
+#: 256-point pieces. A real neighbour pair takes at most 8,384, so about a dozen
+#: of the worst kind fit in one merge. Once spent, the remaining inlets stay
+#: unfilled and the merge still succeeds.
+_SLIT_WORK_BUDGET = 100_000
+
 #: Doublings of the simplify tolerance ``_within_point_cap`` tries at most.
 _CAP_SIMPLIFY_ATTEMPTS = 64
 
 #: How many times the gap-closing distance is widened before giving up on a
 #: morphological close and falling back to the convex hull.
 _CLOSE_ATTEMPTS = 6
+
+
+class _SlitBudget:
+    """What one merge may still spend on slit filling: inlets and distances."""
+
+    def __init__(self) -> None:
+        self.inlets = _SLIT_MAX_INLETS
+        self.distances = _SLIT_WORK_BUDGET
+
+    @property
+    def spent(self) -> bool:
+        return self.inlets <= 0 or self.distances <= 0
+
+    def take(self, distances: int) -> bool:
+        """Spend ``distances`` if they fit; once one does not, nothing more is spent."""
+        if distances > self.distances:
+            self.distances = 0
+            return False
+        self.distances -= distances
+        return True
 
 
 class CutError(ValidationError):
@@ -229,7 +262,7 @@ def _close_gaps(union: BaseGeometry) -> Polygon:
     return hull if isinstance(hull, Polygon) else Polygon()
 
 
-def _walled_by_two_pieces(inlet: Polygon, pieces: list[Polygon]) -> bool:
+def _walled_by_two_pieces(inlet: Polygon, pieces: list[Polygon], budget: _SlitBudget) -> bool:
     """Whether two different pieces each own at least ``_MIN_SLIT_WALL_PX`` of ``inlet``'s walls.
 
     The inlet's outline is cut into short steps and each step goes to the piece
@@ -238,27 +271,37 @@ def _walled_by_two_pieces(inlet: Polygon, pieces: list[Polygon]) -> bool:
     across the mouth and belong to none. A crack between two lines has one wall
     on each; a notch has all of its walls on the piece it was cut into.
 
-    The outline is sampled at most ``_SLIT_WALL_MAX_SAMPLES`` times, and one
-    longer than ``_MAX_SLIT_OUTLINE_PX`` is never a slit, so huge coordinates
-    cannot make the check slow.
+    Only pieces within ``_SLIT_TOUCH_PX`` of the inlet can own a step, so only
+    they are measured. The outline is sampled at most ``_SLIT_WALL_MAX_SAMPLES``
+    times, one longer than ``_MAX_SLIT_OUTLINE_PX`` is never a slit, and every
+    sample-to-piece distance is charged to the merge's ``budget``: an inlet the
+    budget cannot pay for is left unfilled, so no geometry can make a merge slow.
     """
     length = inlet.exterior.length
     if not math.isfinite(length) or length > _MAX_SLIT_OUTLINE_PX:
         return False
+    budget.inlets -= 1
+    if not budget.take(len(pieces)):
+        return False
+    near = [piece for piece in pieces if shapely.dwithin(piece, inlet, _SLIT_TOUCH_PX)]
+    if len(near) < 2:
+        return False
     step = max(_SLIT_WALL_STEP_PX, length / _SLIT_WALL_MAX_SAMPLES)
     coords = shapely.get_coordinates(shapely.segmentize(inlet.exterior, step))
-    if len(coords) < 2:
+    if len(coords) < 2 or not budget.take((len(coords) - 1) * len(near)):
         return False
     steps = coords[1:] - coords[:-1]
     lengths = np.hypot(steps[:, 0], steps[:, 1])
     midpoints = shapely.points((coords[1:] + coords[:-1]) / 2)
-    distances = np.stack([shapely.distance(midpoints, piece) for piece in pieces])
+    distances = np.stack([shapely.distance(midpoints, piece) for piece in near])
     nearest = distances.min(axis=0)
     owned = (distances <= nearest + 1e-9) & (nearest <= _SLIT_TOUCH_PX)
     return int(((owned * lengths).sum(axis=1) >= _MIN_SLIT_WALL_PX).sum()) >= 2
 
 
-def _fill_slits(merged: Polygon, pieces: list[Polygon], *, grid: float | None = None) -> Polygon:
+def _fill_slits(
+    merged: Polygon, pieces: list[Polygon], budget: _SlitBudget, *, grid: float | None = None
+) -> Polygon:
     """``merged`` with the cracks between its pieces filled, and nothing else.
 
     A morphological close at ``SLIT_WIDTH_PX`` finds every inlet narrower than
@@ -276,17 +319,32 @@ def _fill_slits(merged: Polygon, pieces: list[Polygon], *, grid: float | None = 
     the piece it was cut from, so a wall within ``_SLIT_TOUCH_PX`` of a piece
     still counts as that piece's, and the fill repeats until it finds nothing
     more.
+
+    All of this shares one ``budget`` per merge: the largest inlets are checked
+    first, and once the budget is spent the rest are left as they are.
     """
     radius = SLIT_WIDTH_PX / 2
     for _ in range(_SLIT_PASSES):
+        if budget.spent:
+            break
         closed = merged.buffer(radius, join_style="mitre").buffer(-radius, join_style="mitre")
-        slits = [
-            inlet
-            for inlet in _polygonal(closed.difference(merged))
-            if inlet.area > _MIN_SLIT_AREA_PX2
-            and not inlet.buffer(-_MIN_SLIT_HALF_WIDTH_PX).is_empty
-            and _walled_by_two_pieces(inlet, pieces)
-        ]
+        inlets = sorted(
+            (
+                inlet
+                for inlet in _polygonal(closed.difference(merged))
+                if inlet.area > _MIN_SLIT_AREA_PX2
+            ),
+            key=lambda inlet: inlet.area,
+            reverse=True,
+        )
+        slits = []
+        for inlet in inlets:
+            if budget.spent:
+                break
+            if inlet.buffer(-_MIN_SLIT_HALF_WIDTH_PX).is_empty:
+                continue
+            if _walled_by_two_pieces(inlet, pieces, budget):
+                slits.append(inlet)
         if not slits:
             break
         joined = unary_union([merged, *slits])
@@ -309,13 +367,16 @@ def union_polygon_group(pieces: list[Points]) -> Points:
     if merged.is_empty:
         return [list(point) for piece in pieces for point in piece]
     merged = Polygon(merged.exterior)
-    filled = _fill_slits(merged, polygons)
+    budget = _SlitBudget()
+    filled = _fill_slits(merged, polygons, budget)
     ring = _ring_from(filled, integral)
     if filled is not merged and not Polygon(ring).is_valid:
         # The fill's mitred corners did not survive rounding: fill again on the
         # storage grid, and failing that keep the crack rather than store a ring
         # that crosses itself.
-        ring = _ring_from(_fill_slits(merged, polygons, grid=1.0 if integral else 0.1), integral)
+        ring = _ring_from(
+            _fill_slits(merged, polygons, budget, grid=1.0 if integral else 0.1), integral
+        )
         if not Polygon(ring).is_valid:
             ring = _ring_from(merged, integral)
     return ring
