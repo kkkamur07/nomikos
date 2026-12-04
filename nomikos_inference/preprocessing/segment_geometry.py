@@ -1,4 +1,11 @@
-"""Polygon geometry helpers for segment preprocessing."""
+"""Polygon geometry helpers for segment preprocessing.
+
+numpy only, by design: the platform API imports ``tidy_ring`` and
+``tidy_ring_capped`` for merges, splits and segment ingest, and its production
+image installs neither opencv nor pyclipper. ``_approx_poly_dp`` is a port of
+OpenCV's closed ``approxPolyDP`` that returns the same points, and
+``_is_simple_ring`` is an exact integer segment-intersection test.
+"""
 
 from __future__ import annotations
 
@@ -22,9 +29,12 @@ PPOCR_TIDY_TOLERANCE_PX = 1.0
 #: Passes of Douglas-Peucker before ``tidy_ring`` stops looking for a fixed point.
 _TIDY_PASSES = 8
 
-#: pyclipper works on integers; coordinates are scaled by this before the
-#: simplicity check, so a tenth of a pixel is still resolved exactly.
-_CLIPPER_SCALE = 1000
+#: The simplicity check works on integers; coordinates are scaled by this and
+#: rounded first, so a thousandth of a pixel is still resolved exactly.
+_SIMPLE_SCALE = 1000
+
+#: Rows of the pairwise edge test handled at once, to bound its memory.
+_SIMPLE_BLOCK = 128
 
 
 def distance(a: list[float], b: list[float]) -> float:
@@ -69,16 +79,113 @@ def clean_polygon(
     return cleaned if len(cleaned) >= min_vertices else points
 
 
-def approx_polygon(points: list[list[float]], *, epsilon: float) -> list[list[float]]:
-    import cv2
+def _approx_poly_dp(xy: np.ndarray, epsilon: float) -> list[int]:
+    """Indices of the vertices OpenCV's ``approxPolyDP(closed=True)`` keeps, in its order.
 
+    A line-for-line port of OpenCV 4's ``approxPolyDP_`` for float32 contours:
+    the farthest-pair start (three passes), the iterative split stack, and the
+    final pass that drops nearly collinear points. Differences are taken in
+    float32 and products in float64, as the C++ does, so the result matches
+    ``cv2.approxPolyDP`` point for point (tests/inference/unit compares them).
+    """
+    pts = np.asarray(xy, dtype=np.float32).reshape(-1, 2)
+    count = len(pts)
+    if count == 0:
+        return []
+    xs, ys = pts[:, 0], pts[:, 1]
+    eps2 = float(epsilon) * float(epsilon)
+
+    # 1. Approximately the two farthest points of the contour.
+    right_start = 0
+    pos = 0
+    max_dist = 0.0
+    for _ in range(3):
+        pos = (pos + right_start) % count
+        order = (pos + np.arange(1, count)) % count
+        dx = (xs[order] - xs[pos]).astype(np.float64)
+        dy = (ys[order] - ys[pos]).astype(np.float64)
+        dist = dx * dx + dy * dy
+        max_dist = 0.0
+        if len(dist):
+            far = int(np.argmax(dist))
+            if dist[far] > 0:
+                max_dist = float(dist[far])
+                right_start = far + 1
+
+    # 2. Split each slice at its farthest point until every one is within epsilon.
+    kept: list[int] = []
+    stack: list[tuple[int, int]] = []
+    if max_dist <= eps2:
+        kept.append(pos)
+    else:
+        far_index = (right_start + pos) % count
+        stack = [(far_index, pos), (pos, far_index)]
+    while stack:
+        start, end = stack.pop()
+        span = (end - start) % count
+        within = True
+        if span > 1:
+            dx0 = float(xs[end] - xs[start])
+            dy0 = float(ys[end] - ys[start])
+            inner = (start + np.arange(1, span)) % count
+            px = (xs[inner] - xs[start]).astype(np.float64)
+            py = (ys[inner] - ys[start]).astype(np.float64)
+            offsets = np.abs(py * dx0 - px * dy0)
+            worst = int(np.argmax(offsets))
+            within = float(offsets[worst]) ** 2 <= eps2 * (dx0 * dx0 + dy0 * dy0)
+        if within:
+            kept.append(start)
+        else:
+            split = int(inner[worst])
+            stack.append((split, end))
+            stack.append((start, split))
+
+    # 3. Drop points left on an almost straight run, in place, as OpenCV does.
+    dst = kept
+    count = len(dst)
+    new_count = count
+    start = dst[count - 1]
+    pt = dst[0]
+    read = 1 % count
+    write = 0
+    step = 0
+    while step < count and new_count > 2:
+        end = dst[read]
+        read = (read + 1) % count
+        dx = float(xs[end] - xs[start])
+        dy = float(ys[end] - ys[start])
+        ax = xs[pt] - xs[start]
+        ay = ys[pt] - ys[start]
+        offset = abs(float(ax) * dy - float(ay) * dx)
+        forward = float(ax * (xs[end] - xs[pt]) + ay * (ys[end] - ys[pt]))
+        if (
+            offset * offset <= 0.5 * eps2 * (dx * dx + dy * dy)
+            and dx != 0
+            and dy != 0
+            and forward >= 0
+        ):
+            new_count -= 1
+            dst[write] = start = end
+            write = (write + 1) % count
+            pt = dst[read]
+            read = (read + 1) % count
+            step += 2
+            continue
+        dst[write] = start = pt
+        write = (write + 1) % count
+        pt = end
+        step += 1
+    return dst[:new_count]
+
+
+def approx_polygon(points: list[list[float]], *, epsilon: float) -> list[list[float]]:
     if len(points) < 3:
         return points
-    contour = np.array(points, dtype=np.float32).reshape(-1, 1, 2)
-    simplified = cv2.approxPolyDP(contour, epsilon, closed=True)
-    if simplified is None or len(simplified) < 3:
+    contour = np.array(points, dtype=np.float32).reshape(-1, 2)
+    kept = _approx_poly_dp(contour, epsilon)
+    if len(kept) < 3:
         return points
-    return [[float(x), float(y)] for x, y in simplified.reshape(-1, 2)]
+    return [[float(contour[i, 0]), float(contour[i, 1])] for i in kept]
 
 
 def _signed_area(ring: list[tuple[float, float]]) -> float:
@@ -89,42 +196,63 @@ def _signed_area(ring: list[tuple[float, float]]) -> float:
     return total / 2
 
 
-def _is_simple_like(ring: list[tuple[float, float]], area: float) -> bool:
-    """One simple piece with the same signed area: no self-intersection, no pinch.
+def _orientation(p0: np.ndarray, p1: np.ndarray, q: np.ndarray) -> np.ndarray:
+    d = p1 - p0
+    r = q - p0
+    return np.sign(d[..., 0] * r[..., 1] - d[..., 1] * r[..., 0])
 
-    ``pyclipper.SimplifyPolygon`` splits a ring at every crossing and every
-    touching vertex, so a valid ring comes back as one piece of the same area.
+
+def _in_box(p0: np.ndarray, p1: np.ndarray, q: np.ndarray) -> np.ndarray:
+    lo = np.minimum(p0, p1)
+    hi = np.maximum(p0, p1)
+    return np.all((lo <= q) & (q <= hi), axis=-1)
+
+
+def _is_simple_ring(ring: list[tuple[float, float]]) -> bool:
+    """One simple ring: no edge crosses or touches another, no pinch, no spike.
+
+    Coordinates are scaled by ``_SIMPLE_SCALE`` and rounded to integers, so
+    every orientation test is exact. Edges that share no vertex may not meet
+    at all (that catches crossings, a vertex on another edge, and a repeated
+    vertex), and two consecutive edges may not fold back over each other.
+    A ring that passes has one piece whose area is its own signed area.
     """
-    import pyclipper
-
-    scaled = [(round(x * _CLIPPER_SCALE), round(y * _CLIPPER_SCALE)) for x, y in ring]
-    try:
-        pieces = pyclipper.SimplifyPolygon(scaled, pyclipper.PFT_NONZERO)
-    except pyclipper.ClipperException:
+    p = np.rint(np.asarray(ring, dtype=np.float64) * _SIMPLE_SCALE).astype(np.int64)
+    n = len(p)
+    if n < 3:
         return False
-    if len(pieces) != 1:
+    nxt = np.roll(p, -1, axis=0)
+    incoming = p - np.roll(p, 1, axis=0)
+    outgoing = nxt - p
+    if np.any(np.all(outgoing == 0, axis=1)):
         return False
-    piece_area = abs(pyclipper.Area(pieces[0])) / _CLIPPER_SCALE**2
-    return abs(piece_area - abs(area)) <= max(1e-6 * abs(area), 0.01)
+    turn = incoming[:, 0] * outgoing[:, 1] - incoming[:, 1] * outgoing[:, 0]
+    along = incoming[:, 0] * outgoing[:, 0] + incoming[:, 1] * outgoing[:, 1]
+    if np.any((turn == 0) & (along < 0)):
+        return False
+    index = np.arange(n)
+    aj, bj = p[None, :, :], nxt[None, :, :]
+    for lo in range(0, n, _SIMPLE_BLOCK):
+        rows = index[lo : lo + _SIMPLE_BLOCK, None]
+        ai = p[lo : lo + _SIMPLE_BLOCK, None, :]
+        bi = nxt[lo : lo + _SIMPLE_BLOCK, None, :]
+        gap = (index[None, :] - rows) % n
+        apart = (gap > 1) & (gap < n - 1)
+        d1, d2 = _orientation(aj, bj, ai), _orientation(aj, bj, bi)
+        d3, d4 = _orientation(ai, bi, aj), _orientation(ai, bi, bj)
+        meet = (d1 * d2 < 0) & (d3 * d4 < 0)
+        meet |= (d1 == 0) & _in_box(aj, bj, ai)
+        meet |= (d2 == 0) & _in_box(aj, bj, bi)
+        meet |= (d3 == 0) & _in_box(ai, bi, aj)
+        meet |= (d4 == 0) & _in_box(ai, bi, bj)
+        if np.any(meet & apart):
+            return False
+    return True
 
 
 def _dp_pass(ring: list[tuple[float, float]], tolerance_px: float) -> list[tuple[float, float]]:
-    """One closed ``cv2.approxPolyDP`` pass, mapped back onto the input vertices."""
-    import cv2
-
-    contour = np.array(ring, dtype=np.float32).reshape(-1, 1, 2)
-    kept = cv2.approxPolyDP(contour, tolerance_px, closed=True)
-    if kept is None:
-        return ring
-    # approxPolyDP hands back float32 copies; look each one up so the result is
-    # made of the caller's own coordinates and never a rounded neighbour.
-    by_key = {}
-    for point in ring:
-        by_key.setdefault(tuple(np.float32(point).tolist()), point)
-    out = [by_key.get(tuple(point)) for point in kept.reshape(-1, 2).tolist()]
-    if any(point is None for point in out):
-        return ring
-    return out
+    """One closed Douglas-Peucker pass (``_approx_poly_dp``), as the input's own vertices."""
+    return [ring[i] for i in _approx_poly_dp(np.array(ring, dtype=np.float32), tolerance_px)]
 
 
 def tidy_ring(
@@ -133,9 +261,10 @@ def tidy_ring(
     """Drop vertices that change the outline by less than ``tolerance_px``.
 
     Removes exact repeats and a closing point, then runs closed Douglas-Peucker
-    (``cv2.approxPolyDP``) at ``tolerance_px`` until it removes nothing more.
-    The result is kept only when it has at least 4 points and is still one simple
-    ring with the same signed area as the input; otherwise the input comes back
+    (``_approx_poly_dp``, the same points as ``cv2.approxPolyDP``) at
+    ``tolerance_px`` until it removes nothing more. The result is kept only when
+    it has at least 4 points, its signed area keeps the input's sign and it is
+    still one simple ring (``_is_simple_ring``); otherwise the input comes back
     unchanged, as given. Never adds or moves a vertex, and
     ``tidy_ring(tidy_ring(x)) == tidy_ring(x)``.
 
@@ -165,7 +294,7 @@ def tidy_ring(
         if len(candidate) < 4:
             break
         candidate_area = _signed_area(candidate)
-        if candidate_area * area <= 0 or not _is_simple_like(candidate, candidate_area):
+        if candidate_area * area <= 0 or not _is_simple_ring(candidate):
             break
         current = candidate
     if len(current) == len(points):

@@ -147,6 +147,15 @@ class TestSlits:
 
         assert _shape(ring).area == 2000 - 8
 
+    def test_a_notch_ending_a_pixel_from_another_piece_is_not_a_slit(self) -> None:
+        # Both walls and the floor of the notch are the first piece's own outline;
+        # the second piece is only near its floor, so the notch stays as drawn.
+        notched = [[0, 0], [40, 0], [40, 9], [42, 9], [42, 0], [100, 0], [100, 10], [0, 10]]
+
+        ring = union_polygon_group([notched, _rect(0, 100, 10, 20)])
+
+        assert _shape(ring).area == 2000 - 18
+
     @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
     def test_real_nearly_touching_lines_merge_without_a_crack(
         self, pair: dict, monkeypatch: pytest.MonkeyPatch

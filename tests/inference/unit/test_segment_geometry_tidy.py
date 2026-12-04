@@ -22,6 +22,8 @@ from shapely.geometry import LineString, Polygon
 from nomikos_inference.preprocessing.segment_geometry import (
     PPOCR_TIDY_TOLERANCE_PX,
     TIDY_TOLERANCE_PX,
+    _approx_poly_dp,
+    _is_simple_ring,
     tidy_ring,
     tidy_ring_capped,
 )
@@ -104,6 +106,45 @@ def test_bow_tie_input_is_returned_as_given() -> None:
     bow_tie = [[0, 0], [10, 10], [10, 0], [0, 10]]
 
     assert tidy_ring(bow_tie) is bow_tie
+
+
+# -- numpy port of cv2.approxPolyDP and the simplicity check ---------------------
+
+
+def _random_rings(count: int) -> list[np.ndarray]:
+    rng = np.random.default_rng(0)
+    rings = []
+    for _ in range(count):
+        n = int(rng.integers(4, 80))
+        angles = np.sort(rng.uniform(0, 2 * np.pi, n))
+        radii = rng.uniform(5, 50, n)
+        scale = float(rng.choice([1, 2, 10]))
+        rings.append(
+            np.round(np.c_[100 + radii * np.cos(angles), 100 + radii * np.sin(angles)] * scale)
+            / scale
+        )
+    return rings
+
+
+@pytest.mark.parametrize("epsilon", [0.5, 1.0, 2.0, 7.5])
+def test_numpy_douglas_peucker_keeps_exactly_the_points_cv2_keeps(epsilon: float) -> None:
+    """The platform image has no opencv, so ``tidy_ring`` runs a port; it must agree."""
+    rings = [np.asarray(ring["points"], dtype=np.float32) for ring in RINGS]
+    rings += [ring.astype(np.float32) for ring in _random_rings(500)]
+    for ring in rings:
+        expected = cv2.approxPolyDP(ring.reshape(-1, 1, 2), epsilon, closed=True).reshape(-1, 2)
+        assert ring[_approx_poly_dp(ring, epsilon)].tolist() == expected.tolist()
+
+
+def test_simplicity_check_rejects_crossings_pinches_and_spikes() -> None:
+    assert _is_simple_ring([(0, 0), (10, 0), (10, 10), (0, 10)])
+    assert not _is_simple_ring([(0, 0), (10, 10), (10, 0), (0, 10)])  # crossing
+    pinch = [(0, 0), (5, 5), (10, 0), (10, 10), (5, 5), (0, 10)]
+    assert not _is_simple_ring(pinch)  # one vertex visited twice
+    near = [(0, 0), (10, 0), (10, 10), (5, 0.01), (0, 10)]  # a hundredth of a pixel clear
+    assert _is_simple_ring(near)
+    assert not _is_simple_ring([(0, 0), (10, 0), (10, 10), (5, 0), (0, 10)])  # vertex on an edge
+    assert not _is_simple_ring([(0, 0), (10, 0), (5, 0), (5, 10)])  # folds back on itself
 
 
 def test_never_fewer_than_four_points() -> None:

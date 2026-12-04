@@ -17,6 +17,8 @@ from __future__ import annotations
 import math
 import unicodedata
 
+import numpy as np
+import shapely
 from shapely import make_valid, set_precision
 from shapely.geometry import GeometryCollection, LineString, MultiPolygon, Point, Polygon
 from shapely.geometry.base import BaseGeometry
@@ -52,9 +54,17 @@ SLIT_WIDTH_PX = 3.0
 _MIN_SLIT_AREA_PX2 = 0.05
 _MIN_SLIT_HALF_WIDTH_PX = 0.1
 
-#: An inlet this close to a piece counts as touching it: one step of the
-#: whole-pixel grid a filled outline is snapped to.
+#: An inlet's outline this close to a piece is that piece's wall: one step of
+#: the whole-pixel grid a filled outline is snapped to.
 _SLIT_TOUCH_PX = 1.0
+
+#: An inlet is a slit only if at least two pieces each own this much of its
+#: walls. A notch in one piece's outline is walled by that piece alone, even
+#: where another piece lies within ``_SLIT_TOUCH_PX`` of its floor.
+_MIN_SLIT_WALL_PX = 1.0
+
+#: Step at which an inlet's outline is sampled to share its walls out.
+_SLIT_WALL_STEP_PX = 0.25
 
 #: Fill passes before giving up; a later pass only mops up an inlet that the
 #: previous fill's new wall left behind.
@@ -203,22 +213,45 @@ def _close_gaps(union: BaseGeometry) -> Polygon:
     return hull if isinstance(hull, Polygon) else Polygon()
 
 
+def _walled_by_two_pieces(inlet: Polygon, pieces: list[Polygon]) -> bool:
+    """Whether two different pieces each own at least ``_MIN_SLIT_WALL_PX`` of ``inlet``'s walls.
+
+    The inlet's outline is cut into short steps and each step goes to the piece
+    nearest its midpoint (every piece tied for nearest, on a shared edge); steps
+    further than ``_SLIT_TOUCH_PX`` from every piece are the close's own lid
+    across the mouth and belong to none. A crack between two lines has one wall
+    on each; a notch has all of its walls on the piece it was cut into.
+    """
+    coords = shapely.get_coordinates(shapely.segmentize(inlet.exterior, _SLIT_WALL_STEP_PX))
+    if len(coords) < 2:
+        return False
+    steps = coords[1:] - coords[:-1]
+    lengths = np.hypot(steps[:, 0], steps[:, 1])
+    midpoints = shapely.points((coords[1:] + coords[:-1]) / 2)
+    distances = np.stack([shapely.distance(midpoints, piece) for piece in pieces])
+    nearest = distances.min(axis=0)
+    owned = (distances <= nearest + 1e-9) & (nearest <= _SLIT_TOUCH_PX)
+    return int(((owned * lengths).sum(axis=1) >= _MIN_SLIT_WALL_PX).sum()) >= 2
+
+
 def _fill_slits(merged: Polygon, pieces: list[Polygon], *, grid: float | None = None) -> Polygon:
     """``merged`` with the cracks between its pieces filled, and nothing else.
 
     A morphological close at ``SLIT_WIDTH_PX`` finds every inlet narrower than
-    that; only the inlets that run between two different pieces are filled. A
-    notch in one piece's own outline touches only that piece and is left as
-    drawn, and pieces that share an edge cleanly have no inlet between them, so
-    their union comes back unchanged. A crack whose mouth closes seals off any
+    that; only the inlets whose opposing walls belong to two different pieces
+    are filled (``_walled_by_two_pieces``). A notch in one piece's own outline
+    is walled by that piece alone and is left as drawn, even when another piece
+    lies a pixel past its floor, and pieces that share an edge cleanly have no
+    inlet between them, so their union comes back unchanged. A crack whose mouth closes seals off any
     wider bay behind it too: an outline that pinches through a 1 px gap into a
     bay and back out is the same defect as the crack itself.
 
     With ``grid`` the filled outline is snapped to that precision (the one the
     ring is stored at), for the rare fill whose mitred corners rounding would
     otherwise fold. Snapping can leave a filled wall a fraction of a pixel off
-    the piece it was cut from, so a piece within ``_SLIT_TOUCH_PX`` counts as
-    touching, and the fill repeats until it finds nothing more.
+    the piece it was cut from, so a wall within ``_SLIT_TOUCH_PX`` of a piece
+    still counts as that piece's, and the fill repeats until it finds nothing
+    more.
     """
     radius = SLIT_WIDTH_PX / 2
     for _ in range(_SLIT_PASSES):
@@ -228,7 +261,7 @@ def _fill_slits(merged: Polygon, pieces: list[Polygon], *, grid: float | None = 
             for inlet in _polygonal(closed.difference(merged))
             if inlet.area > _MIN_SLIT_AREA_PX2
             and not inlet.buffer(-_MIN_SLIT_HALF_WIDTH_PX).is_empty
-            and sum(inlet.distance(piece) <= _SLIT_TOUCH_PX for piece in pieces) >= 2
+            and _walled_by_two_pieces(inlet, pieces)
         ]
         if not slits:
             break

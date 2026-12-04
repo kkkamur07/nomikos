@@ -286,9 +286,11 @@ PYTHONPATH=. python scripts/hf/fetch_model.py syriac-calamari-v2 --registry-tag 
 ## Polygon point cleanup (0.4.3)
 
 Every served line polygon goes through `tidy_ring` (`nomikos_inference/preprocessing/segment_geometry.py`):
-closed Douglas-Peucker (`cv2.approxPolyDP`) repeated until it removes nothing, kept only when the result
-has at least 4 points and is still one simple ring with the same orientation; otherwise the polygon is
-served as it was. It never adds or moves a vertex, and running it twice changes nothing.
+closed Douglas-Peucker (a numpy port that keeps exactly the points `cv2.approxPolyDP` keeps) repeated
+until it removes nothing, kept only when the result has at least 4 points and is still one simple ring
+with the same orientation; otherwise the polygon is served as it was. It never adds or moves a vertex,
+and running it twice changes nothing. The module needs only numpy, because the platform API calls it on
+merges, splits and segment ingest and its image installs neither opencv nor pyclipper.
 
 | Where | Tolerance | Effect on the study pages |
 |---|---|---|
