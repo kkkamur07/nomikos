@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import math
+import time
+import tracemalloc
 from pathlib import Path
 
 import cv2
@@ -21,6 +23,7 @@ from shapely.geometry import LineString, Polygon
 
 from nomikos_inference.preprocessing.segment_geometry import (
     PPOCR_TIDY_TOLERANCE_PX,
+    TIDY_MAX_POINTS,
     TIDY_TOLERANCE_PX,
     _approx_poly_dp,
     _is_simple_ring,
@@ -275,3 +278,49 @@ def test_ppocr_one_pixel_stays_within_its_measured_cost() -> None:
     assert moved / len(measured) <= PPOCR_BOX_MOVE_SHARE
     removed = sum(m["removed"] for m in measured) / sum(len(r["points"]) for r in records)
     assert removed >= 0.25
+
+
+# -- bounded work on hostile input --------------------------------------------
+
+
+def test_a_ring_too_long_to_tidy_comes_back_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    import nomikos_inference.preprocessing.segment_geometry as geometry
+
+    calls: list[int] = []
+    monkeypatch.setattr(geometry, "_is_simple_ring", lambda ring: calls.append(len(ring)) or True)
+    ring = [[float(x), 0.0] for x in range(TIDY_MAX_POINTS)] + [[0.0, 10.0]]
+
+    assert tidy_ring(ring) is ring
+    assert calls == []
+
+
+def test_huge_or_non_finite_coordinates_come_back_unchanged() -> None:
+    far = 1e9
+    huge = [[far, far], [far + 50, far], [far + 100, far], [far + 100, far + 20], [far, far + 20]]
+    nan = [[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [100.0, float("nan")], [0.0, 20.0]]
+
+    assert tidy_ring(huge) is huge
+    assert tidy_ring(nan) is nan
+
+
+def test_a_million_point_ring_is_capped_in_linear_time_and_memory() -> None:
+    count = 1_000_000
+    ring = [
+        [
+            1000.0 + 500.0 * math.cos(2 * math.pi * i / count),
+            1000.0 + 50.0 * math.sin(2 * math.pi * i / count),
+        ]
+        for i in range(count)
+    ]
+
+    tracemalloc.start()
+    started = time.perf_counter()
+    capped = tidy_ring_capped(ring, 256)
+    elapsed = time.perf_counter() - started
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert elapsed < 2.0
+    assert peak < 32 * 1024 * 1024
+    assert 4 <= len(capped) <= 256
+    assert Polygon(capped).is_valid

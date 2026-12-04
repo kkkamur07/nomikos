@@ -45,7 +45,8 @@ from backend.document.infrastructure.orm_models import (
 )
 from backend.ml.application.model_identity import EMPTY_MODEL_IDENTITY, ModelIdentity
 from backend.ml.domain.segment import CanonicalBlock, CanonicalLine, CanonicalSegmentResult
-from nomikos_inference.preprocessing.segment_geometry import tidy_ring
+from nomikos_inference.contracts.common import MAX_GEOMETRY_POINTS
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring, tidy_ring_capped
 
 
 @dataclass(frozen=True)
@@ -319,13 +320,23 @@ def _add_blocks(
 
 
 def _tidy_mask(mask: dict | None) -> dict | None:
-    """A ``{"points": ring}`` mask with its ring tidied; any other shape as given."""
+    """A ``{"points": ring}`` mask with its ring tidied; any other shape as given.
+
+    The mask is an untyped dict from the agent, so its ring is held to the same
+    ``MAX_GEOMETRY_POINTS`` cap as a line's points (``tidy_ring_capped`` clamps
+    a ring too long to tidy before tidying it).
+    """
     if not isinstance(mask, dict):
         return mask
     points = mask.get("points")
     if not isinstance(points, list) or len(points) < 4:
         return mask
-    return {**mask, "points": tidy_ring(points)}
+    try:
+        tidied = tidy_ring_capped(points, MAX_GEOMETRY_POINTS)
+    except (TypeError, ValueError, IndexError):
+        # Not a ring of [x, y] numbers: stored as the agent sent it, as before.
+        return mask
+    return {**mask, "points": tidied}
 
 
 def _kraken_line(

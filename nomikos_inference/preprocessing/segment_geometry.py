@@ -36,6 +36,23 @@ _SIMPLE_SCALE = 1000
 #: Rows of the pairwise edge test handled at once, to bound its memory.
 _SIMPLE_BLOCK = 128
 
+#: The most points ``tidy_ring`` will work on. Its simplicity check is quadratic,
+#: and agent output reaches it unchecked, so a longer ring comes back unchanged
+#: (``tidy_ring_capped`` clamps it first). Four times the stored-geometry cap,
+#: because an envelope merge of two capped lines legitimately goes over 256
+#: before its tidy brings it back under.
+TIDY_MAX_POINTS = 1024
+
+#: The largest coordinate ``tidy_ring`` accepts. Scaled by ``_SIMPLE_SCALE``,
+#: the simplicity check's products stay inside int64 up to about this; a page is
+#: never a million pixels across, so anything larger is returned unchanged.
+TIDY_MAX_COORDINATE = 1_000_000.0
+
+#: The most vertices ``clamp_polygon_vertices`` runs Douglas-Peucker on. A
+#: longer input is first thinned to this by keeping every k-th vertex, so a
+#: hostile ring costs linear time; real boundaries are far under it.
+CLAMP_INPUT_LIMIT = 4096
+
 
 def distance(a: list[float], b: list[float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
@@ -270,8 +287,23 @@ def tidy_ring(
 
     Douglas-Peucker at a smaller tolerance keeps every vertex a larger one keeps,
     so tidying at 0.5 px a ring that was tidied at 1 px changes nothing.
+
+    A ring of more than ``TIDY_MAX_POINTS`` points, or with a coordinate that is
+    not finite or exceeds ``TIDY_MAX_COORDINATE``, also comes back unchanged, so
+    the work is bounded whatever the caller passes.
     """
-    if len(points) < 4:
+    if len(points) < 4 or len(points) > TIDY_MAX_POINTS:
+        return points
+    try:
+        values = np.asarray(points, dtype=np.float64)
+    except (TypeError, ValueError):
+        return points
+    if (
+        values.ndim != 2
+        or values.shape[1] != 2
+        or not np.all(np.isfinite(values))
+        or np.abs(values).max() > TIDY_MAX_COORDINATE
+    ):
         return points
     ring: list[tuple[float, float]] = []
     for point in points:
@@ -308,7 +340,13 @@ def tidy_ring_capped(
     *,
     tolerance_px: float = TIDY_TOLERANCE_PX,
 ) -> list[list[float]]:
-    """``tidy_ring``, then ``clamp_polygon_vertices`` if the ring is still over the cap."""
+    """``tidy_ring``, then ``clamp_polygon_vertices`` if the ring is still over the cap.
+
+    A ring too long for ``tidy_ring`` (over ``TIDY_MAX_POINTS``) is clamped
+    first and the clamped ring tidied, so the result is always under the cap.
+    """
+    if len(points) > TIDY_MAX_POINTS:
+        points = clamp_polygon_vertices(points, max_points=max_points)
     return clamp_polygon_vertices(
         tidy_ring(points, tolerance_px=tolerance_px), max_points=max_points
     )
@@ -328,9 +366,15 @@ def clamp_polygon_vertices(
     target that cap, so every polygon is clamped here before it reaches the
     segment contract. The floor is four because the contract requires a polygon,
     not a triangle.
+
+    An input over ``CLAMP_INPUT_LIMIT`` vertices is thinned to that many first
+    (every k-th vertex, as the final fallback does), which bounds the work.
     """
     if len(points) <= max_points:
         return points
+    if len(points) > CLAMP_INPUT_LIMIT:
+        stride = len(points) / CLAMP_INPUT_LIMIT
+        points = [points[int(i * stride)] for i in range(CLAMP_INPUT_LIMIT)]
 
     result = points
     epsilon = 1.0

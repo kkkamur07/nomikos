@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -318,3 +319,36 @@ class TestReadsRtl:
     )
     def test_the_first_strong_character_decides(self, text: str, expected: bool) -> None:
         assert reads_rtl(text) is expected
+
+
+class TestHugeCoordinates:
+    """Saved lines bound the point count but not the values; a merge must stay fast."""
+
+    def test_a_crack_far_out_on_the_page_is_still_filled_quickly(self) -> None:
+        far = 1_000_000_000
+        upper = _rect(far, far + 100, far, far + 10)
+        lower = [
+            [far, far + 12],
+            [far + 90, far + 12],
+            [far + 90, far + 10],
+            [far + 100, far + 10],
+            [far + 100, far + 20],
+            [far, far + 20],
+        ]
+
+        started = time.perf_counter()
+        ring = union_polygon_group([upper, lower])
+
+        assert time.perf_counter() - started < 2.0
+        assert _shape(ring).area == 2000
+
+    def test_a_crack_a_billion_pixels_long_is_left_and_the_merge_is_quick(self) -> None:
+        far = 1_000_000_000
+        upper = _rect(0, far, 0, 10)
+        lower = [[0, 12], [far - 10, 12], [far - 10, 10], [far, 10], [far, 20], [0, 20]]
+
+        started = time.perf_counter()
+        ring = union_polygon_group([upper, lower])
+
+        assert time.perf_counter() - started < 2.0
+        assert _shape(ring).is_valid

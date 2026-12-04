@@ -66,9 +66,21 @@ _MIN_SLIT_WALL_PX = 1.0
 #: Step at which an inlet's outline is sampled to share its walls out.
 _SLIT_WALL_STEP_PX = 0.25
 
+#: The most samples taken along one inlet's outline: a longer outline is
+#: sampled at a coarser step, so the work does not grow with coordinate size.
+#: A real crack (up to about 375 px deep, 750 px around) stays at 0.25 px.
+_SLIT_WALL_MAX_SAMPLES = 4096
+
+#: An inlet whose outline is longer than this is not a crack between two
+#: handwritten lines; it is left unfilled rather than sampled.
+_MAX_SLIT_OUTLINE_PX = 100_000.0
+
 #: Fill passes before giving up; a later pass only mops up an inlet that the
 #: previous fill's new wall left behind.
 _SLIT_PASSES = 3
+
+#: Doublings of the simplify tolerance ``_within_point_cap`` tries at most.
+_CAP_SIMPLIFY_ATTEMPTS = 64
 
 #: How many times the gap-closing distance is widened before giving up on a
 #: morphological close and falling back to the convex hull.
@@ -139,7 +151,11 @@ def _within_point_cap(polygon: Polygon) -> Polygon:
     """
     tolerance = 0.25
     simplified = polygon
-    while len(simplified.exterior.coords) - 1 > MAX_RING_POINTS:
+    # Doubling from a quarter pixel passes any finite coordinate within 64 steps;
+    # the bound only stops a non-finite one from looping forever.
+    for _ in range(_CAP_SIMPLIFY_ATTEMPTS):
+        if len(simplified.exterior.coords) - 1 <= MAX_RING_POINTS:
+            break
         candidate = polygon.simplify(tolerance, preserve_topology=True)
         if isinstance(candidate, Polygon) and not candidate.is_empty:
             simplified = candidate
@@ -221,8 +237,16 @@ def _walled_by_two_pieces(inlet: Polygon, pieces: list[Polygon]) -> bool:
     further than ``_SLIT_TOUCH_PX`` from every piece are the close's own lid
     across the mouth and belong to none. A crack between two lines has one wall
     on each; a notch has all of its walls on the piece it was cut into.
+
+    The outline is sampled at most ``_SLIT_WALL_MAX_SAMPLES`` times, and one
+    longer than ``_MAX_SLIT_OUTLINE_PX`` is never a slit, so huge coordinates
+    cannot make the check slow.
     """
-    coords = shapely.get_coordinates(shapely.segmentize(inlet.exterior, _SLIT_WALL_STEP_PX))
+    length = inlet.exterior.length
+    if not math.isfinite(length) or length > _MAX_SLIT_OUTLINE_PX:
+        return False
+    step = max(_SLIT_WALL_STEP_PX, length / _SLIT_WALL_MAX_SAMPLES)
+    coords = shapely.get_coordinates(shapely.segmentize(inlet.exterior, step))
     if len(coords) < 2:
         return False
     steps = coords[1:] - coords[:-1]
