@@ -1,0 +1,11 @@
+#! entity / project / group /run name
+
+enabled: true
+entity: personal-space-astha
+
+project: OCR_Consulting_final
+group: final_models
+name: bibocr
+mode: online
+
+
