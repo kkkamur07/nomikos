@@ -1,1 +1,0 @@
-"""Greek OCR source package."""

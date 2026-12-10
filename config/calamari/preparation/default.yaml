@@ -1,8 +1,0 @@
-# @package _global_
-
-preparation:
-  source_format: trocr_manifest
-  raw_root: data/processed/combined/pretraining
-  output_dir: ${data.dir}
-  copy_images: false
-  force: false

@@ -19,7 +19,7 @@ language/partition pool:
    train to 80% of lines, val to 90%, the rest to test.
 
 Combined manifests are rebuilt from the language-specific assignments, so a
-crop always has the same split in its language dataset and the combined
+crop always has the same split in its language dataset
 dataset. Current manifests are backed up once to ``BACKUP_DIR_NAME`` and the
 backup is the input pool on later runs, so re-running is deterministic.
 
@@ -705,106 +705,9 @@ def resplit_language_partition(root: Path, language: str, partition: str) -> dic
     return {"report": report, "after": after}
 
 
-def rebuild_combined_partition(partition: str, root: Path = PROCESSED_ROOT) -> dict:
-    """Rebuild combined manifests from the normalized language manifests.
-
-    A language is included only if its crops are present in the combined image
-    directory; rows whose crop is absent there are left out and reported.
-    """
-    combined_root = root / "combined" / partition
-    backup = backup_manifests(combined_root)
-    before, nfc_stats, _ = original_splits(combined_root)
-    combined_images = {path.name for path in (combined_root / "image").iterdir()}
-
-    after: dict[str, list[Row]] = {split: [] for split in SPLITS}
-    languages: dict[str, dict[str, object]] = {}
-    seen_names: set[str] = set()
-    for language in LANGUAGES:
-        language_root = root / language / partition
-        if not language_root.is_dir():
-            continue
-        language_splits = read_splits(language_root)
-        all_rows = [row for split in SPLITS for row in language_splits[split]]
-        present = sum(name in combined_images for name, _ in all_rows)
-        missing_sources = Counter(
-            page_key(name)[0] for name, _ in all_rows if name not in combined_images
-        )
-        included = present > 0
-        languages[language] = {
-            "included": included,
-            "rows": len(all_rows),
-            "rows_included": present if included else 0,
-            "rows_missing_from_combined_image_dir_by_source": dict(sorted(missing_sources.items())),
-        }
-        if not included:
-            continue
-        for split in SPLITS:
-            for image_name, text in language_splits[split]:
-                if image_name not in combined_images:
-                    continue
-                if image_name in seen_names:
-                    raise ValueError(
-                        f"Duplicate image name in combined {partition}/{split}: {image_name}"
-                    )
-                seen_names.add(image_name)
-                after[split].append((image_name, text))
-
-    for split in SPLITS:
-        after[split].sort()
-        write_manifest_atomic(combined_root / f"gt_{split}.txt", after[split])
-    report = {
-        "dataset": f"combined/{partition}",
-        "root": str(combined_root),
-        "generated_by": "src/preprocessing_data/resplit.py",
-        "input_manifests": "language manifests written by this run",
-        "backup": backup,
-        "nfc_of_previous_manifests": nfc_stats,
-        "languages": languages,
-        "counts": {"before": split_counts(before), "after": split_counts(after)},
-        "achieved_fractions": {
-            "overall": split_counts(after)["fractions"],
-            "per_source": split_by_key(after, lambda name: page_key(name)[0]),
-        },
-        "leakage": {"before": leakage_metrics(before), "after": leakage_metrics(after)},
-        "cross_language_identical_texts_across_splits": cross_language_shared_texts(
-            after, language_of_names(root, partition)
-        ),
-        "sha256": {
-            f"gt_{split}.txt": sha256(combined_root / f"gt_{split}.txt") for split in SPLITS
-        },
-    }
-    write_json(combined_root / REPORT_NAME, report)
-    return report["counts"]["after"]
-
-
-def language_of_names(root: Path, partition: str) -> dict[str, str]:
-    """Map each crop name in the language manifests of one partition to its language."""
-    return {
-        image_name: language
-        for language in LANGUAGES
-        if (root / language / partition).is_dir()
-        for split in SPLITS
-        for image_name, _ in parse_manifest(root / language / partition / f"gt_{split}.txt")
-    }
-
-
-def cross_language_shared_texts(rows: dict[str, list[Row]], language_of: dict[str, str]) -> list:
-    """List identical transcriptions that different languages put in different splits."""
-    owners: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
-    for split in SPLITS:
-        for image_name, text in rows[split]:
-            owners[text].add((split, language_of.get(image_name, ""), image_name))
-    return [
-        {"text": text, "rows": [list(owner) for owner in sorted(found)]}
-        for text, found in sorted(owners.items())
-        if len({split for split, _, _ in found}) > 1
-    ]
-
-
 def validate_partition(root: Path, language_of: dict[str, str] | None = None) -> None:
     """Fail if a name, transcription or page key spans splits, or an image is missing.
 
-    In combined datasets, pass ``language_of`` so transcriptions are compared
     within one language only: a page numeral such as "43" in Greek and in
     Syriac is two different physical lines.
     """
@@ -834,7 +737,7 @@ def validate_partition(root: Path, language_of: dict[str, str] | None = None) ->
 
 
 def main() -> None:
-    """Normalize language and combined TrOCR manifests."""
+    """Normalize language TrOCR manifests."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=PROCESSED_ROOT)
     root = parser.parse_args().root.resolve()
@@ -854,18 +757,13 @@ def main() -> None:
             }
             write_json(language_root / REPORT_NAME, report)
             summary[f"{language}/{partition}"] = report["counts"]["after"]
-        if (root / "combined" / partition).is_dir():
-            summary[f"combined/{partition}"] = rebuild_combined_partition(partition, root)
 
     for partition in PARTITIONS:
-        for dataset in (*LANGUAGES, "combined"):
+        for dataset in LANGUAGES:
             dataset_root = root / dataset / partition
             if not dataset_root.is_dir():
                 continue
-            validate_partition(
-                dataset_root,
-                language_of_names(root, partition) if dataset == "combined" else None,
-            )
+            validate_partition(dataset_root, None)
             if partition == "finetuning":
                 names = {
                     image_name

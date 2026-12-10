@@ -1,4 +1,4 @@
-"""Prepare Coptic PAGE XML exports for TrOCR / Calamari training.
+"""Prepare Coptic PAGE XML exports for TrOCR / Bibocr training.
 
 Like Syriac gold, every transcribed page goes to finetuning. There is no
 pretraining partition. Line crops are split 80/10/10 per manuscript so

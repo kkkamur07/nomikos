@@ -1,7 +1,7 @@
 """Add the Esteban and labelled Greek datasets to TrOCR pretraining.
 
 The source datasets are added to both ``greek/pretraining`` and
-``combined/pretraining``. Finetuning partitions are deliberately untouched.
+Finetuning partitions are deliberately untouched.
 Running the script repeatedly is safe: previously imported rows are replaced.
 """
 
@@ -26,7 +26,6 @@ ESTEBAN_ROOT = REPO_ROOT / "data" / "raw" / "greek_estaban"
 LABELLED_ROOT = REPO_ROOT / "data" / "raw" / "greek_labelled_data"
 TARGETS = (
     PROCESSED_ROOT / "greek" / "pretraining",
-    PROCESSED_ROOT / "combined" / "pretraining",
 )
 SPLITS = ("train", "val", "test")
 IMPORTED_PREFIXES = ("esteban__", "labelled__")
@@ -318,18 +317,6 @@ def apply_editorial_rules(text: str, image_name: str = "") -> tuple[str, dict[st
     return text, counts
 
 
-def normalize_editorial_counts(text: str) -> str:
-    """Drop editorial letter counts such as ``[10]``.
-
-    Stavronikita GT marks an illegible stretch with the number of missing
-    letters in square brackets. That number is not ink on the page, so it is
-    removed; the spaces it leaves are collapsed and the ends stripped.
-    """
-    if not EDITORIAL_LETTER_COUNT.search(text):
-        return text
-    return MULTIPLE_SPACES.sub(" ", EDITORIAL_LETTER_COUNT.sub("", text)).strip()
-
-
 def normalize_greek_gt(text: str) -> str:
     """Apply the agreed Greek GT normalizations."""
     return normalize_dash(
@@ -516,49 +503,6 @@ def write_manifest(path: Path, rows: list[tuple[str, str]]) -> None:
             output.write(f"{image_name}\t{text}\n")
 
 
-def rewrite_greek_manifests() -> dict[str, int]:
-    """Rewrite existing Greek GT and copy the new text into combined manifests."""
-    from .trocr_splits import rebuild_combined_partition
-
-    summary: dict[str, int] = {}
-    for partition in ("pretraining", "finetuning"):
-        greek_root = PROCESSED_ROOT / "greek" / partition
-        changed = 0
-        greek_text: dict[str, str] = {}
-        for split in SPLITS:
-            path = greek_root / f"gt_{split}.txt"
-            if not path.is_file():
-                continue
-            rows = []
-            for image_name, text in parse_manifest(path):
-                cleaned = normalize_greek_gt(text)
-                if cleaned != text:
-                    changed += 1
-                greek_text[image_name] = cleaned
-                rows.append((image_name, cleaned))
-            write_manifest(path, rows)
-        summary[f"greek_{partition}_rows_changed"] = changed
-        try:
-            rebuild_combined_partition(partition)
-            summary[f"combined_{partition}"] = 1
-        except FileNotFoundError:
-            combined_root = PROCESSED_ROOT / "combined" / partition
-            synced = 0
-            for split in SPLITS:
-                path = combined_root / f"gt_{split}.txt"
-                if not path.is_file():
-                    continue
-                rows = []
-                for image_name, text in parse_manifest(path):
-                    updated = greek_text.get(image_name, text)
-                    if updated != text:
-                        synced += 1
-                    rows.append((image_name, updated))
-                write_manifest(path, rows)
-            summary[f"combined_{partition}_rows_synced"] = synced
-    return summary
-
-
 def stage_partition(target: Path, imports: list[ImportRow]) -> tuple[Path, dict[str, int]]:
     """Build a validated replacement for one pretraining partition."""
     if not target.is_dir():
@@ -630,7 +574,7 @@ def replace_partitions(staged_targets: list[tuple[Path, Path]]) -> None:
 
 
 def main() -> None:
-    """Import both Greek datasets into Greek and combined pretraining only."""
+    """Import both Greek datasets into Greek pretraining only."""
     esteban_rows = resplit_import_rows(
         read_esteban_rows(ESTEBAN_ROOT),
         SPLIT_SEED,

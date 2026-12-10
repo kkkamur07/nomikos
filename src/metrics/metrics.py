@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any
@@ -28,16 +29,35 @@ def _words(text: str) -> list[str]:
     return text.split()
 
 
+def grapheme_clusters(text: str) -> list[str]:
+    """Split ``text`` into user-perceived characters: base plus combining marks.
+
+    Unicode flags combining marks (category M*) as attaching to the previous
+    codepoint, so this is mechanical and language-independent. For NFC Greek
+    and Armenian it equals the codepoint split; for Syriac and Coptic, whose
+    marks have no precomposed forms, a pointed letter becomes one cluster. A
+    leading orphan mark (no base before it) counts as its own cluster.
+    """
+    clusters: list[str] = []
+    for character in text:
+        if clusters and unicodedata.category(character).startswith("M"):
+            clusters[-1] += character
+        else:
+            clusters.append(character)
+    return clusters
+
+
 def compute_text_metrics(
     references: Sequence[str],
     predictions: Sequence[str],
 ) -> dict[str, float]:
-    """Compute corpus CER, WER, exact-match, and SROIE metrics."""
+    """Compute corpus CER, grapheme char_cer, WER, exact-match, and SROIE metrics."""
     if len(references) != len(predictions):
         raise ValueError("references and predictions must have the same length.")
     if not references:
         return {
             "cer": 0.0,
+            "char_cer": 0.0,
             "wer": 0.0,
             "exact_match": 0.0,
             "sroie_precision": 0.0,
@@ -52,6 +72,8 @@ def compute_text_metrics(
 
     character_edits = 0
     reference_characters = 0
+    cluster_edits = 0
+    reference_clusters = 0
     word_edits = 0
     reference_words = 0
     exact_matches = 0
@@ -62,6 +84,9 @@ def compute_text_metrics(
     for reference, prediction in zip(references, predictions, strict=True):
         character_edits += edit_distance(reference, prediction)
         reference_characters += len(reference)
+        reference_grapheme = grapheme_clusters(reference)
+        cluster_edits += edit_distance(reference_grapheme, grapheme_clusters(prediction))
+        reference_clusters += len(reference_grapheme)
         exact_matches += int(reference == prediction)
 
         reference_tokens = _words(reference)
@@ -76,6 +101,7 @@ def compute_text_metrics(
         predicted_sroie_words += len(prediction_tokens)
 
     cer = character_edits / reference_characters if reference_characters else 0.0
+    char_cer = cluster_edits / reference_clusters if reference_clusters else 0.0
     wer = word_edits / reference_words if reference_words else 0.0
     exact_match = exact_matches / len(references)
     sroie_precision = matched_sroie_words / predicted_sroie_words if predicted_sroie_words else 0.0
@@ -87,6 +113,7 @@ def compute_text_metrics(
     )
     return {
         "cer": cer,
+        "char_cer": char_cer,
         "wer": wer,
         "exact_match": exact_match,
         "sroie_precision": sroie_precision,

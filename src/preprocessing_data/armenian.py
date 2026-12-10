@@ -35,7 +35,6 @@ SOURCE_NAMES = (
 RAW_ROOT = REPO_ROOT / "data" / "raw" / "armenian"
 PROCESSED_ROOT = REPO_ROOT / "data" / "processed"
 ARMENIAN_ROOT = PROCESSED_ROOT / "armenian"
-COMBINED_ROOT = PROCESSED_ROOT / "combined"
 SEED = 1111
 PRETRAINING_RATIO = 0.7
 SPLIT_RATIOS = (0.8, 0.1, 0.1)
@@ -367,48 +366,6 @@ def hardlink_or_copy(source: Path, destination: Path) -> None:
         shutil.copy2(source, destination)
 
 
-def build_combined_dataset(armenian_staging: Path, combined_staging: Path) -> dict:
-    """Rebuild combined pretraining and finetuning datasets from each language."""
-    if combined_staging.exists():
-        shutil.rmtree(combined_staging)
-    language_roots = {
-        "greek": PROCESSED_ROOT / "greek",
-        "syriac": PROCESSED_ROOT / "syriac",
-        "armenian": armenian_staging,
-    }
-    summary: dict[str, dict[str, int]] = {}
-
-    for partition in ("pretraining", "finetuning"):
-        partition_root = combined_staging / partition
-        image_dir = partition_root / "image"
-        image_dir.mkdir(parents=True, exist_ok=True)
-        partition_summary: dict[str, int] = {}
-
-        for split in ("train", "val", "test"):
-            combined_rows: list[tuple[str, str]] = []
-            seen_names: set[str] = set()
-            for language, language_root in language_roots.items():
-                source_root = language_root / partition
-                manifest = source_root / f"gt_{split}.txt"
-                if not manifest.exists():
-                    raise FileNotFoundError(f"Missing {language} manifest: {manifest}")
-                for image_name, text in parse_ground_truth(manifest):
-                    if image_name in seen_names:
-                        raise ValueError(
-                            f"Duplicate image name in combined {partition}/{split}: {image_name}"
-                        )
-                    seen_names.add(image_name)
-                    source_image = source_root / "image" / image_name
-                    if not source_image.is_file():
-                        raise FileNotFoundError(f"Missing source crop: {source_image}")
-                    hardlink_or_copy(source_image, image_dir / image_name)
-                    combined_rows.append((image_name, text))
-            write_ground_truth(partition_root / f"gt_{split}.txt", combined_rows)
-            partition_summary[split] = len(combined_rows)
-        summary[partition] = partition_summary
-    return summary
-
-
 def validate_dataset(root: Path) -> dict[str, dict[str, int]]:
     """Ensure every manifest row has an image and no split overlaps."""
     summary: dict[str, dict[str, int]] = {}
@@ -458,17 +415,12 @@ def main() -> None:
     """Run the complete Armenian migration and remove validated source copies."""
     raw_sources = copy_raw_exports()
     armenian_staging = PROCESSED_ROOT / ".armenian_staging"
-    combined_staging = PROCESSED_ROOT / ".combined_staging"
 
     armenian_summary = build_armenian_dataset(raw_sources, armenian_staging)
-    combined_summary = build_combined_dataset(armenian_staging, combined_staging)
     validate_dataset(armenian_staging)
-    validate_dataset(combined_staging)
 
     replace_tree(armenian_staging, ARMENIAN_ROOT)
-    replace_tree(combined_staging, COMBINED_ROOT)
     final_armenian = validate_dataset(ARMENIAN_ROOT)
-    final_combined = validate_dataset(COMBINED_ROOT)
 
     for source_name in SOURCE_NAMES:
         source = REPO_ROOT / source_name
@@ -478,9 +430,7 @@ def main() -> None:
     summary = {
         "raw_root": str(RAW_ROOT),
         "armenian": armenian_summary,
-        "combined": combined_summary,
         "validated_armenian": final_armenian,
-        "validated_combined": final_combined,
         "removed_root_sources": list(SOURCE_NAMES),
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))

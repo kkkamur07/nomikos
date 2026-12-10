@@ -1,5 +1,0 @@
-# @package training
-
-learning_rate:  
-weight_decay: 0.01
-warmup_ratio: 0.09

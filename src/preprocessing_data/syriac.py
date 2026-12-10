@@ -10,8 +10,8 @@ beside a `page/` directory with PAGE XML files, then writes:
       manifests/{train,val,test}.jsonl
       summary.json
 
-The `images/` + `labels/` layout can be flattened into a Calamari pack with
-`model/preprocessing/prepare_calamari_data.py`.
+The `images/` + `labels/` layout can be flattened into a Bibocr pack with
+`model/preprocessing/prepare_bibocr_data.py`.
 """
 
 from __future__ import annotations

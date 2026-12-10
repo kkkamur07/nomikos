@@ -10,8 +10,8 @@ _SEQUENCE_LENGTH_METRIC = re.compile(
     r"sequence_length_(\d{3})_(\d{3})_(samples|reference_characters|character_errors|cer)$"
 )
 # Headline metrics per section; anything else for that phase falls through to ``extra/``.
-_HEADLINE_METRICS = frozenset({"cer", "wer", "exact_match", "loss"})
-_TEST_HEADLINE_METRICS = frozenset({"cer", "wer", "exact_match"})
+_HEADLINE_METRICS = frozenset({"cer", "char_cer", "wer", "exact_match", "loss"})
+_TEST_HEADLINE_METRICS = frozenset({"cer", "char_cer", "wer", "exact_match"})
 _SYSTEM_SUFFIXES = ("_runtime", "_samples_per_second", "_steps_per_second")
 _SYSTEM_KEYS = frozenset({"total_flos"})
 _AXIS_KEYS = frozenset({"epoch", "step"})
