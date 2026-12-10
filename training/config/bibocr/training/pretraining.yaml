@@ -1,0 +1,17 @@
+# @package _global_
+
+training:
+  mode: train
+  checkpoint: null
+  epochs: 150
+  batch_size: 16
+  num_workers: 16
+  seed: 1111
+  device: auto
+  ema_decay: 0.99
+  checkpoint_top_k: 1
+  learning_rate: 0.001
+  weight_decay: 0.01
+  warmup_ratio: 0.09
+  early_stopping_patience: 20  # epochs without eval_cer improvement before stopping; null = disabled
+  early_stopping_min_delta: 0.00001  # improvement must exceed this absolute eval_cer (0-1 fraction): 0.001 % CER

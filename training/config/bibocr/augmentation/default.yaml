@@ -1,0 +1,16 @@
+# @package augmentation
+probability: 1.0
+# 5 augmented copies per line, plus the original. Ops per copy are fixed:
+# easy 3 light ops, mild 2 mild ops, hard 1 heavy op, none = identical copy,
+# random = draw the tier uniformly (1/3 each) at every access, then behave
+# exactly like that tier (same 3/2/1 chained ops, uniform within the pool).
+# The five counts must sum to 5 or training refuses to start.
+copies:
+  none: 0
+  easy: 2
+  mild: 2
+  hard: 1
+  random: 0
+# null = per-tier chain lengths above; an integer forces that many ops on
+# every augmented copy. Not used by the tier-segregation study.
+operations_per_copy: null

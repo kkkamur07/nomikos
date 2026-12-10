@@ -1,0 +1,8 @@
+# @package _global_
+
+preparation:
+  source_format: trocr_manifest
+  raw_root: null  # combined partition removed 2026-11-17
+  output_dir: ${data.dir}
+  copy_images: false
+  force: false
