@@ -370,6 +370,15 @@ on all 14 pages). The growth stage costs 0.03 to 0.08 s per page in
 isolation (min of 5, detection cached); end to end timing on the four pages
 is dominated by ONNX inference variance on shared machines.
 
+### Point cleanup (0.4.3)
+
+Since 0.4.3 every served ring is tidied at 1 px (`tidy_ring`, see the
+[package README](../../nomikos_inference/README.md#polygon-point-cleanup-043)):
+the traced outline is rounded to whole pixels, and its one-pixel steps survive
+the 0.5 px outline fit. On the eight study pages this removes 36% of points
+(median 42 to 24 per line) at a worst Hausdorff of 1.43 px and IoU of 0.919;
+13 of 572 crop boxes move. Quads are untouched.
+
 ## Publication and registry
 
 The artifact is published at

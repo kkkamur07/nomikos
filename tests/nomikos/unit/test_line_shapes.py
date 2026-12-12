@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
+import time
+from pathlib import Path
+
 import pytest
 from shapely.geometry import Polygon
 
+from backend.annotation.application import line_shapes
 from backend.annotation.application.line_shapes import (
     MAX_RING_POINTS,
+    SLIT_WIDTH_PX,
     CutError,
     offset_cut_x,
     piece_baseline,
@@ -16,6 +22,7 @@ from backend.annotation.application.line_shapes import (
     split_by_line,
     union_polygon_group,
 )
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring
 
 
 def _rect(x0: float, x1: float, y0: float, y1: float) -> list[list[float]]:
@@ -83,6 +90,138 @@ class TestUnion:
 
         assert 4 <= len(ring) <= MAX_RING_POINTS
         _shape(ring)
+
+
+#: Real neighbour-line pairs from the 2026-12-03 point-density study pages.
+PAIRS = json.loads((Path(__file__).parent / "fixtures" / "union_pairs.json").read_text())
+
+
+def _deepest_crack(ring: list[list[float]], pieces: list[list[list[float]]]) -> float:
+    """Length of the longest inlet narrower than ``SLIT_WIDTH_PX`` that runs between two pieces.
+
+    Hairlines a hundredth of a pixel wide, which the buffer round trip leaves along
+    any long edge, are opened away first; they are not cracks.
+    """
+    shape, radius = Polygon(ring), SLIT_WIDTH_PX / 2
+    closed = shape.buffer(radius, join_style="mitre").buffer(-radius, join_style="mitre")
+    gaps = closed.difference(shape).buffer(-0.1).buffer(0.1)
+    near = [Polygon(piece).buffer(1.0) for piece in pieces]
+    depth = 0.0
+    for part in getattr(gaps, "geoms", [gaps]):
+        if part.is_empty or sum(part.intersects(piece) for piece in near) < 2:
+            continue
+        x0, y0, x1, y1 = part.bounds
+        depth = max(depth, x1 - x0, y1 - y0)
+    return depth
+
+
+def _without_slit_fill(monkeypatch: pytest.MonkeyPatch, pieces: list) -> list[list[float]]:
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            line_shapes, "_fill_slits", lambda merged, polygons, budget, grid=None: merged
+        )
+        return union_polygon_group(pieces)
+
+
+class TestSlits:
+    """Two nearly touching lines used to leave a 1 to 2 px crack deep into their union."""
+
+    def test_a_one_pixel_slit_between_two_pieces_is_filled(self) -> None:
+        upper = _rect(0, 100, 0, 10)
+        lower = [[0, 11], [90, 11], [90, 10], [100, 10], [100, 20], [0, 20]]
+
+        ring = union_polygon_group([upper, lower])
+
+        assert _shape(ring).area == 2000
+        assert sorted(map(tuple, ring)) == [(0, 0), (0, 20), (100, 0), (100, 20)]
+
+    def test_a_gap_wider_than_the_slit_width_is_left_open(self) -> None:
+        upper = _rect(0, 100, 0, 10)
+        lower = [[0, 14], [90, 14], [90, 10], [100, 10], [100, 20], [0, 20]]
+
+        ring = union_polygon_group([upper, lower])
+
+        assert _shape(ring).area == 2000 - 90 * 4
+
+    def test_a_notch_in_one_piece_is_not_a_slit(self) -> None:
+        notched = [[0, 0], [40, 0], [40, 8], [41, 8], [41, 0], [100, 0], [100, 10], [0, 10]]
+
+        ring = union_polygon_group([notched, _rect(0, 100, 10, 20)])
+
+        assert _shape(ring).area == 2000 - 8
+
+    def test_a_notch_ending_a_pixel_from_another_piece_is_not_a_slit(self) -> None:
+        # Both walls and the floor of the notch are the first piece's own outline;
+        # the second piece is only near its floor, so the notch stays as drawn.
+        notched = [[0, 0], [40, 0], [40, 9], [42, 9], [42, 0], [100, 0], [100, 10], [0, 10]]
+
+        ring = union_polygon_group([notched, _rect(0, 100, 10, 20)])
+
+        assert _shape(ring).area == 2000 - 18
+
+    @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_real_nearly_touching_lines_merge_without_a_crack(
+        self, pair: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pieces = pair["pieces"]
+        before = _without_slit_fill(monkeypatch, pieces)
+
+        ring = union_polygon_group(pieces)
+
+        shape = _shape(ring)
+        assert _deepest_crack(before, pieces) >= 10, (
+            "the fixture pair should crack without the fill"
+        )
+        assert _deepest_crack(ring, pieces) <= 5
+        assert all(shape.buffer(0.6).covers(Polygon(piece)) for piece in pieces)
+        # Only the inlets were filled, and any bay they sealed: nothing grows past
+        # the outer outline of the old union's close.
+        radius = SLIT_WIDTH_PX / 2
+        closed = (
+            Polygon(before).buffer(radius, join_style="mitre").buffer(-radius, join_style="mitre")
+        )
+        assert Polygon(closed.exterior).buffer(1.0).covers(shape)
+
+    @pytest.mark.parametrize("pair", PAIRS["apart"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_real_lines_further_apart_than_a_slit_merge_as_before(
+        self, pair: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pieces = pair["pieces"]
+
+        assert union_polygon_group(pieces) == _without_slit_fill(monkeypatch, pieces)
+
+    @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_a_real_line_split_and_rejoined_is_unchanged_by_the_fill(
+        self, pair: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        line = pair["pieces"][0]
+        xs = [point[0] for point in line]
+        halves = list(split_at_x(line, (min(xs) + max(xs)) / 2, rtl=False))
+
+        rejoined = union_polygon_group(halves)
+
+        assert rejoined == _without_slit_fill(monkeypatch, halves)
+        original = Polygon(line)
+        assert _shape(rejoined).symmetric_difference(original).area / original.area < 0.03
+
+
+class TestTidy:
+    """Merge and split outputs go through ``tidy_ring`` at 0.5 px."""
+
+    @pytest.mark.parametrize("pair", PAIRS["slit"], ids=lambda p: f"{p['page']}-{p['segmenter']}")
+    def test_union_and_split_outputs_are_tidy(self, pair: dict) -> None:
+        line = pair["pieces"][0]
+        xs = [point[0] for point in line]
+        left, right = split_at_x(line, (min(xs) + max(xs)) / 2, rtl=False)
+        union = union_polygon_group(pair["pieces"])
+
+        for ring in (left, right, union):
+            assert tidy_ring(ring) == ring
+
+    def test_collinear_run_left_by_a_cut_goes(self) -> None:
+        slanted = [[0, 0], [50, 0.3], [100, 0], [100, 20], [0, 20]]
+
+        assert union_polygon_group([slanted]) == [[0, 0], [100, 0], [100, 20], [0, 20]]
 
 
 class TestSimplify:
@@ -182,3 +321,68 @@ class TestReadsRtl:
     )
     def test_the_first_strong_character_decides(self, text: str, expected: bool) -> None:
         assert reads_rtl(text) is expected
+
+
+class TestHugeCoordinates:
+    """Saved lines bound the point count but not the values; a merge must stay fast."""
+
+    def test_a_crack_far_out_on_the_page_is_still_filled_quickly(self) -> None:
+        far = 1_000_000_000
+        upper = _rect(far, far + 100, far, far + 10)
+        lower = [
+            [far, far + 12],
+            [far + 90, far + 12],
+            [far + 90, far + 10],
+            [far + 100, far + 10],
+            [far + 100, far + 20],
+            [far, far + 20],
+        ]
+
+        started = time.perf_counter()
+        ring = union_polygon_group([upper, lower])
+
+        assert time.perf_counter() - started < 2.0
+        assert _shape(ring).area == 2000
+
+    def test_a_crack_a_billion_pixels_long_is_left_and_the_merge_is_quick(self) -> None:
+        far = 1_000_000_000
+        upper = _rect(0, far, 0, 10)
+        lower = [[0, 12], [far - 10, 12], [far - 10, 10], [far, 10], [far, 20], [0, 20]]
+
+        started = time.perf_counter()
+        ring = union_polygon_group([upper, lower])
+
+        assert time.perf_counter() - started < 2.0
+        assert _shape(ring).is_valid
+
+
+def _comb(x0: float, offset: float, teeth: int = 60, pitch: float = 8, depth: float = 300):
+    """A 10 px spine with ``teeth`` 3 px teeth rising ``depth`` above it (243 points)."""
+    width = teeth * pitch
+    points = [[x0, 10], [x0 + width, 10], [x0 + width, 0]]
+    for index in reversed(range(teeth)):
+        x = x0 + index * pitch + offset
+        points += [[x + 3, 0], [x + 3, -depth], [x, -depth], [x, 0]]
+    return [*points, [x0, 0]]
+
+
+class TestSlitWorkBudget:
+    """Slit filling spends a bounded amount per merge, whatever the selection."""
+
+    def test_twenty_interlocking_combs_merge_quickly_into_a_valid_outline(self) -> None:
+        # Ten pairs of combs whose teeth interleave 1 px apart: 1,200 open cracks,
+        # each 600 px around, walled by two lines. Unbounded, this took 40 s.
+        lines = []
+        for pair in range(10):
+            x0 = pair * 480
+            lines += [_comb(x0, 1), _comb(x0, 5)]
+        assert all(len(line) <= MAX_RING_POINTS and Polygon(line).is_valid for line in lines)
+
+        started = time.perf_counter()
+        ring = union_polygon_group(lines)
+
+        assert time.perf_counter() - started < 1.0
+        # Unfilled teeth push the outline over the point cap, so it comes back
+        # simplified; what matters is a valid ring under the cap.
+        assert _shape(ring).area > 0
+        assert 4 <= len(ring) <= MAX_RING_POINTS

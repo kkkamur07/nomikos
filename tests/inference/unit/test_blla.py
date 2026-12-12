@@ -106,3 +106,23 @@ def test_nearest_resize_repeats_source_pixels_rather_than_blending() -> None:
 # assertions on the same artifact and the same page; the `run_model` dispatch increment is
 # covered by `test_transcribe_batch_isolation.py`'s runner fixture and end to end by
 # `test_cli_run.py`. Cutting it removes a second full model execution from the unit lane.
+
+
+def test_served_blla_rings_are_already_tidy() -> None:
+    """blla's own cleanup leaves no edge under 3 px, so the shared tidy is a no-op on it.
+
+    Real served rings from the 2026-12-03 point-density study pages.
+    """
+    import json
+    from pathlib import Path
+
+    from nomikos_inference.preprocessing.segment_geometry import tidy_ring
+
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "tidy_rings.json"
+    served = [
+        r["points"] for r in json.loads(fixture.read_text())["rings"] if r["source"] == "blla"
+    ]
+
+    assert served
+    for points in served:
+        assert tidy_ring(points) is points

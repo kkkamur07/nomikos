@@ -7,11 +7,14 @@ covered-redraw skip, the part lock, and the commit switch.
 
 from __future__ import annotations
 
+import math
+import time
 import uuid
 from uuid import UUID
 
 import pytest
 
+import nomikos_inference.preprocessing.segment_geometry as geometry
 from backend.core.exceptions import NotFoundError
 from backend.document.application.segment_merge_service import SegmentMergeService
 from backend.document.infrastructure.orm_models import (
@@ -22,6 +25,7 @@ from backend.document.infrastructure.orm_models import (
     LineSource,
 )
 from backend.ml.domain.segment import CanonicalBlock, CanonicalLine, CanonicalSegmentResult
+from nomikos_inference.contracts.common import MAX_GEOMETRY_POINTS
 
 
 def _box(x0: float, y0: float, x1: float, y1: float) -> list[list[float]]:
@@ -297,3 +301,126 @@ def test_commit_false_leaves_the_transaction_to_the_caller() -> None:
     # The run record, then deletes and new blocks, are flushed so the inserts that
     # follow see them.
     assert session.flushes == 3
+
+
+def test_ingest_tidies_points_and_mask_and_keeps_a_tidy_ring_as_is() -> None:
+    """Results from an inference server older than the serving-side tidy are tidied here."""
+    cluttered = [[0.0, 0.0], [50.0, 0.0], [50.0, 0.0], [100.0, 0.3], [100.0, 20.0], [0.0, 20.0]]
+    tidy = _box(0, 40, 100, 60)
+    session = _Session(_part([]))
+    segment = CanonicalSegmentResult(
+        lines=[_canonical_line("cluttered", cluttered), _canonical_line("tidy", tidy, order=1)]
+    )
+
+    SegmentMergeService().apply_sync(
+        session, part_id=uuid.uuid4(), canonical_segment=segment, job_id=uuid.uuid4()
+    )
+
+    first, second = _added_lines(session)
+    assert first.points == [[0.0, 0.0], [100.0, 0.3], [100.0, 20.0], [0.0, 20.0]]
+    assert first.mask == {"points": first.points}
+    assert second.points == tidy
+    assert second.mask == {"points": tidy}
+
+
+def test_a_million_point_mask_is_clamped_quickly_on_ingest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The mask is an untyped dict from the agent; its ring must not cost quadratic work.
+
+    The quadratic simplicity check only ever sees a clamped ring. (The run record
+    keeps a JSON copy of the raw result, which is linear and not measured here.)
+    """
+    checked: list[int] = []
+    simple = geometry._is_simple_ring
+    monkeypatch.setattr(
+        geometry, "_is_simple_ring", lambda ring: checked.append(len(ring)) or simple(ring)
+    )
+    count = 1_000_000
+    mask_ring = [
+        [
+            1000.0 + 500.0 * math.cos(2 * math.pi * i / count),
+            1000.0 + 50.0 * math.sin(2 * math.pi * i / count),
+        ]
+        for i in range(count)
+    ]
+    line = _canonical_line("huge", _box(500, 950, 1500, 1050))
+    line.mask = {"points": mask_ring}
+    session = _Session(_part([]))
+    segment = CanonicalSegmentResult(lines=[line])
+
+    started = time.perf_counter()
+    SegmentMergeService().apply_sync(
+        session, part_id=uuid.uuid4(), canonical_segment=segment, job_id=uuid.uuid4()
+    )
+    elapsed = time.perf_counter() - started
+
+    (added,) = _added_lines(session)
+    assert elapsed < 2.0
+    assert max(checked, default=0) <= MAX_GEOMETRY_POINTS
+    assert 4 <= len(added.mask["points"]) <= MAX_GEOMETRY_POINTS
+
+
+def test_a_mask_that_is_not_a_ring_of_numbers_is_stored_as_sent() -> None:
+    line = _canonical_line("odd", _box(0, 0, 100, 20))
+    odd = {"points": [["a"], ["b"], ["c"], ["d"]]}
+    line.mask = odd
+    session = _Session(_part([]))
+
+    SegmentMergeService().apply_sync(
+        session,
+        part_id=uuid.uuid4(),
+        canonical_segment=CanonicalSegmentResult(lines=[line]),
+        job_id=uuid.uuid4(),
+    )
+
+    (added,) = _added_lines(session)
+    assert added.mask == odd
+
+
+@pytest.mark.parametrize(
+    "ring",
+    [
+        [[10**400, 0], [1, 1], [2, 2], [3, 3]],
+        [[float("nan"), 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]],
+        [[float("inf"), 0.0], [1.0, 1.0], [2.0, 2.0], [3.0, 3.0]],
+    ],
+    ids=["int-too-large-for-a-float", "nan", "inf"],
+)
+def test_a_mask_with_a_coordinate_no_float_can_hold_is_stored_as_sent(
+    ring: list[list[float]],
+) -> None:
+    line = _canonical_line("odd", _box(0, 0, 100, 20))
+    odd = {"points": ring}
+    line.mask = odd
+    session = _Session(_part([]))
+
+    SegmentMergeService().apply_sync(
+        session,
+        part_id=uuid.uuid4(),
+        canonical_segment=CanonicalSegmentResult(lines=[line]),
+        job_id=uuid.uuid4(),
+    )
+
+    (added,) = _added_lines(session)
+    assert added.mask == odd
+    assert added.mask["points"] is ring
+
+
+def test_a_mask_too_long_to_tidy_with_an_int_too_large_for_a_float_is_stored_as_sent() -> None:
+    """Over ``TIDY_MAX_POINTS`` the ring is clamped first, which also converts to float."""
+    ring = [[10**400, 0]] + [[float(i), float(i % 7)] for i in range(geometry.TIDY_MAX_POINTS + 10)]
+    line = _canonical_line("odd", _box(0, 0, 100, 20))
+    odd = {"points": ring}
+    line.mask = odd
+    session = _Session(_part([]))
+
+    SegmentMergeService().apply_sync(
+        session,
+        part_id=uuid.uuid4(),
+        canonical_segment=CanonicalSegmentResult(lines=[line]),
+        job_id=uuid.uuid4(),
+    )
+
+    (added,) = _added_lines(session)
+    assert added.mask["points"] is ring

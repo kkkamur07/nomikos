@@ -55,6 +55,14 @@ shutil.copy2(root / "nomikos_inference" / "__init__.py", dest / "nomikos_inferen
 shutil.copy2(root / "nomikos_inference" / "admission.py", dest / "nomikos_inference" / "admission.py")
 shutil.copy2(root / "nomikos_inference" / "settings.py", dest / "nomikos_inference" / "settings.py")
 shutil.copy2(root / "nomikos_inference" / "registry.yaml", dest / "nomikos_inference" / "registry.yaml")
+# tidy_ring for merges, splits and segment ingest; numpy only, like the rest of
+# what the platform API imports from nomikos_inference.
+(dest / "nomikos_inference" / "preprocessing").mkdir()
+for name in ("__init__.py", "segment_geometry.py"):
+    shutil.copy2(
+        root / "nomikos_inference" / "preprocessing" / name,
+        dest / "nomikos_inference" / "preprocessing" / name,
+    )
 shutil.copytree(
     root / "nomikos_inference" / "contracts",
     dest / "nomikos_inference" / "contracts",

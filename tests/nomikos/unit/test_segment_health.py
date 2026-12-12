@@ -7,6 +7,13 @@ hazard imagined afterwards. Those are called out where they sit.
 
 from __future__ import annotations
 
+import json
+import math
+from pathlib import Path
+
+from shapely.geometry import Polygon as ShapelyPolygon
+
+from backend.annotation.application.line_shapes import split_at_x
 from backend.annotation.application.segment_health import (
     PageStats,
     Segment,
@@ -27,6 +34,7 @@ from backend.annotation.application.segment_health import (
     page_stats,
     polygon_area,
 )
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring
 
 PAGE_WIDTH = 2400.0
 PAGE_HEIGHT = 3400.0
@@ -515,3 +523,38 @@ def _crosses(a, b, c, d) -> bool:
     if d1 != d2 and d3 != d4:
         return True
     return any((on(a, b, c), on(a, b, d), on(c, d, a), on(c, d, b)))
+
+
+class TestMergeGroupTidy:
+    """The envelope samples every piece at every other piece's columns; the tidy undoes it."""
+
+    @staticmethod
+    def wavy(x0: float, x1: float, y: float, count: int) -> list[list[float]]:
+        step = (x1 - x0) / (count - 1)
+        top = [[x0 + i * step, y - 30.0 + 4.0 * math.sin(i / 3.0)] for i in range(count)]
+        bottom = [[x0 + i * step, y + 30.0 + 4.0 * math.cos(i / 3.0)] for i in range(count)]
+        return top + bottom[::-1]
+
+    def test_dense_pieces_merge_under_the_stored_point_cap(self) -> None:
+        pieces = [self.wavy(0.0, 1000.0, 500.0, 200), self.wavy(1010.0, 2000.0, 500.0, 200)]
+
+        merged = merge_polygon_group(pieces)
+
+        assert len(merged) <= 256
+        assert _is_simple(merged)
+
+    def test_real_line_split_and_rejoined_is_tidy_and_covers_both_pieces(self) -> None:
+        pairs = json.loads((Path(__file__).parent / "fixtures" / "union_pairs.json").read_text())
+        for pair in pairs["slit"]:
+            line = pair["pieces"][0]
+            xs = [point[0] for point in line]
+            left, right = split_at_x(line, (min(xs) + max(xs)) / 2, rtl=False)
+            union = ShapelyPolygon(left).union(ShapelyPolygon(right))
+
+            merged = merge_polygon_group([left, right])
+
+            assert len(merged) < len(left) + len(right)
+            assert tidy_ring(merged) == merged
+            shape = ShapelyPolygon(merged)
+            assert shape.is_valid
+            assert shape.intersection(union).area / shape.union(union).area >= 0.97

@@ -17,6 +17,7 @@ from nomikos_inference.contracts.segment import SegmentBlock, SegmentLine, Segme
 from nomikos_inference.preprocessing.segment_geometry import (
     clamp_polygon_vertices,
     simplify_blla_boundary,
+    tidy_ring,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,9 +118,10 @@ def build_blla_segment_response(
         # Clamp to the stored-geometry cap before the segment contract (which
         # enforces it with ``max_length``) rejects the line, so a denser ring is
         # coarsened rather than failing the whole page.
-        capped_points = clamp_polygon_vertices(
-            simplified_points,
-            max_points=MAX_GEOMETRY_POINTS,
+        # ``tidy_ring`` keeps both segmenters under one rule; blla's own
+        # cleanup already leaves nothing it would remove.
+        capped_points = tidy_ring(
+            clamp_polygon_vertices(simplified_points, max_points=MAX_GEOMETRY_POINTS)
         )
         if len(capped_points) < 4:
             first_failure = first_failure or ValueError(

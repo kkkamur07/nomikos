@@ -1434,7 +1434,7 @@ wheels = [
 
 [[package]]
 name = "nomikos-inference"
-version = "0.4.2"
+version = "0.4.3"
 source = { virtual = "." }
 dependencies = [
     { name = "huggingface-hub" },

@@ -283,6 +283,25 @@ Prefetch Hub weights without running inference:
 PYTHONPATH=. python scripts/hf/fetch_model.py syriac-calamari-v2 --registry-tag stable
 ```
 
+## Polygon point cleanup (0.4.3)
+
+Every served line polygon goes through `tidy_ring` (`nomikos_inference/preprocessing/segment_geometry.py`):
+closed Douglas-Peucker (a numpy port that keeps exactly the points `cv2.approxPolyDP` keeps) repeated
+until it removes nothing, kept only when the result has at least 4 points and is still one simple ring
+with the same orientation; otherwise the polygon is served as it was. It never adds or moves a vertex,
+and running it twice changes nothing. The module needs only numpy, because the platform API calls it on
+merges, splits and segment ingest and its image installs neither opencv nor pyclipper.
+
+| Where | Tolerance | Effect on the study pages |
+|---|---|---|
+| ppocr serving (`ppocr_det/response.py`) | 1 px | 36% fewer points; Hausdorff at most 1.43 px; 13 of 572 crop boxes move |
+| blla serving (`blla_runtime.py`) | 0.5 px | none (blla's own cleanup already leaves no edge under 3 px) |
+| platform: segment ingest, union merge and splits, health fragment merge (capped at 256 points) | 0.5 px | 50 to 65% fewer points on merges; no crop box moves |
+
+Manual editor saves and PAGE XML export are not tidied. Tidying at 0.5 px a ring already tidied at 1 px
+changes nothing, so the platform never undoes or redoes the ppocr result. Measurements and the choice of
+tolerances: [`docs/inference/point-density-study-2026-12-03/report.md`](https://github.com/kkkamur07/nomikos/blob/main/docs/inference/point-density-study-2026-12-03/report.md).
+
 ## Contracts
 
 Shared Pydantic schemas in `nomikos_inference/contracts/` define the wire format for inference endpoints:

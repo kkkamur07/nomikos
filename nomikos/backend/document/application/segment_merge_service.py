@@ -45,6 +45,8 @@ from backend.document.infrastructure.orm_models import (
 )
 from backend.ml.application.model_identity import EMPTY_MODEL_IDENTITY, ModelIdentity
 from backend.ml.domain.segment import CanonicalBlock, CanonicalLine, CanonicalSegmentResult
+from nomikos_inference.contracts.common import MAX_GEOMETRY_POINTS
+from nomikos_inference.preprocessing.segment_geometry import tidy_ring, tidy_ring_capped
 
 
 @dataclass(frozen=True)
@@ -317,6 +319,27 @@ def _add_blocks(
     return blocks_by_external_id
 
 
+def _tidy_mask(mask: dict | None) -> dict | None:
+    """A ``{"points": ring}`` mask with its ring tidied; any other shape as given.
+
+    The mask is an untyped dict from the agent, so its ring is held to the same
+    ``MAX_GEOMETRY_POINTS`` cap as a line's points (``tidy_ring_capped`` clamps
+    a ring too long to tidy before tidying it).
+    """
+    if not isinstance(mask, dict):
+        return mask
+    points = mask.get("points")
+    if not isinstance(points, list) or len(points) < 4:
+        return mask
+    try:
+        tidied = tidy_ring_capped(points, MAX_GEOMETRY_POINTS)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        # Not a ring of [x, y] finite numbers (an int too large for a float
+        # overflows): stored as the agent sent it, as before.
+        return mask
+    return {**mask, "points": tidied}
+
+
 def _kraken_line(
     part_id: UUID,
     line_data: CanonicalLine,
@@ -334,9 +357,11 @@ def _kraken_line(
         part_id=part_id,
         block_id=block.id if block is not None else None,
         baseline=line_data.baseline,
-        mask=line_data.mask,
+        # Tidied here too, for results from inference servers older than the
+        # serving-side tidy. Idempotent, so a tidied result comes through as is.
+        mask=_tidy_mask(line_data.mask),
         kind=line_data.kind,
-        points=line_data.points,
+        points=tidy_ring(line_data.points),
         source=LineSource.kraken,
         source_metadata={
             **line_data.source_metadata,

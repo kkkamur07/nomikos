@@ -9,7 +9,7 @@
 # wheel is built explicitly (`uv build`), not installed into every dev venv.
 [project]
 name = "nomikos-inference"
-version = "0.4.2"
+version = "0.4.3"
 description = "Manuscript segmentation and transcription runtime for the nomikos platform"
 readme = "nomikos_inference/README.md"
 license = "Apache-2.0"

@@ -32,6 +32,7 @@ from nomikos_inference.architectures.ppocr_det.response import (
     build_refined_ppocr_det_response,
     synthetic_baseline_points,
 )
+from nomikos_inference.preprocessing.segment_geometry import PPOCR_TIDY_TOLERANCE_PX, tidy_ring
 
 
 def _banana_map() -> np.ndarray:
@@ -489,3 +490,24 @@ def test_simplify_guarantees_64_point_cap(monkeypatch) -> None:
 
     assert simplified is not None
     assert len(simplified) <= MAX_POLYGON_POINTS
+
+
+def test_served_poly_rings_are_tidy_at_one_pixel_and_quads_untouched() -> None:
+    """Every ring ppocr serves is a fixed point of ``tidy_ring`` at its 1 px budget."""
+    quads = _detect(_banana_map(), "poly", box_thresh=0.2) + _detect(_rect_map(), "poly")
+    layout = layout_lines(quads, direction="ltr")
+    items = refine_to_lines(quads, layout, box_type="poly", page_width=160, page_height=160)
+    poly = build_refined_ppocr_det_response(160, 160, quads, items, layout, box_type="poly")
+
+    assert poly.lines
+    for line in poly.lines:
+        assert tidy_ring(line.points, tolerance_px=PPOCR_TIDY_TOLERANCE_PX) == line.points
+        assert tidy_ring(line.points) == line.points
+
+    flat = _detect(_rect_map(), "quad")
+    quad_layout = layout_lines(flat, direction="ltr")
+    quad = build_refined_ppocr_det_response(
+        128, 128, flat, refine_to_lines(flat, quad_layout, box_type="quad"), quad_layout
+    )
+    for line, item in zip(quad.lines, flat, strict=True):
+        assert line.points == [[float(x), float(y)] for x, y in item.points]

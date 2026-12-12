@@ -23,6 +23,7 @@ from nomikos_inference.architectures.ppocr_det.reading_order import (
 )
 from nomikos_inference.contracts.common import MAX_SEGMENT_LINES
 from nomikos_inference.contracts.segment import SegmentBlock, SegmentLine, SegmentRunResponse
+from nomikos_inference.preprocessing.segment_geometry import PPOCR_TIDY_TOLERANCE_PX, tidy_ring
 
 #: Where across the quad the synthetic baseline sits, from the top edge (0)
 #: to the bottom edge (1). PP-OCRv6 emits boxes, not baselines, and kraken
@@ -74,6 +75,15 @@ def _regions(
         for order, (key, external_id) in enumerate(external_of.items())
     ]
     return blocks, [external_of[key] for key in keys]
+
+
+def _tidy(points: list[list[float]]) -> list[list[float]]:
+    """Every served ppocr ring, tidied at ``PPOCR_TIDY_TOLERANCE_PX`` (1 px).
+
+    The traced outline is rounded to whole pixels, so it carries one-pixel steps
+    that a 0.5 px budget keeps. A four-point quad comes back as it was.
+    """
+    return tidy_ring(points, tolerance_px=PPOCR_TIDY_TOLERANCE_PX)
 
 
 def _poly_points_for(
@@ -192,7 +202,7 @@ def build_ppocr_det_response(
                     block_external_id=block_external_id,
                     baseline={"points": served_baseline},
                     mask=None,
-                    points=grown_points[quad_index],
+                    points=_tidy(grown_points[quad_index]),
                     kraken_ceiling=None,
                     source_metadata=source_metadata,
                 )
@@ -205,7 +215,7 @@ def build_ppocr_det_response(
                 block_external_id=block_external_id,
                 baseline={"points": synthetic_baseline_points(quad.points, baseline_fraction)},
                 mask=None,
-                points=[[float(x), float(y)] for x, y in quad.points],
+                points=_tidy([[float(x), float(y)] for x, y in quad.points]),
                 kraken_ceiling=None,
                 source_metadata=source_metadata,
             )
@@ -371,7 +381,7 @@ def build_refined_ppocr_det_response(
             block_external_id=block_of_line[position],
             baseline={"points": [[float(x), float(y)] for x, y in item.baseline]},
             mask=None,
-            points=[[float(x), float(y)] for x, y in item.points],
+            points=_tidy([[float(x), float(y)] for x, y in item.points]),
             kraken_ceiling=None,
             source_metadata=_refined_metadata(item, baseline_fraction, box_type),
         )
