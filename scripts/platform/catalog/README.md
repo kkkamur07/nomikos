@@ -48,3 +48,7 @@ Apply the files in date order; each one expects the state the previous one left:
    `armenian-v1`, `coptic-v1`, `syriac-v2` and retires `syriac-calamari-v2`. It
    refuses (nothing applied) unless all seven 2026-09-20 rows are present, so it
    refuses a second run and refuses a database that never got the first file.
+3. `2026-12-14_bibocr_v2_models.sql`: inserts the four BibOCR v2 rows
+   (`syriac-west-v2`, `greek-v2`, `coptic-v2`, `armenian-v2`) pointing at
+   `west_syriac-bibocr-v2`, `greek-bibocr-v2`, `coptic-bibocr-v2`, and
+   `armenian-bibocr-v2`, leaving all v1 rows intact. Idempotent.

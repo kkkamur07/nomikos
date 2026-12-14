@@ -154,6 +154,70 @@ models:
         hub_revision: b103b5624ce0bc9b2a80bb937fc9cdb9f3042ba1
         artifact_sha256: a5a70eb2b3c67000961da21d6f462da070dc7d35f3d1833de1ae5cd3d40096c2
 
+  # BibOCR v2 family: ResNet slim encoder (widths 40/60/80, 2.68M params) +
+  # 2-layer BiLSTM (200, dropout 0.3), line height 48, center-normalized and
+  # inverted to ink-bright (ink=255, paper=0). Exported as bibocr-onnx-v1.
+  west_syriac-bibocr-v2:
+    task: transcribe
+    architecture: bibocr
+    device: cpu
+    host_eligibility: local
+    line_crop: polygon-white
+    line_crop_padding: 12
+    versions:
+      stable:
+        weights_source: hf://nomikos-project/syriac-htr-calamari@stable
+        # HF branch `v2` (West Syriac only; test CER 0.0899, WER 0.3593, exact 0.2907 over 65 classes).
+        # Verified PyTorch <-> ONNX exact greedy match across widths 1..1200.
+        hub_revision: 5bb30baea1f30dfc9f9c13b57d1ed705e11cb518
+        artifact_sha256: f6c2b3c172b7ebb088aba0fb597dc3e918798f30cbe69268203425aff723a6e0
+
+  greek-bibocr-v2:
+    task: transcribe
+    architecture: bibocr
+    device: cpu
+    host_eligibility: local
+    # Measured on Grec 1360 (74 lines): CER 0.0723 at padding 0 vs 0.0855 at 12.
+    line_crop: polygon-white
+    line_crop_padding: 0
+    versions:
+      stable:
+        weights_source: hf://nomikos-project/greek-htr-calamari@stable
+        # HF branch `v2` (test CER 0.1578, WER 0.5434, exact 0.0435 over 246 classes).
+        # Verified PyTorch <-> ONNX exact greedy match across widths 1..1200.
+        hub_revision: 3832db8b94d3dbdd59108474ecdd4313701b06a4
+        artifact_sha256: 3e015ffc65b9222e14080fb5338929cb354a4a362cfe262ee1d75c6f498a1d42
+
+  coptic-bibocr-v2:
+    task: transcribe
+    architecture: bibocr
+    device: cpu
+    host_eligibility: local
+    line_crop: polygon-white
+    line_crop_padding: 12
+    versions:
+      stable:
+        weights_source: hf://nomikos-project/coptic-htr-calamari@stable
+        # HF branch `v2` (test CER 0.0661, WER 0.4916, exact 0.5084 over 39 classes).
+        # Verified PyTorch <-> ONNX exact greedy match across widths 1..1200.
+        hub_revision: e47f38966e02477ef4f6d861b80de8b9d25df41e
+        artifact_sha256: 7a14b788ef5b05cd1b74b18b2f3b2d912764bc659c4b56c816570cb5836b6380
+
+  armenian-bibocr-v2:
+    task: transcribe
+    architecture: bibocr
+    device: cpu
+    host_eligibility: local
+    line_crop: polygon-white
+    line_crop_padding: 12
+    versions:
+      stable:
+        weights_source: hf://nomikos-project/armenian-htr-calamari@stable
+        # HF branch `v2` (test CER 0.0654, WER 0.3707, exact 0.3918 over 95 classes).
+        # Verified PyTorch <-> ONNX exact greedy match across widths 1..1200.
+        hub_revision: e90e14634afae63b0504628a3f7ae18f9eee9e27
+        artifact_sha256: 70faf7185913579a7683d7d61114800268828b5476228144401859558b140bfe
+
   blla-segment:
     task: segment
     architecture: blla

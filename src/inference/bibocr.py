@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 import torch
 
+from ..models.bibocr.centernorm import load_line_image_centernorm
 from ..models.bibocr.checkpoint import load_bibocr_checkpoint
 from ..models.bibocr.codec import CharacterCodec
-from ..models.bibocr.data import load_line_image_ink_bright
 
 
 class BibocrPredictor:
@@ -38,4 +38,4 @@ class BibocrPredictor:
 
 
 def _load_image(path: Path, line_height: int) -> torch.Tensor:
-    return load_line_image_ink_bright(path, line_height).unsqueeze(0)
+    return load_line_image_centernorm(path, line_height).unsqueeze(0)

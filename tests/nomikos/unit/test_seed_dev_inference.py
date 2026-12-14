@@ -49,6 +49,10 @@ def test_default_transcribe_pairs_retire_calamari_syriac(
         ("armenian-calamari-v1", "armenian-v1"),
         ("coptic-calamari-v1", "coptic-v1"),
         ("syriac-ppocr-v1", "syriac-v2"),
+        ("west_syriac-bibocr-v2", "syriac-west-v2"),
+        ("greek-bibocr-v2", "greek-v2"),
+        ("coptic-bibocr-v2", "coptic-v2"),
+        ("armenian-bibocr-v2", "armenian-v2"),
     )
     assert "syriac-calamari-v2" not in [registry_id for registry_id, _ in pairs]
 
@@ -56,3 +60,4 @@ def test_default_transcribe_pairs_retire_calamari_syriac(
 def test_provider_map_covers_ppocr_detection() -> None:
     assert seed._PROVIDER_BY_ARCHITECTURE[RegistryArchitecture.ppocr_det] == "ppocr"
     assert seed._PROVIDER_BY_ARCHITECTURE[RegistryArchitecture.ppocr_rec] == "ppocr"
+    assert seed._PROVIDER_BY_ARCHITECTURE[RegistryArchitecture.bibocr] == "bibocr"

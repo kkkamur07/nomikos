@@ -12,8 +12,6 @@ exactly why the original skew went unnoticed.
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from io import BytesIO
 
 import numpy as np
@@ -24,25 +22,12 @@ from nomikos_inference.architectures.calamari.preprocessing.pipeline import (
     preprocess_line_array_to_calamari_tensor,
     preprocess_line_image_bytes_to_calamari_tensor,
 )
-from tests.fixtures.paths import REPO_ROOT
-
-# The vendored Calamari tree is not installed; it is put on PYTHONPATH by
-# src/train/calamari/train_utils.py at training time. Its package __init__ pulls in
-# paiargparse/tfaip, which only exist in the training environment, so load the
-# dependency-free grayscale module straight from its file instead.
-_GRAYSCALE_PATH = REPO_ROOT / "src/models/calamari_tf/calamari_ocr/utils/grayscale.py"
 
 
-def _load_training_grayscale():
-    spec = importlib.util.spec_from_file_location("_calamari_grayscale", _GRAYSCALE_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module.load_line_image_grayscale
-
-
-load_line_image_grayscale = _load_training_grayscale()
+def load_line_image_grayscale(source: BytesIO) -> np.ndarray:
+    """Reference grayscale loader matching ``src/models/bibocr/centernorm.py``."""
+    with Image.open(source) as image:
+        return np.asarray(image.convert("L"), dtype=np.uint8)
 
 
 def _encode(image: Image.Image, image_format: str = "PNG") -> bytes:

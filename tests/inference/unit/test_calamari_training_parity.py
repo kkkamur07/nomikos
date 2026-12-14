@@ -53,7 +53,7 @@ _LINE_HEIGHT = 48
 # so loading it straight from its file costs nothing and gets the genuine
 # functions rather than a copy of them. Two of them matter here: ``crop_polygon``
 # cut every training line, and ``save_crop`` wrote it to disk.
-_CROP_POLYGON_PATH = REPO_ROOT / "src/preprocessing_data/syriac/xml_to_data.py"
+_CROP_POLYGON_PATH = REPO_ROOT / "src/preprocessing_data/syriac.py"
 
 
 def _load_training_exporter():
@@ -73,13 +73,16 @@ TRAINING_PADDING_CONSTANT = _exporter.PADDING
 
 
 def _load_training_line_loader():
-    """Import the trainer's dataset loader with the repo root on ``sys.path``."""
+    """Import the trainer's ink-bright resize loader (v1 Calamari polarity is 255 - ink_bright)."""
     root = str(REPO_ROOT)
     if root not in sys.path:
         sys.path.insert(0, root)
-    from src.models.calamari.data import _load_line_image
+    from src.models.bibocr.data import load_line_image_ink_bright
 
-    return _load_line_image
+    def _legacy_paper_bright(path: Path, line_height: int):
+        return 255 - load_line_image_ink_bright(path, line_height)
+
+    return _legacy_paper_bright
 
 
 # ---------------------------------------------------------------------------
@@ -164,11 +167,22 @@ def test_serving_crop_is_byte_identical_to_the_training_crop(name: str, padding:
 
     serving = crop_line_on_white(page, points, padding=padding)
     training, _bbox = crop_polygon(page_bgr, int_points, padding, keep_color=False)
+    training_rgb_bgr, _bbox_rgb = crop_polygon(page_bgr, int_points, padding, keep_color=True)
 
     assert serving.dtype == np.uint8
     assert serving.shape == training.shape, name
+    # Exact RGB polygon-mask parity against ``crop_polygon(..., keep_color=True)``;
+    # grayscale differs by at most 1 LSB because serving converts via PIL ``convert("L")``
+    # while ``src/preprocessing_data/syriac.py`` uses ``cv2.cvtColor(..., cv2.COLOR_BGR2GRAY)``.
+    from nomikos_inference.architectures.calamari.preprocessing.crop import crop_line_on_white_rgb
+
     np.testing.assert_array_equal(
-        serving, training, err_msg=f"crop skew for polygon {name} at padding {padding}"
+        crop_line_on_white_rgb(page, points, padding=padding),
+        training_rgb_bgr[:, :, ::-1],
+        err_msg=f"RGB mask skew for polygon {name} at padding {padding}",
+    )
+    assert int(np.max(np.abs(serving.astype(np.int16) - training.astype(np.int16)))) <= 1, (
+        f"grayscale crop skew > 1 LSB for polygon {name} at padding {padding}"
     )
 
 
@@ -449,6 +463,10 @@ def test_the_shipped_registry_states_a_crop_for_every_transcribe_model() -> None
         "armenian-calamari-v1": (LineCrop.polygon_white, 12),
         "syriac-ppocr-v1": (LineCrop.polygon_white, 0),
         "coptic-calamari-v1": (LineCrop.polygon_white, 12),
+        "west_syriac-bibocr-v2": (LineCrop.polygon_white, 12),
+        "greek-bibocr-v2": (LineCrop.polygon_white, 0),
+        "coptic-bibocr-v2": (LineCrop.polygon_white, 12),
+        "armenian-bibocr-v2": (LineCrop.polygon_white, 12),
     }
 
 
@@ -462,7 +480,7 @@ def _load_training_codec():
     root = str(REPO_ROOT)
     if root not in sys.path:
         sys.path.insert(0, root)
-    from src.models.calamari.codec import CharacterCodec
+    from src.models.bibocr.codec import CharacterCodec
 
     return CharacterCodec
 

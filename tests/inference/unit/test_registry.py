@@ -21,6 +21,29 @@ TRANSCRIBE_MODEL_IDS = (
     "coptic-calamari-v1",
 )
 
+BIBOCR_TRANSCRIBE_MODEL_IDS = (
+    "west_syriac-bibocr-v2",
+    "greek-bibocr-v2",
+    "coptic-bibocr-v2",
+    "armenian-bibocr-v2",
+)
+
+
+@pytest.mark.parametrize("registry_model_id", BIBOCR_TRANSCRIBE_MODEL_IDS)
+def test_registry_yaml_validates_bibocr_transcribe_entries(registry_model_id: str):
+    entry = get_model_entry(load_registry(), registry_model_id, "stable")
+
+    assert entry.task == InferenceTask.transcribe
+    assert entry.architecture == RegistryArchitecture.bibocr
+    assert entry.device == ComputeDevice.cpu
+    assert entry.host_eligibility.value == "local"
+
+    version = entry.versions["stable"]
+    assert version.weights_source.startswith("hf://")
+    assert version.weights_source.endswith("@stable")
+    assert len(version.hub_revision) == 40
+    assert len(version.artifact_sha256) == 64
+
 
 @pytest.mark.parametrize("registry_model_id", TRANSCRIBE_MODEL_IDS)
 def test_registry_yaml_validates_calamari_transcribe_entries(registry_model_id: str):

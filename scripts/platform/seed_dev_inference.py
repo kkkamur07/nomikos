@@ -120,6 +120,10 @@ TRANSCRIBE_MODELS = _pairs(
         ("armenian-calamari-v1", "armenian-v1"),
         ("coptic-calamari-v1", "coptic-v1"),
         ("syriac-ppocr-v1", "syriac-v2"),
+        ("west_syriac-bibocr-v2", "syriac-west-v2"),
+        ("greek-bibocr-v2", "greek-v2"),
+        ("coptic-bibocr-v2", "coptic-v2"),
+        ("armenian-bibocr-v2", "armenian-v2"),
     ),
 )
 BINDING_PROJECT_SLUG = os.environ.get(
@@ -140,6 +144,7 @@ _PROVIDER_BY_ARCHITECTURE: dict[RegistryArchitecture, str] = {
     RegistryArchitecture.blla: "kraken",
     RegistryArchitecture.blla_segment: "kraken",
     RegistryArchitecture.calamari: "calamari",
+    RegistryArchitecture.bibocr: "bibocr",
     RegistryArchitecture.ppocr_rec: "ppocr",
     RegistryArchitecture.ppocr_det: "ppocr",
 }

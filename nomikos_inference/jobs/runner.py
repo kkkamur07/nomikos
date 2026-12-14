@@ -13,6 +13,10 @@ import numpy as np
 from PIL import Image
 
 from nomikos_inference.admission import validate_image_bytes, validate_request_params
+from nomikos_inference.architectures.bibocr import (
+    run_bibocr_transcribe,
+    run_bibocr_transcribe_many,
+)
 from nomikos_inference.architectures.blla import run_blla_segment
 from nomikos_inference.architectures.calamari import (
     run_calamari_transcribe,
@@ -176,6 +180,8 @@ def _transcriber_for(architecture: RegistryArchitecture) -> _Transcriber | None:
     # import time and ignore the stub.
     if architecture == RegistryArchitecture.calamari:
         return _Transcriber(run_calamari_transcribe, run_calamari_transcribe_many, _crop_line_image)
+    if architecture == RegistryArchitecture.bibocr:
+        return _Transcriber(run_bibocr_transcribe, run_bibocr_transcribe_many, _crop_line_image)
     if architecture == RegistryArchitecture.ppocr_rec:
         return _Transcriber(
             run_ppocr_rec_transcribe, run_ppocr_rec_transcribe_many, _crop_ppocr_rec_line_image

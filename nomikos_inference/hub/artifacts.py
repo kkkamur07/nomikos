@@ -72,6 +72,7 @@ def verify_artifact_sha256(path: Path, expected_sha256: str) -> None:
 
 _ARTIFACT_FILENAMES: dict[RegistryArchitecture, tuple[str, ...]] = {
     RegistryArchitecture.calamari: ("best.onnx", "stable.onnx", "model.onnx"),
+    RegistryArchitecture.bibocr: ("best.onnx", "stable.onnx", "model.onnx"),
     RegistryArchitecture.ppocr_rec: ("model.onnx",),
     RegistryArchitecture.blla: ("blla.onnx",),
     RegistryArchitecture.blla_segment: ("blla.onnx",),

@@ -37,6 +37,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from nomikos_inference.architectures.bibocr import adapter as bibocr_adapter
 from nomikos_inference.architectures.calamari import adapter as calamari_adapter
 from nomikos_inference.architectures.ppocr_rec import adapter as ppocr_rec_adapter
 
@@ -67,6 +68,14 @@ def _page_bytes() -> bytes:
 
 def _run_calamari(artifact: Path, artifact_sha256: str | None) -> object:
     return calamari_adapter.run_calamari_transcribe_many(
+        [_page_bytes()],
+        checkpoint_path=artifact,
+        artifact_sha256=artifact_sha256,
+    )
+
+
+def _run_bibocr(artifact: Path, artifact_sha256: str | None) -> object:
+    return bibocr_adapter.run_bibocr_transcribe_many(
         [_page_bytes()],
         checkpoint_path=artifact,
         artifact_sha256=artifact_sha256,
@@ -106,6 +115,13 @@ def _execution_paths() -> list[ExecutionPath]:
             foreign_suffix=".pt",
             unusable_error=calamari_adapter.CalamariUnavailableError,
             run=_run_calamari,
+        ),
+        ExecutionPath(
+            name="bibocr-onnx",
+            native_suffix=".onnx",
+            foreign_suffix=".pt",
+            unusable_error=bibocr_adapter.BibocrUnavailableError,
+            run=_run_bibocr,
         ),
         ExecutionPath(
             name="ppocr-rec-onnx",
@@ -227,6 +243,9 @@ def test_no_torch_remains_in_the_inference_import_graph() -> None:
         "    'nomikos_inference.architectures.isolation',\n"
         "    'nomikos_inference.architectures.calamari',\n"
         "    'nomikos_inference.architectures.calamari.adapter',\n"
+        "    'nomikos_inference.architectures.bibocr',\n"
+        "    'nomikos_inference.architectures.bibocr.adapter',\n"
+        "    'nomikos_inference.architectures.bibocr.preprocessing',\n"
         "    'nomikos_inference.architectures.ppocr_rec',\n"
         "    'nomikos_inference.architectures.ppocr_rec.adapter',\n"
         "    'nomikos_inference.architectures.ppocr_rec.preprocessing',\n"

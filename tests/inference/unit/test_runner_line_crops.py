@@ -67,7 +67,7 @@ def run_lines(monkeypatch: pytest.MonkeyPatch):
         lambda: SimpleNamespace(inference_registry_path=Path("registry.yaml")),
     )
     monkeypatch.setattr(runner, "resolve_weights_source", lambda *_a, **_k: Path("unused.onnx"))
-    received: dict[str, list[bytes]] = {"calamari": [], "ppocr_rec": []}
+    received: dict[str, list[bytes]] = {"calamari": [], "bibocr": [], "ppocr_rec": []}
 
     def fake_many(name: str):
         def run_many(line_images: list[bytes], **_kwargs) -> list[TranscribeRunResponse]:
@@ -77,6 +77,7 @@ def run_lines(monkeypatch: pytest.MonkeyPatch):
         return run_many
 
     monkeypatch.setattr(runner, "run_calamari_transcribe_many", fake_many("calamari"))
+    monkeypatch.setattr(runner, "run_bibocr_transcribe_many", fake_many("bibocr"))
     monkeypatch.setattr(runner, "run_ppocr_rec_transcribe_many", fake_many("ppocr_rec"))
 
     def run(entry: SimpleNamespace, points: list[list[float]]):
@@ -126,12 +127,24 @@ def test_calamari_lines_still_reach_the_model_as_grayscale_jpeg(run_lines) -> No
     assert (crop.format, crop.mode, crop.size) == ("JPEG", "L", (181, 51))
 
 
+def test_bibocr_lines_reach_the_model_as_grayscale_jpeg(run_lines) -> None:
+    entry = _entry(RegistryArchitecture.bibocr, line_crop=LineCrop.polygon_white, padding=0)
+
+    _, received = run_lines(entry, LINE)
+
+    assert received["ppocr_rec"] == []
+    assert received["calamari"] == []
+    crop = Image.open(BytesIO(received["bibocr"][0]))
+    assert (crop.format, crop.mode, crop.size) == ("JPEG", "L", (181, 51))
+
+
 @pytest.mark.parametrize(
     ("line_crop", "padding"),
     [(None, 0), (LineCrop.polygon_white, None)],
 )
 @pytest.mark.parametrize(
-    "architecture", [RegistryArchitecture.calamari, RegistryArchitecture.ppocr_rec]
+    "architecture",
+    [RegistryArchitecture.calamari, RegistryArchitecture.bibocr, RegistryArchitecture.ppocr_rec],
 )
 def test_a_batch_without_registry_crop_settings_is_refused(
     run_lines, architecture: RegistryArchitecture, line_crop, padding
