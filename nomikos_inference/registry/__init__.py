@@ -63,6 +63,11 @@ class RegistryModelEntry(BaseModel):
     #: model id rather than a field path.
     line_crop: LineCrop | None = None
     line_crop_padding: int | None = None
+    #: User-facing name matching ``inference_models.name`` on the platform
+    #: (e.g. ``greek-v2``, ``syriac-west-v2``, ``seg-v1``). Shown by
+    #: ``nomikos fetch --list`` and accepted by ``nomikos fetch`` / ``transcribe``
+    #: alongside the underlying registry model id.
+    display_name: str | None = None
     versions: dict[str, RegistryVersionEntry] = Field(min_length=1)
 
 
@@ -111,11 +116,19 @@ class RegistryDocument(BaseModel):
         and the message names the model id because that is what the person
         editing this YAML is looking at.
         """
+        seen_display_names: dict[str, str] = {}
         for model_id, entry in self.models.items():
             if entry.task == InferenceTask.transcribe:
                 _require_transcribe_crop(model_id, entry)
             else:
                 _reject_non_transcribe_crop(model_id, entry)
+            if entry.display_name is not None:
+                if entry.display_name in seen_display_names:
+                    other = seen_display_names[entry.display_name]
+                    raise ValueError(
+                        f"duplicate display_name {entry.display_name!r} on {model_id!r} and {other!r}"
+                    )
+                seen_display_names[entry.display_name] = model_id
         return self
 
 

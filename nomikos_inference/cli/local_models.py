@@ -53,25 +53,41 @@ class LocalModel:
     task: InferenceTask
     hub_revision: str
     artifact: Path
+    display_name: str = ""
 
 
 def registry() -> RegistryDocument:
     return load_registry(get_inference_settings().inference_registry_path)
 
 
-def model_entry(registry_model_id: str, *, task: InferenceTask | None = None) -> RegistryModelEntry:
+def display_name_for(registry_model_id: str, entry: RegistryModelEntry) -> str:
+    """User-facing name matching the platform catalog (falls back to registry id)."""
+    return entry.display_name or registry_model_id
+
+
+def canonical_id(model_name: str) -> str:
+    """Resolve a platform display name (e.g. ``greek-v2``) or registry id to its registry id."""
+    models = registry().models
+    if model_name in models:
+        return model_name
+    for registry_model_id, entry in models.items():
+        if entry.display_name == model_name:
+            return registry_model_id
+    return model_name
+
+
+def model_entry(model_name: str, *, task: InferenceTask | None = None) -> RegistryModelEntry:
+    registry_model_id = canonical_id(model_name)
     try:
         entry = get_model_entry(registry(), registry_model_id, REGISTRY_TAG)
     except KeyError as exc:
-        raise LocalModelError(
-            f"unknown model {registry_model_id!r}; see: nomikos fetch --list"
-        ) from exc
+        raise LocalModelError(f"unknown model {model_name!r}; see: nomikos fetch --list") from exc
     if task is not None and entry.task != task:
         raise LocalModelError(
-            f"model {registry_model_id!r} is a {entry.task.value} model, not a {task.value} model"
+            f"model {model_name!r} is a {entry.task.value} model, not a {task.value} model"
         )
     if not entry.versions[REGISTRY_TAG].weights_source.startswith(HF_SCHEME):
-        raise LocalModelError(f"model {registry_model_id!r} is not published on the Hub")
+        raise LocalModelError(f"model {model_name!r} is not published on the Hub")
     return entry
 
 
@@ -104,13 +120,15 @@ class _NoNetworkHubClient:
 
 
 def resolve(
-    registry_model_id: str,
+    model_name: str,
     *,
     task: InferenceTask | None = None,
     offline: bool,
 ) -> LocalModel:
     """The verified artifact for a model, downloading it only when ``offline`` is false."""
-    entry = model_entry(registry_model_id, task=task)
+    registry_model_id = canonical_id(model_name)
+    entry = model_entry(model_name, task=task)
+    shown_name = display_name_for(registry_model_id, entry)
     version = entry.versions[REGISTRY_TAG]
     artifact = resolve_hf_weights_source(
         version.weights_source,
@@ -119,13 +137,14 @@ def resolve(
         hub_revision=version.hub_revision,
         artifact_sha256=version.artifact_sha256,
         architecture=entry.architecture.value,
-        hub_client=_NoNetworkHubClient(registry_model_id) if offline else None,
+        hub_client=_NoNetworkHubClient(shown_name) if offline else None,
     )
     return LocalModel(
         registry_model_id=registry_model_id,
         task=entry.task,
         hub_revision=version.hub_revision or "",
         artifact=artifact,
+        display_name=shown_name,
     )
 
 
@@ -162,7 +181,9 @@ __all__ = [
     "LocalModelError",
     "ModelNotCached",
     "cache_dir",
+    "canonical_id",
     "directory_size",
+    "display_name_for",
     "forbid_downloads",
     "human_size",
     "is_cached",

@@ -39,7 +39,8 @@ def _list_models() -> int:
     table.add_row("[dim]model[/dim]", "[dim]task[/dim]", "[dim]downloaded[/dim]")
     for model_id, entry in local_models.registry().models.items():
         cached = "yes" if local_models.is_cached(model_id, entry) else "no"
-        table.add_row(ui.value(model_id), ui.value(entry.task.value), ui.value(cached))
+        shown = local_models.display_name_for(model_id, entry)
+        table.add_row(ui.value(shown), ui.value(entry.task.value), ui.value(cached))
     ui.out().print(table)
     return ui.EXIT_OK
 
@@ -75,11 +76,12 @@ def run(args: argparse.Namespace) -> int:
             ui.err().print(ui.value(f"nomikos fetch: {model_id}: {exc}"), soft_wrap=True)
             return ui.EXIT_FAILED
         size = local_models.human_size(
-            local_models.directory_size(local_models.cache_dir(model_id))
+            local_models.directory_size(local_models.cache_dir(model.registry_model_id))
         )
+        label = model.display_name or model.registry_model_id
         ui.unbroken(
             console,
-            f"{model_id}  {model.hub_revision[:12]}  {size}  {model.artifact}",
+            f"{label}  {model.hub_revision[:12]}  {size}  {model.artifact}",
         )
     return ui.EXIT_OK
 

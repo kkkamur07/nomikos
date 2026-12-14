@@ -169,12 +169,27 @@ def run(args: argparse.Namespace) -> int:
         return ui.EXIT_FAILED
 
     try:
-        local_models.resolve(args.segmenter, task=InferenceTask.segment, offline=True)
-        local_models.resolve(args.model, task=InferenceTask.transcribe, offline=True)
+        resolved_segmenter = local_models.resolve(
+            args.segmenter, task=InferenceTask.segment, offline=True
+        )
+        resolved_model = local_models.resolve(
+            args.model, task=InferenceTask.transcribe, offline=True
+        )
     except (local_models.LocalModelError, ValueError, OSError) as exc:
         errors.print(ui.value(f"nomikos transcribe: {exc}"), soft_wrap=True)
         return ui.EXIT_FAILED
     local_models.forbid_downloads()
+
+    model_id = (
+        resolved_model.registry_model_id
+        if resolved_model is not None
+        else local_models.canonical_id(args.model)
+    )
+    segmenter_id = (
+        resolved_segmenter.registry_model_id
+        if resolved_segmenter is not None
+        else local_models.canonical_id(args.segmenter)
+    )
 
     console = ui.out()
     failed = 0
@@ -184,8 +199,8 @@ def run(args: argparse.Namespace) -> int:
         try:
             count, written = _transcribe_one(
                 image_path,
-                model=args.model,
-                segmenter=args.segmenter,
+                model=model_id,
+                segmenter=segmenter_id,
                 out_dir=out_dir,
                 formats=args.format,
             )

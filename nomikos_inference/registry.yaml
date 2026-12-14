@@ -61,6 +61,7 @@ models:
         artifact_sha256: f890eb1a46a51dd7c93636f74d5ceb2831676bd64311ece8c719df12980514a4
 
   syriac-ppocr-v1:
+    display_name: syriac-v2
     task: transcribe
     architecture: ppocr_rec
     device: cpu
@@ -88,6 +89,7 @@ models:
         artifact_sha256: a839d951ea443f3fb04acbbde88ad263b984f39a4e50b49adb78e9ad742c8a22
 
   greek-calamari-v1:
+    display_name: greek-v1
     task: transcribe
     architecture: calamari
     device: cpu
@@ -110,6 +112,7 @@ models:
         artifact_sha256: ad92239e4c66096c833ae70c756529212adf10472fbe3ce1b558baa18a24006b
 
   armenian-calamari-v1:
+    display_name: armenian-v1
     task: transcribe
     architecture: calamari
     device: cpu
@@ -128,6 +131,7 @@ models:
         artifact_sha256: 70f1f652bcbe2bc82d447081f719cd9a340e438e68212334f53fd24e2c51e34d
 
   coptic-calamari-v1:
+    display_name: coptic-v1
     task: transcribe
     architecture: calamari
     device: cpu
@@ -158,6 +162,7 @@ models:
   # 2-layer BiLSTM (200, dropout 0.3), line height 48, center-normalized and
   # inverted to ink-bright (ink=255, paper=0). Exported as bibocr-onnx-v1.
   west_syriac-bibocr-v2:
+    display_name: syriac-west-v2
     task: transcribe
     architecture: bibocr
     device: cpu
@@ -173,6 +178,7 @@ models:
         artifact_sha256: f6c2b3c172b7ebb088aba0fb597dc3e918798f30cbe69268203425aff723a6e0
 
   greek-bibocr-v2:
+    display_name: greek-v2
     task: transcribe
     architecture: bibocr
     device: cpu
@@ -189,6 +195,7 @@ models:
         artifact_sha256: 3e015ffc65b9222e14080fb5338929cb354a4a362cfe262ee1d75c6f498a1d42
 
   coptic-bibocr-v2:
+    display_name: coptic-v2
     task: transcribe
     architecture: bibocr
     device: cpu
@@ -204,6 +211,7 @@ models:
         artifact_sha256: 7a14b788ef5b05cd1b74b18b2f3b2d912764bc659c4b56c816570cb5836b6380
 
   armenian-bibocr-v2:
+    display_name: armenian-v2
     task: transcribe
     architecture: bibocr
     device: cpu
@@ -219,6 +227,7 @@ models:
         artifact_sha256: 70faf7185913579a7683d7d61114800268828b5476228144401859558b140bfe
 
   blla-segment:
+    display_name: seg-v1
     task: segment
     architecture: blla
     device: cpu
@@ -237,6 +246,7 @@ models:
         artifact_sha256: d3e9c086541157a2f55209bc4802206478231e7637c12ee4884504f94d6c4ed3
 
   ppocr-segment:
+    display_name: seg-v2
     task: segment
     architecture: ppocr-det
     device: cpu

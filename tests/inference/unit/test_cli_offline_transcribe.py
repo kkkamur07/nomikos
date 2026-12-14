@@ -130,8 +130,12 @@ def test_cli_startup_imports_no_model_dependencies() -> None:
 
 def test_resolve_offline_names_the_fetch_command() -> None:
     with pytest.raises(local_models.ModelNotCached) as exc:
-        local_models.resolve("greek-calamari-v1", offline=True)
-    assert "run: nomikos fetch greek-calamari-v1" in str(exc.value)
+        local_models.resolve("greek-v1", offline=True)
+    assert "run: nomikos fetch greek-v1" in str(exc.value)
+    # Registry id aliases resolve to the same model and display name.
+    assert local_models.canonical_id("greek-v2") == "greek-bibocr-v2"
+    assert local_models.canonical_id("syriac-west-v2") == "west_syriac-bibocr-v2"
+    assert local_models.canonical_id("greek-bibocr-v2") == "greek-bibocr-v2"
 
 
 def test_transcribe_uncached_model_fails_offline(
@@ -141,7 +145,7 @@ def test_transcribe_uncached_model_fails_offline(
     status = cli_main(["transcribe", str(image), "--model", "greek-calamari-v1"])
     err = capsys.readouterr().err
     assert status == 1
-    assert "run: nomikos fetch blla-segment" in err
+    assert "run: nomikos fetch seg-v1" in err
     assert not (tmp_path / "page.xml").exists()
     assert os.environ["HF_HUB_OFFLINE"] == "1"
 
@@ -155,7 +159,7 @@ def test_transcribe_rejects_a_segment_model_as_recognizer(
     )
     # The segmenter is checked first and is not cached either; the error names it.
     assert status == 1
-    assert "run: nomikos fetch blla-segment" in capsys.readouterr().err
+    assert "run: nomikos fetch seg-v1" in capsys.readouterr().err
     monkeypatch.setattr(local_models, "resolve", _fake_resolve_checking_task)
     assert cli_main(["transcribe", str(image), "--model", "ppocr-segment"]) == 1
     assert "is a segment model, not a transcribe model" in capsys.readouterr().err
@@ -184,7 +188,15 @@ def test_fetch_list_reports_nothing_downloaded(capsys: pytest.CaptureFixture[str
     out = capsys.readouterr().out
     rows = [line.split() for line in out.splitlines()[1:] if line.strip()]
     assert rows and all(row[-1] == "no" for row in rows)
-    assert {"blla-segment", "greek-calamari-v1"} <= {row[0] for row in rows}
+    assert {
+        "seg-v1",
+        "seg-v2",
+        "greek-v1",
+        "greek-v2",
+        "armenian-v2",
+        "coptic-v2",
+        "syriac-west-v2",
+    } <= {row[0] for row in rows}
 
 
 def test_fetch_unknown_model_fails_with_one_line(capsys: pytest.CaptureFixture[str]) -> None:
