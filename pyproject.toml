@@ -12,8 +12,8 @@ name = "nomikos-inference"
 version = "0.5.1"
 description = "Manuscript segmentation and transcription runtime for the nomikos platform"
 readme = "nomikos_inference/README.md"
-license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 authors = [
     { name = "Krrish Agarwalla", email = "krrish.agarwalla@campus.lmu.de" },
     { name = "Astha Gupta", email = "astha.gupta@campus.lmu.de" },
