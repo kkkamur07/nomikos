@@ -4,7 +4,7 @@ All notable changes to Nomikos are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] - 2026-12-21
+## [0.5.2] - 2026-12-21
 
 ### Added
 - **Auto-updating agent model registry and CI gate**: Added `nomikos_inference.registry.sync` (`GET /inference/v1/registry`, ETag caching to `~/.nomikos/registry-cache.yaml` with offline fallback) and `nomikos_inference.registry.validate`, enforced by CI in `.github/workflows/quality.yml`.
