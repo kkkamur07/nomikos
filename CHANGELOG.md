@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - **Inference ONNX runtime optimization**: Centralized ONNX `SessionOptions` across `bibocr`, `blla`, `calamari`, `ppocr_det`, and `ppocr_rec` adapters (`NOMIKOS_ORT_THREADS`, `inter_op_num_threads=1`, `enable_cpu_mem_arena=False` by default, and a shared process-wide bounded LRU session cache via `NOMIKOS_ORT_SESSION_CACHE_SIZE`).
 - **Archived V1 transcription models (keeping `seg-v1`)**: Archived superseded V1 Calamari transcription models (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) in `docs/inference/archived-v1-models.md` and `scripts/platform/catalog/2026-12-21_archive_v1_transcribe_models.sql` while retaining `seg-v1` (`blla-segment`), `seg-v2` (`ppocr-segment`), and all V2 transcription models.
-- **Removed bottom transcription strip**: Consolidated transcription review, layer switching, and single-line OCR controls into the side-by-side Transcript pane and removed the redundant bottom `PageEditorTranscriptionStrip`.
+- **Removed bottom transcription strip**: Consolidated transcription review, layer switching, and single-line OCR controls into the side-by-side Transcript pane and deleted the dead bottom transcription strip modules (`PageEditorTranscriptionStrip`, `StripEditBox`, `useStripResize`, and their tests).
 - **License**: Relicensed repository to `MITNC-1.0`.
 
 ### Fixed
