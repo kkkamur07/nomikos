@@ -277,6 +277,8 @@ class InferenceModelService:
         model = await self._inference.get_model(session, model_id)
         if model is None:
             raise NotFoundError("Inference model not found")
+        if bool((model.default_params or {}).get("archived")):
+            raise ValidationError("Inference model is archived and cannot be selected")
         if model.task != task:
             raise ValidationError("Model task does not match binding task")
         return model

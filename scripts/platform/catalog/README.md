@@ -52,3 +52,8 @@ Apply the files in date order; each one expects the state the previous one left:
    (`syriac-west-v2`, `greek-v2`, `coptic-v2`, `armenian-v2`) pointing at
    `west_syriac-bibocr-v2`, `greek-bibocr-v2`, `coptic-bibocr-v2`, and
    `armenian-bibocr-v2`, leaving all v1 rows intact. Idempotent.
+4. `2026-12-21_archive_v1_transcribe_models.sql`: repoints remaining bindings on
+   retired V1 Calamari transcription models to V2 and marks the V1 rows
+   `"archived": true` in `default_params` (without deleting them, preserving
+   historical job provenance), while keeping `seg-v1`, `seg-v2`, and all V2
+   transcription models active. Idempotent.

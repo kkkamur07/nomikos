@@ -116,15 +116,21 @@ def split_duplicate_models(
 TRANSCRIBE_MODELS = _pairs(
     "DEFAULT_TRANSCRIBE_MODEL",
     (
-        ("greek-calamari-v1", "greek-v1"),
-        ("armenian-calamari-v1", "armenian-v1"),
-        ("coptic-calamari-v1", "coptic-v1"),
         ("syriac-ppocr-v1", "syriac-v2"),
         ("west_syriac-bibocr-v2", "syriac-west-v2"),
         ("greek-bibocr-v2", "greek-v2"),
         ("coptic-bibocr-v2", "coptic-v2"),
         ("armenian-bibocr-v2", "armenian-v2"),
     ),
+)
+
+# Retired V1 Calamari transcription models. Deactivated (not deleted) on seed
+# so historical jobs keep their model_id provenance while pickers hide them.
+ARCHIVED_TRANSCRIBE_MODELS: tuple[tuple[str, str], ...] = (
+    ("greek-calamari-v1", "greek-v1"),
+    ("armenian-calamari-v1", "armenian-v1"),
+    ("coptic-calamari-v1", "coptic-v1"),
+    ("syriac-calamari-v2", "syriac-calamari-v2"),
 )
 BINDING_PROJECT_SLUG = os.environ.get(
     "BINDING_PROJECT_SLUG",
@@ -279,6 +285,36 @@ async def _upsert_project_binding(
         return binding
 
 
+async def _deactivate_archived_models() -> list[str]:
+    """Mark retired V1 transcription rows as archived without deleting them."""
+    archived_refs = {artifact_ref_for(reg_id) for reg_id, _ in ARCHIVED_TRANSCRIBE_MODELS}
+    archived_names = {
+        name
+        for reg_id, display_name in ARCHIVED_TRANSCRIBE_MODELS
+        for name in candidate_names_for(reg_id, display_name)
+    }
+    deactivated: list[str] = []
+    async with system_session() as session:
+        result = await session.execute(
+            select(InferenceModel).where(
+                or_(
+                    InferenceModel.artifact_ref.in_(archived_refs),
+                    InferenceModel.name.in_(archived_names),
+                )
+            )
+        )
+        rows = list(result.scalars().all())
+        for row in rows:
+            params = dict(row.default_params or {})
+            if not params.get("archived"):
+                params["archived"] = True
+                row.default_params = params
+                deactivated.append(row.name)
+        if deactivated:
+            await session.commit()
+    return deactivated
+
+
 async def main() -> None:
     segment_models = [
         await _upsert_model(
@@ -292,11 +328,14 @@ async def main() -> None:
         )
         for registry_id, display_name in TRANSCRIBE_MODELS
     ]
+    deactivated = await _deactivate_archived_models()
 
     for model in segment_models:
         print(f"Seeded segment model: {model.name} ({model.provider}) -> {model.artifact_ref}")
     for model in transcribe_models:
         print(f"Seeded transcribe model: {model.name} ({model.provider}) -> {model.artifact_ref}")
+    for name in deactivated:
+        print(f"Archived retired transcribe model (kept for provenance): {name}")
     print(
         "Note: no project-level transcribe binding "
         "(attach script-specific models per project when available)."

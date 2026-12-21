@@ -14,11 +14,19 @@ from nomikos_inference.weights import resolve_weights_source
 # eligibility, one Hub repo and codec each. Parametrizing says that out loud, and
 # means adding a fifth script is a one-line change here rather than a fifth
 # copy of the same six assertions.
-TRANSCRIBE_MODEL_IDS = (
+ARCHIVED_V1_TRANSCRIBE_MODEL_IDS = (
     "greek-calamari-v1",
     "armenian-calamari-v1",
     "syriac-calamari-v2",
     "coptic-calamari-v1",
+)
+
+ACTIVE_TRANSCRIBE_MODEL_IDS = (
+    "syriac-ppocr-v1",
+    "west_syriac-bibocr-v2",
+    "greek-bibocr-v2",
+    "coptic-bibocr-v2",
+    "armenian-bibocr-v2",
 )
 
 BIBOCR_TRANSCRIBE_MODEL_IDS = (
@@ -45,52 +53,42 @@ def test_registry_yaml_validates_bibocr_transcribe_entries(registry_model_id: st
     assert len(version.artifact_sha256) == 64
 
 
-@pytest.mark.parametrize("registry_model_id", TRANSCRIBE_MODEL_IDS)
-def test_registry_yaml_validates_calamari_transcribe_entries(registry_model_id: str):
-    """The schema each entry must satisfy, not the values one publish happened to have.
-
-    The literal ``hub_revision`` and ``artifact_sha256`` this used to inline made a
-    legitimate model republish a test edit. What the digests are actually *worth* is
-    checked against real bytes by ``test_onnx_runtime.py::
-    test_the_registry_pins_the_digest_of_the_artifact_the_loader_opens``; here only
-    their presence and shape matter.
-    """
-    entry = get_model_entry(load_registry(), registry_model_id, "stable")
-
-    assert entry.task == InferenceTask.transcribe
-    assert entry.architecture == RegistryArchitecture.calamari
-    assert entry.device == ComputeDevice.cpu
-    assert entry.host_eligibility.value == "local"
-
-    version = entry.versions["stable"]
-    assert version.weights_source.startswith("hf://")
-    assert len(version.hub_revision) == 40
-    assert len(version.artifact_sha256) == 64
+@pytest.mark.parametrize("registry_model_id", ARCHIVED_V1_TRANSCRIBE_MODEL_IDS)
+def test_registry_yaml_excludes_archived_v1_calamari_entries(registry_model_id: str):
+    registry = load_registry()
+    assert registry_model_id not in registry.models
 
 
-def test_every_transcribe_entry_names_its_own_hub_repo():
-    """Three entries copied from one another is exactly how two of them end up
-    resolving the same weights. A shared ``weights_source`` would still validate,
-    load, and transcribe: it would just silently read Greek pages with the Syriac
-    codec, so the distinctness is worth an assertion of its own."""
+def test_every_active_transcribe_entry_names_its_own_hub_repo():
+    """Distinct Hub repos keep models from silently loading another script's codec."""
     registry = load_registry()
     sources = {
         registry.models[registry_model_id].versions["stable"].weights_source
-        for registry_model_id in TRANSCRIBE_MODEL_IDS
+        for registry_model_id in ACTIVE_TRANSCRIBE_MODEL_IDS
     }
-    assert len(sources) == len(TRANSCRIBE_MODEL_IDS)
+    assert len(sources) == len(ACTIVE_TRANSCRIBE_MODEL_IDS)
 
 
-def test_registry_yaml_validates_the_blla_segment_entry():
+def test_registry_yaml_validates_both_segment_entries():
     registry = load_registry()
 
     blla = get_model_entry(registry, "blla-segment", "stable")
+    assert blla.display_name == "seg-v1"
     assert blla.task == InferenceTask.segment
     assert blla.architecture == RegistryArchitecture.blla
     assert blla.device == ComputeDevice.cpu
     assert blla.versions["stable"].weights_source.startswith("hf://")
     assert len(blla.versions["stable"].hub_revision) == 40
     assert len(blla.versions["stable"].artifact_sha256) == 64
+
+    ppocr = get_model_entry(registry, "ppocr-segment", "stable")
+    assert ppocr.display_name == "seg-v2"
+    assert ppocr.task == InferenceTask.segment
+    assert ppocr.architecture == RegistryArchitecture.ppocr_det
+    assert ppocr.device == ComputeDevice.cpu
+    assert ppocr.versions["stable"].weights_source.startswith("hf://")
+    assert len(ppocr.versions["stable"].hub_revision) == 40
+    assert len(ppocr.versions["stable"].artifact_sha256) == 64
 
 
 # --- Weight path resolution ---

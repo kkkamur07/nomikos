@@ -33,8 +33,12 @@ NS = {"p": PAGE_NAMESPACE}
 
 @pytest.fixture(autouse=True)
 def _empty_offline_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    from nomikos_inference.registry import set_active_registry_path
+
     cache = tmp_path / "cache"
     monkeypatch.setenv("HF_CACHE_ROOT", str(cache))
+    monkeypatch.setenv("NOMIKOS_HOME", str(tmp_path / "nomikos_home"))
+    monkeypatch.setenv("NOMIKOS_REGISTRY_OFFLINE", "1")
     # Set so monkeypatch restores it: `transcribe` writes it for its own process.
     monkeypatch.setenv("HF_HUB_OFFLINE", "0")
 
@@ -43,8 +47,10 @@ def _empty_offline_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
 
     monkeypatch.setattr(hub_client_module.HuggingFaceHubClient, "snapshot_download", _no_network)
     hub_client_module.set_default_hub_client(None)
+    set_active_registry_path(None)
     yield cache
     hub_client_module.set_default_hub_client(None)
+    set_active_registry_path(None)
 
 
 def _png(path: Path, size: tuple[int, int] = (40, 30)) -> Path:
@@ -130,8 +136,8 @@ def test_cli_startup_imports_no_model_dependencies() -> None:
 
 def test_resolve_offline_names_the_fetch_command() -> None:
     with pytest.raises(local_models.ModelNotCached) as exc:
-        local_models.resolve("greek-v1", offline=True)
-    assert "run: nomikos fetch greek-v1" in str(exc.value)
+        local_models.resolve("greek-v2", offline=True)
+    assert "run: nomikos fetch greek-v2" in str(exc.value)
     # Registry id aliases resolve to the same model and display name.
     assert local_models.canonical_id("greek-v2") == "greek-bibocr-v2"
     assert local_models.canonical_id("syriac-west-v2") == "west_syriac-bibocr-v2"
@@ -142,7 +148,7 @@ def test_transcribe_uncached_model_fails_offline(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     image = _png(tmp_path / "page.png")
-    status = cli_main(["transcribe", str(image), "--model", "greek-calamari-v1"])
+    status = cli_main(["transcribe", str(image), "--model", "greek-bibocr-v2"])
     err = capsys.readouterr().err
     assert status == 1
     assert "run: nomikos fetch seg-v1" in err
@@ -191,12 +197,12 @@ def test_fetch_list_reports_nothing_downloaded(capsys: pytest.CaptureFixture[str
     assert {
         "seg-v1",
         "seg-v2",
-        "greek-v1",
+        "syriac-v2",
         "greek-v2",
         "armenian-v2",
         "coptic-v2",
         "syriac-west-v2",
-    } <= {row[0] for row in rows}
+    } == {row[0] for row in rows}
 
 
 def test_fetch_unknown_model_fails_with_one_line(capsys: pytest.CaptureFixture[str]) -> None:

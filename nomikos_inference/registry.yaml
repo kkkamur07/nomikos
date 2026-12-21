@@ -1,65 +1,13 @@
-# The three Calamari transcribe entries below were trained and published
-# together, so they share one architecture: CNN, then *two* stacked
-# bidirectional LSTMs (config key `lstm_layers: 2`, state-dict indices
-# `layers.4` and `layers.6`), line height 48, blank index 0, temperature -1.0,
-# checkpoint format `calamari-pytorch-v1`. The runtime does not branch on any
-# of that. It opens `best.onnx` and reads codec, line height and blank index
-# out of the graph's own `metadata_props`, which is why a deeper recurrent
-# stack needs no adapter change and no new registry field. The depth is
-# recorded here because it is what makes the Syriac pin below a different
-# model rather than a re-export of the old one.
-# All three were trained by the in-house PyTorch trainer, and the runtime feeds
-# the graph exactly what that trainer's loader fed it: grayscale, an
-# aspect-preserving bilinear resize to the graph's line height, raw uint8, no
-# inversion, no dewarp, no tensor padding, and one crop function for all three:
-# the training exporter's `crop_polygon`, a polygon mask on a white canvas
-# (`line_crop: polygon-white`). What the three do differ on is how far that crop
-# was widened before masking, so each entry declares its own
-# `line_crop_padding`: the Greek finetuning crops were exported with 0 px while
-# Armenian and Syriac used 12 (ADR 0007). The
-# `preprocessing` string in the ONNX metadata of the artifacts pinned below reads
-# `existing Calamari NumPy preprocessing`; that is a stale label left by an
-# earlier exporter, not an instruction the runtime follows.
-# Coptic (`coptic-calamari-v1`) joins the same crop convention with a measured
-# padding of its own: 12 px, read off 2823 platform Coptic project lines through
-# `best.pt` at batch size 1 (CER 0.0177 at 12 against 0.1890 at 0, minimum flat
-# across 10 to 12; measured 2026-09-18, full curve in
-# docs/inference/models-and-datasets.md). The first published revision (bdaa22d3)
-# was unservable: its best.onnx carried no `temperature` metadata, so the adapter
-# refused to open it, and its time axis was frozen at the traced example length 8,
-# so every real line failed at the LSTM node. The pin below is the corrected
-# publish, which replaces only best.onnx with a fresh export of the same best.pt.
+# Active inference model registry.
+#
+# V1 Calamari transcription models (greek-calamari-v1, armenian-calamari-v1,
+# coptic-calamari-v1, syriac-calamari-v2) were archived on 2026-12-21; see
+# docs/inference/archived-v1-models.md for their pinned Hub revisions, SHA-256
+# digests, crop padding, and evaluation metrics.
+#
+# Segmentation V1 (blla-segment / seg-v1) and V2 (ppocr-segment / seg-v2)
+# remain active alongside all V2 transcription models.
 models:
-  syriac-calamari-v2:
-    task: transcribe
-    architecture: calamari
-    device: cpu
-    host_eligibility: local
-    # Pinned to the training exporter's own PADDING. Not measured end to end:
-    # the Syriac model reproduces no ground truth we hold under any padding
-    # (EastSyriac Chapter4, 0/504 exact, CER 0.29 against the card's own test
-    # CER 0.21; its charset has no ASCII full stop or colon, which 490 of the
-    # 504 lines contain). Serving equals the trainer on those crops line for
-    # line, so this is the exporter's PADDING, not a measured value. ADR 0007.
-    line_crop: polygon-white
-    line_crop_padding: 12
-    versions:
-      stable:
-        weights_source: hf://nomikos-project/syriac-htr-calamari@stable
-        # Repointed at a NEW model. What stood here was
-        # hub_revision 5ff715e873f1ae3f325ebea4d2c4a95eb5094601 with
-        # artifact_sha256 3cb01b58be5809032318c717c079a5b681a87074a372ea4334b9767c67ce301c,
-        # a single-BiLSTM checkpoint. That revision still resolves and still
-        # holds its own best.onnx, so production kept transcribing off it while
-        # this entry sat one model behind: the pin went stale, it never broke.
-        # Nothing about the move is a fix to the old artifact.
-        # Test CER 0.210 over a 71-character codec.
-        # ADR 0006 moved the digest off the native checkpoint, so what is
-        # pinned here is the digest of best.onnx and never of best.pt. Both
-        # fields are supplied together or not at all for an hf:// source.
-        hub_revision: a19a2368fe7d9e607a71b7817f0cac819a91320a
-        artifact_sha256: f890eb1a46a51dd7c93636f74d5ceb2831676bd64311ece8c719df12980514a4
-
   syriac-ppocr-v1:
     display_name: syriac-v2
     task: transcribe
@@ -70,8 +18,8 @@ models:
     # padding stays 0 and the 16 px white horizontal padding is applied
     # inside the adapter from the ONNX metadata (pad 16, pad_fill 255,
     # line height 96). That padding path is unmeasured end to end on
-    # platform crops. Sanity figures only, not a benchmark: the Calamari
-    # entry above measures CER 0.29 on EastSyriac Chapter4, while this
+    # platform crops. Sanity figures only, not a benchmark: the archived
+    # Calamari entry measured CER 0.29 on EastSyriac Chapter4, while this
     # model's Torch greedy decode measured 0.160 on the same pages
     # (display order on both sides).
     line_crop: polygon-white
@@ -79,84 +27,12 @@ models:
     versions:
       stable:
         weights_source: hf://nomikos-project/syriac-htr-ppocr_rec@stable
-        # First publication of the PP-OCR Syriac recognition export, so
-        # there is no prior pin to record here, unlike the Calamari entry.
         # ADR 0006 moved the digest off the native checkpoint, so what is
         # pinned here is the digest of model.onnx and never of the
         # ppocr-syriac.safetensors export input. Both fields are supplied
         # together or not at all for an hf:// source.
         hub_revision: 19e8d1f23fd7a2bc272d303fb02616bbdcfcd08e
         artifact_sha256: a839d951ea443f3fb04acbbde88ad263b984f39a4e50b49adb78e9ad742c8a22
-
-  greek-calamari-v1:
-    display_name: greek-v1
-    task: transcribe
-    architecture: calamari
-    device: cpu
-    host_eligibility: local
-    # Whole Grec1360 corpus, 204 lines, 2026-09-07: 0/204 exact at padding 12
-    # (CER 0.304) against 125/204 exact at padding 0 (CER 0.050). The Greek
-    # finetuning crops were exported with no padding.
-    line_crop: polygon-white
-    line_crop_padding: 0
-    versions:
-      stable:
-        weights_source: hf://nomikos-project/greek-htr-calamari@stable
-        # This entry stood commented out under a note saying the Hub repo 404s.
-        # nomikos-project/greek-htr-calamari exists now, published alongside the
-        # other two, so the note is deleted rather than updated.
-        # Test CER 0.226 over a 259-character codec, by far the widest of the
-        # three: polytonic Greek spends most of that codec on accent and
-        # breathing combinations the other two scripts do not have.
-        hub_revision: f281965c2828df55f1b59cea70485cbec345bf86
-        artifact_sha256: ad92239e4c66096c833ae70c756529212adf10472fbe3ce1b558baa18a24006b
-
-  armenian-calamari-v1:
-    display_name: armenian-v1
-    task: transcribe
-    architecture: calamari
-    device: cpu
-    host_eligibility: local
-    # Full MS_UCLA_MS document, 2026-09-07: 664/819 lines exact at padding 12.
-    line_crop: polygon-white
-    line_crop_padding: 12
-    versions:
-      stable:
-        weights_source: hf://nomikos-project/armenian-htr-calamari@stable
-        # Test CER 0.072 over a 96-character codec, the lowest of the three by a
-        # wide margin. Read it as a statement about the training data as much as
-        # about the script: the Armenian ground truth is the set that went
-        # through a full baseline-pairing pass against the Transkribus XML.
-        hub_revision: ed5d74237509a88ab70a9b84fd130b867c9da609
-        artifact_sha256: 70f1f652bcbe2bc82d447081f719cd9a340e438e68212334f53fd24e2c51e34d
-
-  coptic-calamari-v1:
-    display_name: coptic-v1
-    task: transcribe
-    architecture: calamari
-    device: cpu
-    host_eligibility: local
-    # Measured 2026-09-18 on 2823 platform Coptic project lines through best.pt at
-    # batch size 1: CER 0.0177 at padding 12 against 0.1890 at 0, minimum flat across
-    # 10 to 12; full curve in docs/inference/models-and-datasets.md. Same exporter PADDING as Armenian and Syriac.
-    line_crop: polygon-white
-    line_crop_padding: 12
-    versions:
-      stable:
-        weights_source: hf://nomikos-project/coptic-htr-calamari@stable
-        # Test CER 0.0823 over a 39-character codec (283 test lines), WER 0.591,
-        # exact match 0.431.
-        # Repointed at a corrected export. What stood here was
-        # hub_revision bdaa22d3330815221663ec8ef24027898f60ffbb with
-        # artifact_sha256 e54a97b7c533e7e98a6731ab364745d7adb86eecfa1402fcfa81ca730695de45,
-        # an ONNX with no temperature metadata key, which the adapter refuses to
-        # open, and a time axis frozen at the traced example length 8, so every
-        # real line failed at the LSTM node. Only best.onnx changed: b103b562 is a
-        # fresh export of the same best.pt through nomikos_inference/export,
-        # verified 2823 of 2823 platform lines byte-identical to best.pt at batch
-        # size 1, CER 0.0177.
-        hub_revision: b103b5624ce0bc9b2a80bb937fc9cdb9f3042ba1
-        artifact_sha256: a5a70eb2b3c67000961da21d6f462da070dc7d35f3d1833de1ae5cd3d40096c2
 
   # BibOCR v2 family: ResNet slim encoder (widths 40/60/80, 2.68M params) +
   # 2-layer BiLSTM (200, dropout 0.3), line height 48, center-normalized and

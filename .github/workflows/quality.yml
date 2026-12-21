@@ -65,6 +65,7 @@ jobs:
       # pyproject.toml for the order the strictness knobs get turned on.
       - run: uv run --locked --group dev --group platform --group inference mypy nomikos/backend inference
         continue-on-error: true
+      - run: uv run --locked --group platform --group inference python -m nomikos_inference.registry.validate
       - run: uv run --locked --group test --group platform --group inference pytest tests/nomikos/unit tests/inference/unit tests/hf
 
   postgres-integration:
@@ -175,19 +176,18 @@ jobs:
       - run: |
           uv run --locked --group inference python - <<'PY'
           import pathlib
-          import yaml
           from huggingface_hub import hf_hub_download
 
-          registry = yaml.safe_load(pathlib.Path("nomikos_inference/registry.yaml").read_text())
-          pinned = registry["models"]["syriac-calamari-v2"]["versions"]["stable"]
-          repo = pinned["weights_source"].removeprefix("hf://").split("@")[0]
+          # Archived V1 Calamari pin (see docs/inference/archived-v1-models.md).
+          repo = "nomikos-project/syriac-htr-calamari"
+          revision = "a19a2368fe7d9e607a71b7817f0cac819a91320a"
           destination = pathlib.Path(
               "nomikos_inference/publish/artifacts/cache/syriac-calamari-v2/stable"
           )
           destination.mkdir(parents=True, exist_ok=True)
           for artifact in ("best.pt", "best.onnx"):
               hf_hub_download(
-                  repo, artifact, revision=pinned["hub_revision"], local_dir=destination
+                  repo, artifact, revision=revision, local_dir=destination
               )
           PY
       - run: uv run --locked --group test --group inference --group export pytest tests/export

@@ -90,23 +90,26 @@ def run(args: argparse.Namespace) -> int:
     wait_seconds = (
         identity.default_wait_seconds if args.wait_seconds is None else max(0, args.wait_seconds)
     )
-    _announce(console, identity, base_url)
+    from nomikos_inference.registry.sync import activated_registry
 
-    try:
-        return _claim_loop(
-            console,
-            errors,
-            client,
-            identity,
-            wait_seconds=wait_seconds,
-            exit_when_empty=args.exit_when_empty,
-        )
-    except AgentVersionRefused as exc:
-        _report_refusal(errors, exc)
-        return ui.EXIT_FAILED
-    except PlatformError as exc:
-        errors.print(f"[red]{exc}[/red]")
-        return ui.EXIT_FAILED
+    with activated_registry(api_url=base_url):
+        _announce(console, identity, base_url)
+
+        try:
+            return _claim_loop(
+                console,
+                errors,
+                client,
+                identity,
+                wait_seconds=wait_seconds,
+                exit_when_empty=args.exit_when_empty,
+            )
+        except AgentVersionRefused as exc:
+            _report_refusal(errors, exc)
+            return ui.EXIT_FAILED
+        except PlatformError as exc:
+            errors.print(f"[red]{exc}[/red]")
+            return ui.EXIT_FAILED
 
 
 def _announce(console, identity: AgentIdentity, base_url: str) -> None:

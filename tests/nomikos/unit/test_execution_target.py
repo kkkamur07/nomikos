@@ -188,7 +188,13 @@ def test_the_shipped_registry_models_are_lite_and_may_run_on_either_host() -> No
 
 @pytest.mark.parametrize(
     "registry_model_id",
-    ["greek-calamari-v1", "armenian-calamari-v1", "syriac-calamari-v2", "coptic-calamari-v1"],
+    [
+        "syriac-ppocr-v1",
+        "west_syriac-bibocr-v2",
+        "greek-bibocr-v2",
+        "coptic-bibocr-v2",
+        "armenian-bibocr-v2",
+    ],
 )
 def test_every_transcribe_script_may_run_on_a_researchers_laptop(registry_model_id: str) -> None:
     """``DEFAULT_REGISTRY_MODEL_IDS`` names only one transcribe model, so the test

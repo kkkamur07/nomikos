@@ -39,22 +39,26 @@ def test_default_segment_pairs_cover_both_segmenters(monkeypatch: pytest.MonkeyP
     )
 
 
-def test_default_transcribe_pairs_retire_calamari_syriac(
+def test_default_transcribe_pairs_exclude_archived_v1_calamari(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("DEFAULT_TRANSCRIBE_MODEL", raising=False)
     pairs = seed._pairs("DEFAULT_TRANSCRIBE_MODEL", seed.TRANSCRIBE_MODELS)
     assert pairs == (
-        ("greek-calamari-v1", "greek-v1"),
-        ("armenian-calamari-v1", "armenian-v1"),
-        ("coptic-calamari-v1", "coptic-v1"),
         ("syriac-ppocr-v1", "syriac-v2"),
         ("west_syriac-bibocr-v2", "syriac-west-v2"),
         ("greek-bibocr-v2", "greek-v2"),
         ("coptic-bibocr-v2", "coptic-v2"),
         ("armenian-bibocr-v2", "armenian-v2"),
     )
-    assert "syriac-calamari-v2" not in [registry_id for registry_id, _ in pairs]
+    seeded_ids = {registry_id for registry_id, _ in pairs}
+    for archived in (
+        "greek-calamari-v1",
+        "armenian-calamari-v1",
+        "coptic-calamari-v1",
+        "syriac-calamari-v2",
+    ):
+        assert archived not in seeded_ids
 
 
 def test_provider_map_covers_ppocr_detection() -> None:

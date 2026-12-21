@@ -66,6 +66,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         help="Comma-separated outputs: xml (PAGE XML 2019), txt (one line per text line). "
         "Defaults to xml,txt.",
     )
+    parser.add_argument(
+        "--api-url",
+        metavar="URL",
+        help="Platform to sync the model registry from when online. Defaults to $NOMIKOS_API_URL, then the hosted API.",
+    )
 
 
 def _image_problem(path: Path) -> str | None:
@@ -151,6 +156,7 @@ def _transcribe_one(
 
 
 def run(args: argparse.Namespace) -> int:
+    caller_offline = os.environ.get("HF_HUB_OFFLINE") == "1"
     # Before anything below can import huggingface_hub, which reads it once.
     os.environ["HF_HUB_OFFLINE"] = "1"
     # One line deep, like `run`: the CLI starts with only `rich` installed
@@ -158,6 +164,7 @@ def run(args: argparse.Namespace) -> int:
     # registry and its pydantic models load only when this command runs.
     from nomikos_inference.cli import local_models
     from nomikos_inference.contracts.common import InferenceTask
+    from nomikos_inference.registry.sync import activated_registry
 
     errors = ui.err()
 
@@ -168,55 +175,59 @@ def run(args: argparse.Namespace) -> int:
             errors.print(ui.value(f"nomikos transcribe: {path}: {problem}"), soft_wrap=True)
         return ui.EXIT_FAILED
 
-    try:
-        resolved_segmenter = local_models.resolve(
-            args.segmenter, task=InferenceTask.segment, offline=True
-        )
-        resolved_model = local_models.resolve(
-            args.model, task=InferenceTask.transcribe, offline=True
-        )
-    except (local_models.LocalModelError, ValueError, OSError) as exc:
-        errors.print(ui.value(f"nomikos transcribe: {exc}"), soft_wrap=True)
-        return ui.EXIT_FAILED
-    local_models.forbid_downloads()
-
-    model_id = (
-        resolved_model.registry_model_id
-        if resolved_model is not None
-        else local_models.canonical_id(args.model)
-    )
-    segmenter_id = (
-        resolved_segmenter.registry_model_id
-        if resolved_segmenter is not None
-        else local_models.canonical_id(args.segmenter)
-    )
-
-    console = ui.out()
-    failed = 0
-    for image_path in args.images:
-        out_dir = args.out if args.out is not None else image_path.parent
-        started = time.monotonic()
+    with activated_registry(
+        api_url=getattr(args, "api_url", None),
+        offline=caller_offline,
+    ):
         try:
-            count, written = _transcribe_one(
-                image_path,
-                model=model_id,
-                segmenter=segmenter_id,
-                out_dir=out_dir,
-                formats=args.format,
+            resolved_segmenter = local_models.resolve(
+                args.segmenter, task=InferenceTask.segment, offline=True
             )
-        except (ValueError, OSError) as exc:
-            failed += 1
-            errors.print(ui.value(f"nomikos transcribe: {image_path}: {exc}"), soft_wrap=True)
-            continue
-        seconds = time.monotonic() - started
-        console.print(
-            ui.value(
-                f"{image_path}: {count} lines, {seconds:.1f}s -> "
-                + ", ".join(str(path) for path in written)
-            ),
-            soft_wrap=True,
+            resolved_model = local_models.resolve(
+                args.model, task=InferenceTask.transcribe, offline=True
+            )
+        except (local_models.LocalModelError, ValueError, OSError) as exc:
+            errors.print(ui.value(f"nomikos transcribe: {exc}"), soft_wrap=True)
+            return ui.EXIT_FAILED
+        local_models.forbid_downloads()
+
+        model_id = (
+            resolved_model.registry_model_id
+            if resolved_model is not None
+            else local_models.canonical_id(args.model)
         )
-    return ui.EXIT_FAILED if failed else ui.EXIT_OK
+        segmenter_id = (
+            resolved_segmenter.registry_model_id
+            if resolved_segmenter is not None
+            else local_models.canonical_id(args.segmenter)
+        )
+
+        console = ui.out()
+        failed = 0
+        for image_path in args.images:
+            out_dir = args.out if args.out is not None else image_path.parent
+            started = time.monotonic()
+            try:
+                count, written = _transcribe_one(
+                    image_path,
+                    model=model_id,
+                    segmenter=segmenter_id,
+                    out_dir=out_dir,
+                    formats=args.format,
+                )
+            except (ValueError, OSError) as exc:
+                failed += 1
+                errors.print(ui.value(f"nomikos transcribe: {image_path}: {exc}"), soft_wrap=True)
+                continue
+            seconds = time.monotonic() - started
+            console.print(
+                ui.value(
+                    f"{image_path}: {count} lines, {seconds:.1f}s -> "
+                    + ", ".join(str(path) for path in written)
+                ),
+                soft_wrap=True,
+            )
+        return ui.EXIT_FAILED if failed else ui.EXIT_OK
 
 
 __all__ = ["DEFAULT_SEGMENTER", "add_arguments", "run"]

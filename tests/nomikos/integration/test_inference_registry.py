@@ -13,15 +13,21 @@ def test_inference_registry_returns_yaml(client: TestClient):
     assert response.headers["content-type"].startswith("application/yaml")
     assert "models:" in response.text
     document = yaml.safe_load(response.text)
-    # greek-calamari-v1 was asserted *absent* here while its Hub repo 404'd and
-    # its registry block was commented out. All three scripts are published now,
-    # so the endpoint is expected to serve the whole transcribe family.
+    assert {
+        "syriac-ppocr-v1",
+        "west_syriac-bibocr-v2",
+        "greek-bibocr-v2",
+        "coptic-bibocr-v2",
+        "armenian-bibocr-v2",
+        "blla-segment",
+        "ppocr-segment",
+    } <= set(document["models"])
     assert {
         "greek-calamari-v1",
         "armenian-calamari-v1",
         "syriac-calamari-v2",
         "coptic-calamari-v1",
-    } <= set(document["models"])
+    }.isdisjoint(document["models"])
     assert "etag" in response.headers
 
 

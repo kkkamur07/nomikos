@@ -317,7 +317,14 @@ def _handle_page(
             )
         image = client.fetch_page_image(page.page_image_url)
         console.print(f"    fetched {_bytes(len(image))}")
-        output = _job_output(page, _execute(page, image))
+        try:
+            result = _execute(page, image)
+        except KeyError:
+            from nomikos_inference.registry.sync import sync_and_activate_registry
+
+            sync_and_activate_registry(api_url=client.base_url)
+            result = _execute(page, image)
+        output = _job_output(page, result)
     except KeyboardInterrupt:
         interrupted = True
         reason = INTERRUPTED_ERROR

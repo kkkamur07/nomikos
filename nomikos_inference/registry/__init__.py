@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -19,6 +20,18 @@ from nomikos_inference.contracts.common import (
 from nomikos_inference.hub.pins import COMMIT_SHA_PATTERN, SHA256_PATTERN
 
 DEFAULT_REGISTRY_PATH = INFERENCE_ROOT / "registry.yaml"
+_ACTIVE_REGISTRY_PATH: Path | None = None
+
+
+def set_active_registry_path(path: Path | None) -> None:
+    """Set (or clear) the process-wide synced registry path used by CLI agents."""
+    global _ACTIVE_REGISTRY_PATH  # noqa: PLW0603
+    _ACTIVE_REGISTRY_PATH = path.resolve() if path is not None else None
+
+
+def get_active_registry_path() -> Path | None:
+    """Return the active synced registry path if one was activated for this process."""
+    return _ACTIVE_REGISTRY_PATH
 
 
 class RegistryVersionEntry(BaseModel):
@@ -143,7 +156,18 @@ def _load_registry_cached(resolved_path: str, mtime_ns: int) -> RegistryDocument
 
 
 def load_registry(path: Path | None = None) -> RegistryDocument:
-    registry_path = (path or DEFAULT_REGISTRY_PATH).resolve()
+    active = _ACTIVE_REGISTRY_PATH
+    if path is None:
+        effective_path = active if active is not None else DEFAULT_REGISTRY_PATH
+    elif (
+        active is not None
+        and path.resolve() == DEFAULT_REGISTRY_PATH.resolve()
+        and not os.environ.get("INFERENCE_REGISTRY_PATH")
+    ):
+        effective_path = active
+    else:
+        effective_path = path
+    registry_path = effective_path.resolve()
     return _load_registry_cached(str(registry_path), registry_path.stat().st_mtime_ns)
 
 

@@ -23,6 +23,12 @@ from nomikos_inference.cli.credentials import CredentialError, DeviceCredential
 from nomikos_inference.cli.identity import AgentIdentity, RunSetupError
 
 
+@pytest.fixture(autouse=True)
+def _offline_registry_sync(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NOMIKOS_HOME", str(tmp_path / "nomikos_home"))
+    monkeypatch.setenv("NOMIKOS_REGISTRY_OFFLINE", "1")
+
+
 class FakeConsole:
     def __init__(self) -> None:
         self.lines: list[str] = []

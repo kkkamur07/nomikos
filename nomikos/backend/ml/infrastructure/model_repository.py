@@ -18,10 +18,15 @@ from backend.ml.infrastructure.orm_models import (
 
 
 class MlRepository:
-    async def list_models(self, session: AsyncSession) -> list[InferenceModel]:
-        result = await session.execute(
-            select(InferenceModel).order_by(InferenceModel.provider, InferenceModel.name)
-        )
+    async def list_models(
+        self, session: AsyncSession, *, include_archived: bool = False
+    ) -> list[InferenceModel]:
+        stmt = select(InferenceModel)
+        if not include_archived:
+            stmt = stmt.where(
+                InferenceModel.default_params["archived"].astext.is_distinct_from("true")
+            )
+        result = await session.execute(stmt.order_by(InferenceModel.provider, InferenceModel.name))
         return list(result.scalars().all())
 
     async def get_model(self, session: AsyncSession, model_id: UUID) -> InferenceModel | None:

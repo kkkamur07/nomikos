@@ -21,6 +21,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="MODEL",
         help="Model ids to download, as `nomikos fetch --list` names them.",
     )
+    parser.add_argument(
+        "--api-url",
+        metavar="URL",
+        help="Platform to sync the model registry from. Defaults to $NOMIKOS_API_URL, then the hosted API.",
+    )
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--all", action="store_true", help="Download every model in the registry.")
     which.add_argument(
@@ -50,40 +55,42 @@ def run(args: argparse.Namespace) -> int:
     # (the pairing and upgrade tests install the wheel with --no-deps), so the
     # registry and its pydantic models load only when this command runs.
     from nomikos_inference.cli import local_models
+    from nomikos_inference.registry.sync import activated_registry
 
-    if args.list:
-        if args.models:
-            ui.err().print("nomikos fetch: --list takes no model ids")
-            return ui.EXIT_FAILED
-        return _list_models()
+    with activated_registry(api_url=getattr(args, "api_url", None)):
+        if args.list:
+            if args.models:
+                ui.err().print("nomikos fetch: --list takes no model ids")
+                return ui.EXIT_FAILED
+            return _list_models()
 
-    if args.all:
-        if args.models:
-            ui.err().print("nomikos fetch: give model ids or --all, not both")
+        if args.all:
+            if args.models:
+                ui.err().print("nomikos fetch: give model ids or --all, not both")
+                return ui.EXIT_FAILED
+            model_ids = list(local_models.registry().models)
+        else:
+            model_ids = list(dict.fromkeys(args.models))
+        if not model_ids:
+            ui.err().print("nomikos fetch: name at least one model, or use --all or --list")
             return ui.EXIT_FAILED
-        model_ids = list(local_models.registry().models)
-    else:
-        model_ids = list(dict.fromkeys(args.models))
-    if not model_ids:
-        ui.err().print("nomikos fetch: name at least one model, or use --all or --list")
-        return ui.EXIT_FAILED
 
-    console = ui.out()
-    for model_id in model_ids:
-        try:
-            model = local_models.resolve(model_id, offline=False)
-        except (local_models.LocalModelError, ValueError, OSError) as exc:
-            ui.err().print(ui.value(f"nomikos fetch: {model_id}: {exc}"), soft_wrap=True)
-            return ui.EXIT_FAILED
-        size = local_models.human_size(
-            local_models.directory_size(local_models.cache_dir(model.registry_model_id))
-        )
-        label = model.display_name or model.registry_model_id
-        ui.unbroken(
-            console,
-            f"{label}  {model.hub_revision[:12]}  {size}  {model.artifact}",
-        )
-    return ui.EXIT_OK
+        console = ui.out()
+        for model_id in model_ids:
+            try:
+                model = local_models.resolve(model_id, offline=False)
+            except (local_models.LocalModelError, ValueError, OSError) as exc:
+                ui.err().print(ui.value(f"nomikos fetch: {model_id}: {exc}"), soft_wrap=True)
+                return ui.EXIT_FAILED
+            size = local_models.human_size(
+                local_models.directory_size(local_models.cache_dir(model.registry_model_id))
+            )
+            label = model.display_name or model.registry_model_id
+            ui.unbroken(
+                console,
+                f"{label}  {model.hub_revision[:12]}  {size}  {model.artifact}",
+            )
+        return ui.EXIT_OK
 
 
 __all__ = ["add_arguments", "run"]
