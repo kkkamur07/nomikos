@@ -543,6 +543,7 @@ export function useLayoutMutations({
     deleteSelectedSegment,
     undoEdit: () => replayEdit("undo"),
     redoEdit: () => replayEdit("redo"),
+    recordEdit,
     recordRegionEdit: recordEdit,
     canUndo: undo.canUndo,
     canRedo: undo.canRedo,

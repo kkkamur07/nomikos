@@ -49,6 +49,7 @@ import { rectanglePoints } from "../components/page-editor/canvasGeometry";
 import {
   useDocumentPaging,
   useLayoutMutations,
+  useLineReorder,
   usePageEditorData,
   usePageEditorJobQueue,
   usePageEditorRunState,
@@ -275,6 +276,21 @@ export function PageEditorPlaceholderPage() {
     trackJobAndWait: jobQueue.trackAndWait,
     subscribeToJobCompletion: jobQueue.subscribeToJobCompletion,
     isLiveTag,
+  });
+
+  const lineReorder = useLineReorder({
+    projectId,
+    documentId,
+    partId,
+    lines,
+    setLines,
+    onError: setLineError,
+    onRecordEdit: layoutMutations.recordEdit,
+    onReordered: () => {
+      if (projectId && documentId) {
+        invalidateAfter.partContentChanged(projectId, documentId);
+      }
+    },
   });
 
   const segmentEdits = useSegmentEdits({
@@ -897,6 +913,13 @@ export function PageEditorPlaceholderPage() {
                       onSplitLine={segmentEdits.splitAtCaret}
                       onJoinWithPrevious={segmentEdits.joinWithPrevious}
                       draftResets={segmentEdits.draftResets}
+                      onMoveLine={(lineId, direction) =>
+                        void lineReorder.moveLine(lineId, direction)
+                      }
+                      onMoveLineToIndex={(lineId, targetIndex) =>
+                        void lineReorder.moveLineToIndex(lineId, targetIndex)
+                      }
+                      reorderingLines={lineReorder.reordering}
                       onClose={() =>
                         handleCanvasSettingsChange({
                           ...canvasSettings,

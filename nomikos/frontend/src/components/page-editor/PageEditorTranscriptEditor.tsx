@@ -53,6 +53,10 @@ import {
 } from "./pageEditorShortcuts";
 import { joinCaret, type JoinSide, type JoinSides } from "./lineJoin";
 import { markLineTextBaseline } from "./lineTextUndo";
+import {
+  LineReorderControls,
+  lineReorderDirectionFromKey,
+} from "./LineReorderControls";
 
 const BASE_FONT_SIZE = 16;
 const EMPTY_REGIONS: Region[] = [];
@@ -155,6 +159,12 @@ export type PageEditorTranscriptEditorProps = {
    * direction and cursor side.
    */
   defaultScript?: Script | null;
+  /** Moves a line one slot up or down in reading order. */
+  onMoveLine?: (lineId: string, direction: "up" | "down") => void;
+  /** Moves a line to an explicit 0-based reading-order index. */
+  onMoveLineToIndex?: (lineId: string, targetIndex: number) => void;
+  /** True while a line reorder request is in flight. */
+  reorderingLines?: boolean;
 };
 
 /** What a join needs from a row: its save, and what it shows after it. */
@@ -403,6 +413,8 @@ function inputDirectionStyle(direction: RowDirection): CSSProperties {
 
 type TranscriptRowProps = {
   line: LineResponse;
+  index: number;
+  total: number;
   number: number;
   seedText: string;
   /** The line's stored Ground truth text ("" when none). */
@@ -449,11 +461,16 @@ type TranscriptRowProps = {
   registerRow: (lineId: string, el: HTMLDivElement | null) => void;
   /** The row's save and shown text, so a join can flush both rows first. */
   registerJoinHandle: (lineId: string, handle: RowJoinHandle | null) => void;
+  onMoveLine?: (lineId: string, direction: "up" | "down") => void;
+  onMoveLineToIndex?: (lineId: string, targetIndex: number) => void;
+  reorderingLines?: boolean;
 };
 
 function TranscriptRow(props: TranscriptRowProps): JSX.Element {
   const {
     line,
+    index,
+    total,
     number,
     seedText,
     baseText,
@@ -481,7 +498,11 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     registerTextarea,
     registerRow,
     registerJoinHandle,
+    onMoveLine,
+    onMoveLineToIndex,
+    reorderingLines = false,
   } = props;
+  const [rowDragOver, setRowDragOver] = useState(false);
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
@@ -818,6 +839,9 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
   if (saving) classNames.push("is-saving");
   if (error !== null) classNames.push("has-error");
   if (edited) classNames.push("is-dirty");
+  if (rowDragOver) classNames.push("is-drag-over");
+
+  const canReorder = Boolean(onMoveLine);
 
   return (
     <div
@@ -829,6 +853,35 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       style={{ fontSize: `${fontSize}px` }}
       onMouseEnter={() => onHoverSegment(line.id)}
       onMouseLeave={() => onHoverSegment(null)}
+      onDragOver={
+        canReorder
+          ? (event) => {
+              if (busy || reorderingLines) return;
+              event.preventDefault();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+              setRowDragOver(true);
+            }
+          : undefined
+      }
+      onDragLeave={canReorder ? () => setRowDragOver(false) : undefined}
+      onDrop={
+        canReorder
+          ? (event) => {
+              setRowDragOver(false);
+              if (busy || reorderingLines) return;
+              if (
+                event.target instanceof Element &&
+                event.target.closest(".pe-line-reorder")
+              ) {
+                return;
+              }
+              event.preventDefault();
+              const sourceLineId = event.dataTransfer?.getData("text/plain");
+              if (!sourceLineId || sourceLineId === line.id) return;
+              onMoveLineToIndex?.(sourceLineId, index);
+            }
+          : undefined
+      }
     >
       <span className="pe-transcript-num">{number}</span>
       <div className="pe-transcript-field">
@@ -886,6 +939,19 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
           onKeyDown={(event) => {
             // A join is out: no save, split, revert or second join meanwhile.
             if (busy) return;
+            const reorderDirection = onMoveLine
+              ? lineReorderDirectionFromKey(event)
+              : null;
+            if (reorderDirection !== null) {
+              event.preventDefault();
+              if (reorderingLines) return;
+              if (reorderDirection === "up" && index > 0) {
+                onMoveLine?.(line.id, "up");
+              } else if (reorderDirection === "down" && index < total - 1) {
+                onMoveLine?.(line.id, "down");
+              }
+              return;
+            }
             if (tagging && isTagShortcut(event)) {
               event.preventDefault();
               const range = textareaSelection(event.currentTarget);
@@ -978,6 +1044,17 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
         ) : null}
       </div>
       <div className="pe-transcript-row-actions">
+        {onMoveLine ? (
+          <LineReorderControls
+            lineId={line.id}
+            index={index}
+            total={total}
+            lineNumber={number}
+            disabled={busy || reorderingLines}
+            onMove={onMoveLine}
+            onMoveToIndex={onMoveLineToIndex}
+          />
+        ) : null}
         {canApprove && !saving ? (
           <button
             type="button"
@@ -1067,6 +1144,9 @@ export function PageEditorTranscriptEditor(
     onApproveLine,
     onApproveAll,
     defaultScript = null,
+    onMoveLine,
+    onMoveLineToIndex,
+    reorderingLines = false,
   } = props;
 
   // Rows follow the stored Segment order, the same sequence the canvas numbers.
@@ -1494,6 +1574,8 @@ export function PageEditorTranscriptEditor(
             <TranscriptRow
               key={draftResets?.get(line.id) ?? 0}
               line={line}
+              index={index}
+              total={ordered.length}
               number={numbers.get(line.id) ?? index + 1}
               seedText={seeds.get(line.id)?.text ?? ""}
               baseText={approvedText(line) ?? ""}
@@ -1528,6 +1610,9 @@ export function PageEditorTranscriptEditor(
               registerTextarea={registerTextarea}
               registerRow={registerRow}
               registerJoinHandle={registerJoinHandle}
+              onMoveLine={onMoveLine}
+              onMoveLineToIndex={onMoveLineToIndex}
+              reorderingLines={reorderingLines}
             />
           </Fragment>
         ))}

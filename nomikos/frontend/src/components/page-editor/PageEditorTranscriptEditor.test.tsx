@@ -679,4 +679,58 @@ describe("PageEditorTranscriptEditor", () => {
     expect(second.style.unicodeBidi).toBe("embed");
     expect(second.style.textAlign).toBe("right");
   });
+
+  it("renders line reorder controls and wires Move Up/Down, Alt+Arrow, and drag-and-drop", () => {
+    const onMoveLine = vi.fn();
+    const onMoveLineToIndex = vi.fn();
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "ground_truth", text: "first" }]),
+      makeLine("line-b", 1, 50, [{ kind: "ground_truth", text: "second" }]),
+      makeLine("line-c", 2, 90, [{ kind: "ground_truth", text: "third" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor
+        {...editorProps({ lines, onMoveLine, onMoveLineToIndex })}
+      />,
+    );
+
+    const moveLine1Up = screen.getByRole("button", { name: "Move line 1 up" });
+    const moveLine1Down = screen.getByRole("button", {
+      name: "Move line 1 down",
+    });
+    const moveLine3Down = screen.getByRole("button", {
+      name: "Move line 3 down",
+    });
+    expect(moveLine1Up).toBeDisabled();
+    expect(moveLine3Down).toBeDisabled();
+    expect(moveLine1Down).not.toBeDisabled();
+
+    fireEvent.click(moveLine1Down);
+    expect(onMoveLine).toHaveBeenCalledWith("line-a", "down");
+
+    const secondTextarea = textarea("Segment 2 text");
+    secondTextarea.focus();
+    fireEvent.keyDown(secondTextarea, { key: "ArrowUp", altKey: true });
+    expect(onMoveLine).toHaveBeenCalledWith("line-b", "up");
+
+    const thirdRow = rowOf(textarea("Segment 3 text"));
+    const dataTransfer = {
+      data: {} as Record<string, string>,
+      effectAllowed: "move",
+      dropEffect: "move",
+      setData(mime: string, value: string) {
+        this.data[mime] = value;
+      },
+      getData(mime: string) {
+        return this.data[mime] ?? "";
+      },
+    };
+    const handle1 = screen.getByRole("button", {
+      name: "Drag to reorder line 1",
+    });
+    fireEvent.dragStart(handle1, { dataTransfer });
+    fireEvent.dragOver(thirdRow, { dataTransfer });
+    fireEvent.drop(thirdRow, { dataTransfer });
+    expect(onMoveLineToIndex).toHaveBeenCalledWith("line-a", 2);
+  });
 });
