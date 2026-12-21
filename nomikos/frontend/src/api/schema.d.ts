@@ -2313,6 +2313,8 @@ export interface components {
       label?: string | null;
       /** Order */
       order?: number | null;
+      /** Transcribe Model Id */
+      transcribe_model_id?: string | null;
     };
     /**
      * BlockPatchRequest
@@ -2333,6 +2335,8 @@ export interface components {
       label?: string | null;
       /** Order */
       order?: number;
+      /** Transcribe Model Id */
+      transcribe_model_id?: string | null;
     };
     /** BlockResponse */
     BlockResponse: {
@@ -2363,6 +2367,8 @@ export interface components {
       part_id: string;
       /** Tag Id */
       tag_id?: string | null;
+      /** Transcribe Model Id */
+      transcribe_model_id?: string | null;
     };
     /** Body_upload_part_projects__project_id__documents__document_id__parts_post */
     Body_upload_part_projects__project_id__documents__document_id__parts_post: {

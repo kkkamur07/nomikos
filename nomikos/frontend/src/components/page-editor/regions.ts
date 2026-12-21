@@ -26,6 +26,21 @@ export function regionName(region: Region, regions: Region[]): string {
 }
 
 /**
+ * The display name of a region's transcription model override, or null when the
+ * region inherits the page/project default (or references an unknown model).
+ */
+export function regionTranscribeModelName(
+  region: Region,
+  models: ReadonlyArray<{ id: string; name: string }>,
+): string | null {
+  if (!region.transcribe_model_id) return null;
+  return (
+    models.find((model) => model.id === region.transcribe_model_id)?.name ??
+    null
+  );
+}
+
+/**
  * For each Segment that opens a group, the heading shown above it: a
  * region's name before its first Segment, and "Unassigned" before the first
  * Segment in no region. Nothing when the Page has no regions.

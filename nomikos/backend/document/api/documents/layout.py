@@ -58,6 +58,7 @@ def block_response(block: Block) -> BlockResponse:
         manual_geometry=block.manual_geometry,
         label=block.label,
         tag_id=block.tag_id,
+        transcribe_model_id=block.transcribe_model_id,
         created_at=block.created_at,
     )
 
@@ -101,6 +102,7 @@ async def create_part_block(
         order=body.order,
         box=body.box,
         label=body.label or None,
+        transcribe_model_id=body.transcribe_model_id,
         assign_contained=body.assign_contained,
     )
     return block_response(block)

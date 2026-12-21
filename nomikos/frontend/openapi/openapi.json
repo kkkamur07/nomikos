@@ -467,6 +467,18 @@
               }
             ],
             "title": "Order"
+          },
+          "transcribe_model_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcribe Model Id"
           }
         },
         "required": ["box"],
@@ -498,6 +510,18 @@
             "minimum": 0.0,
             "title": "Order",
             "type": "integer"
+          },
+          "transcribe_model_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcribe Model Id"
           }
         },
         "title": "BlockPatchRequest",
@@ -555,6 +579,18 @@
               }
             ],
             "title": "Tag Id"
+          },
+          "transcribe_model_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcribe Model Id"
           }
         },
         "required": [

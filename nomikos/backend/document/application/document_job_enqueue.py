@@ -87,6 +87,39 @@ class DocumentJobEnqueueService:
         model_id: UUID | None = None,
         line_ids: list[UUID] | None = None,
     ) -> Job:
+        jobs = await self.enqueue_transcribe_part_jobs(
+            session,
+            user,
+            project_id,
+            document_id,
+            part_id,
+            execution=execution,
+            model_id=model_id,
+            line_ids=line_ids,
+        )
+        return jobs[0]
+
+    async def enqueue_transcribe_part_jobs(
+        self,
+        session: AsyncSession,
+        user: User,
+        project_id: UUID,
+        document_id: UUID,
+        part_id: UUID,
+        *,
+        execution: ExecutionRequest,
+        model_id: UUID | None = None,
+        line_ids: list[UUID] | None = None,
+    ) -> list[Job]:
+        """Enqueue one transcribe job per distinct effective model on this part.
+
+        Lines inside a region (block) with ``transcribe_model_id`` set use that region's
+        model; lines in regions without an override or in no region fall back to the
+        explicit ``model_id`` or the nearest part/document/project binding. When every
+        target line resolves to the same model (the common case), a single job is created.
+        When regions specify multiple models, one line-scoped job per model is staged and
+        committed atomically in one transaction.
+        """
         context = await self._access.require_part(session, user, project_id, document_id, part_id)
         document, part = context.document, context.part
         lines = await self._documents.list_part_lines(session, part.id)
@@ -99,34 +132,85 @@ class DocumentJobEnqueueService:
                 raise NotFoundError("Line not found")
             if not selected_ids:
                 raise ValidationError("At least one line must be selected for transcription")
-        resolved = await self._resolve_model(
-            session, user, project_id, document_id, part_id, model_id, InferenceTask.transcribe
-        )
-        if resolved.model is None:
-            raise ValidationError(NO_TRANSCRIBE_MODEL_MESSAGE)
-        decision = _decide_execution(execution, resolved.model, task=InferenceTask.transcribe)
-        payload: dict[str, object] = {
-            "ml_params": resolved.params,
-            "execution": decision.target.value,
-        }
-        if line_ids is not None:
-            payload["line_ids"] = [str(line_id) for line_id in line_ids]
-        job = Job(
-            type=JobType.transcribe,
-            status=JobStatus.pending,
-            user_id=user.id,
-            document_id=document.id,
-            document_part_id=part.id,
-            model_id=resolved.model_id,
-            binding_id=resolved.binding_id,
-            execution_target=decision.target,
-            preferred_execution_target=decision.preferred,
-            payload=payload,
-        )
-        session.add(job)
+            lines_by_id = {line.id: line for line in lines}
+            target_lines = [lines_by_id[line_id] for line_id in line_ids]
+        else:
+            target_lines = lines
+
+        block_model_by_id: dict[UUID, UUID] = {}
+        if any(line.block_id is not None for line in target_lines):
+            blocks = await self._documents.list_part_blocks(session, part.id)
+            block_model_by_id = {
+                block.id: block.transcribe_model_id
+                for block in blocks
+                if block.transcribe_model_id is not None
+            }
+
+        raw_groups: dict[UUID | None, list[UUID]] = {}
+        for line in target_lines:
+            override_model_id = (
+                block_model_by_id.get(line.block_id) if line.block_id is not None else None
+            )
+            raw_groups.setdefault(override_model_id, []).append(line.id)
+
+        # Resolve each group's model and coalesce groups that resolve to the same model
+        # (for example, a region explicitly pinned to the same model as the page default).
+        coalesced: dict[UUID, tuple[_ResolvedModel, list[UUID]]] = {}
+        for override_model_id, group_line_ids in raw_groups.items():
+            resolved = await self._resolve_model(
+                session,
+                user,
+                project_id,
+                document_id,
+                part_id,
+                override_model_id if override_model_id is not None else model_id,
+                InferenceTask.transcribe,
+            )
+            if resolved.model is None or resolved.model_id is None:
+                raise ValidationError(NO_TRANSCRIBE_MODEL_MESSAGE)
+            existing = coalesced.get(resolved.model_id)
+            if existing is None:
+                coalesced[resolved.model_id] = (resolved, list(group_line_ids))
+            else:
+                existing[1].extend(group_line_ids)
+
+        # Decide execution for every group before staging any row so a capacity failure
+        # on a later region's model never leaves partial jobs committed.
+        planned: list[tuple[_ResolvedModel, ExecutionDecision, list[UUID]]] = []
+        for resolved, group_line_ids in coalesced.values():
+            decision = _decide_execution(execution, resolved.model, task=InferenceTask.transcribe)
+            planned.append((resolved, decision, group_line_ids))
+
+        single_group = len(planned) == 1
+        jobs: list[Job] = []
+        for resolved, decision, group_line_ids in planned:
+            payload: dict[str, object] = {
+                "ml_params": dict(resolved.params),
+                "execution": decision.target.value,
+            }
+            if not single_group:
+                payload["line_ids"] = [str(line_id) for line_id in group_line_ids]
+            elif line_ids is not None:
+                payload["line_ids"] = [str(line_id) for line_id in line_ids]
+            job = Job(
+                type=JobType.transcribe,
+                status=JobStatus.pending,
+                user_id=user.id,
+                document_id=document.id,
+                document_part_id=part.id,
+                model_id=resolved.model_id,
+                binding_id=resolved.binding_id,
+                execution_target=decision.target,
+                preferred_execution_target=decision.preferred,
+                payload=payload,
+            )
+            session.add(job)
+            jobs.append(job)
+
         await session.commit()
-        await session.refresh(job)
-        return job
+        for job in jobs:
+            await session.refresh(job)
+        return jobs
 
     async def enqueue_segment_part(
         self,

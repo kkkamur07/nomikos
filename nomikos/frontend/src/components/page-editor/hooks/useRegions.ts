@@ -199,6 +199,43 @@ export function useRegions({
     [projectId, documentId, partId, layout.blocks, setLayout],
   );
 
+  /**
+   * Pin a transcription model to a region, or clear it with null so the
+   * region inherits the page/project default. No reload: changing a region's
+   * model does not renumber the Page.
+   */
+  const setRegionModel = useCallback(
+    async (regionId: string, modelId: string | null) => {
+      if (!projectId || !documentId || !partId) return;
+      const previous =
+        layout.blocks.find((block) => block.id === regionId)
+          ?.transcribe_model_id ?? null;
+      if (previous === modelId) return;
+      const withModel = (value: string | null) =>
+        setLayout((current) => ({
+          ...current,
+          blocks: current.blocks.map((block) =>
+            block.id === regionId
+              ? { ...block, transcribe_model_id: value }
+              : block,
+          ),
+        }));
+      setRegionError(null);
+      withModel(modelId);
+      try {
+        await api.patchPartBlock(projectId, documentId, partId, regionId, {
+          transcribe_model_id: modelId,
+        });
+      } catch (error) {
+        withModel(previous);
+        const message = regionErrorMessage(error);
+        setRegionError(message);
+        toast.error(message);
+      }
+    },
+    [projectId, documentId, partId, layout.blocks, setLayout],
+  );
+
   /** Move one Segment into a region, or out of every region with null. */
   const assignSegmentToRegion = useCallback(
     async (segmentId: string, regionId: string | null) => {
@@ -221,5 +258,6 @@ export function useRegions({
     deleteRegion,
     assignSegmentToRegion,
     setRegionTag,
+    setRegionModel,
   };
 }

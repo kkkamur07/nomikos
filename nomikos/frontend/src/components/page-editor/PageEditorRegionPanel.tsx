@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import type { InferenceModelResponse } from "../../api/client";
 import { PageEditorTagPicker } from "./PageEditorTagPicker";
 import { regionName, regionsInOrder, type Region } from "./regions";
 import { useTagsContext } from "./tagsContext";
@@ -32,6 +33,10 @@ type PageEditorRegionPanelProps = {
   onTagRegion?: (regionId: string, tagId: string | null) => void;
   /** Sets or clears (null) a Segment's structure tag. */
   onTagSegment?: (segmentId: string, tagId: string | null) => void;
+  /** Available transcription models for per-region overrides. */
+  transcribeModels?: InferenceModelResponse[];
+  /** Sets or clears (null) a region's transcription model override. */
+  onSetRegionModel?: (regionId: string, modelId: string | null) => void;
   onClose: () => void;
   error: string | null;
 };
@@ -116,6 +121,8 @@ export function PageEditorRegionPanel({
   onAssign,
   onTagRegion,
   onTagSegment,
+  transcribeModels = [],
+  onSetRegionModel,
   onClose,
   error,
 }: PageEditorRegionPanelProps) {
@@ -165,6 +172,37 @@ export function PageEditorRegionPanel({
             />
           ) : null}
         </div>
+        {onSetRegionModel ? (
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span>Transcription model</span>
+            <select
+              aria-label="Region transcription model"
+              value={region.transcribe_model_id ?? ""}
+              style={INPUT_STYLE}
+              onChange={(event) =>
+                onSetRegionModel(region.id, event.target.value || null)
+              }
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") event.stopPropagation();
+              }}
+            >
+              <option value="">Default (page/project)</option>
+              {region.transcribe_model_id &&
+              !transcribeModels.some(
+                (model) => model.id === region.transcribe_model_id,
+              ) ? (
+                <option value={region.transcribe_model_id}>
+                  Assigned model
+                </option>
+              ) : null}
+              {transcribeModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <button
           type="button"
           className="btn btn--danger-ghost btn--sm"

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { regionName, regionSeparators, regionsInOrder } from "./regions";
+import {
+  regionName,
+  regionSeparators,
+  regionsInOrder,
+  regionTranscribeModelName,
+} from "./regions";
 
 const first = { id: "a", order: 0, label: "4v" };
 const second = { id: "b", order: 1, label: null };
@@ -35,5 +40,24 @@ describe("regions", () => {
 
   it("adds nothing on a page without regions", () => {
     expect(regionSeparators([{ id: "1", block_id: null }], []).size).toBe(0);
+  });
+
+  it("resolves a region's transcription model name when assigned", () => {
+    const models = [
+      { id: "m1", name: "Syriac V2" },
+      { id: "m2", name: "Greek V2" },
+    ];
+    expect(
+      regionTranscribeModelName({ id: "a", transcribe_model_id: "m2" }, models),
+    ).toBe("Greek V2");
+    expect(
+      regionTranscribeModelName({ id: "a", transcribe_model_id: null }, models),
+    ).toBeNull();
+    expect(
+      regionTranscribeModelName(
+        { id: "a", transcribe_model_id: "missing" },
+        models,
+      ),
+    ).toBeNull();
   });
 });

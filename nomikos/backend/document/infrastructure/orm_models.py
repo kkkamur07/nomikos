@@ -178,6 +178,14 @@ class Block(Base):
         nullable=True,
         index=True,
     )
+    # Optional transcription model override for lines inside this region.
+    # NULL means inherit the page/document/project default transcription model.
+    transcribe_model_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inference_models.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     part: Mapped[DocumentPart] = relationship("DocumentPart", back_populates="blocks")

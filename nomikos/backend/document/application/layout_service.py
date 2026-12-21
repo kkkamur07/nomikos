@@ -46,6 +46,8 @@ from backend.document.infrastructure.orm_models import (
     LineSource,
     LineTranscription,
 )
+from backend.ml.application.model_service import InferenceModelService
+from backend.ml.infrastructure.orm_models import InferenceTask
 from backend.project.infrastructure.project_repository import ProjectRepository
 from backend.users.infrastructure.orm_models import User
 
@@ -148,11 +150,13 @@ class LayoutService:
         projects: ProjectRepository | None = None,
         access: DocumentAccess | None = None,
         ground_truth: GroundTruthText | None = None,
+        inference_models: InferenceModelService | None = None,
     ) -> None:
         self._documents = documents or DocumentRepository()
         self._projects = projects or ProjectRepository()
         self._access = access or DocumentAccess(documents=self._documents, projects=self._projects)
         self._ground_truth = ground_truth or GroundTruthText(documents=self._documents)
+        self._inference_models = inference_models or InferenceModelService()
 
     async def list_part_lines(
         self,
@@ -189,9 +193,14 @@ class LayoutService:
         order: int | None = None,
         box: dict,
         label: str | None = None,
+        transcribe_model_id: UUID | None = None,
         assign_contained: bool = True,
     ) -> Block:
         context = await self._access.require_part(session, user, project_id, document_id, part_id)
+        if transcribe_model_id is not None:
+            await self._inference_models.get_model_for_task(
+                session, transcribe_model_id, InferenceTask.transcribe
+            )
         # A block is part of the same layout segment health renumbers.
         await self._documents.lock_part(session, part_id)
         part = context.part
@@ -206,7 +215,13 @@ class LayoutService:
                 other.order = rank if rank < position else rank + 1
             order = position
         block = Block(
-            id=uuid4(), part_id=part.id, order=order, box=box, label=label, manual_geometry=True
+            id=uuid4(),
+            part_id=part.id,
+            order=order,
+            box=box,
+            label=label,
+            transcribe_model_id=transcribe_model_id,
+            manual_geometry=True,
         )
         session.add(block)
         if assign_contained:
@@ -232,6 +247,11 @@ class LayoutService:
     ) -> Block:
         reject_unknown_fields(updates, BLOCK_PATCH_FIELDS, "block patch")
         context = await self._access.require_part(session, user, project_id, document_id, part_id)
+        transcribe_model_id = updates.get("transcribe_model_id")
+        if transcribe_model_id is not None:
+            await self._inference_models.get_model_for_task(
+                session, cast(UUID, transcribe_model_id), InferenceTask.transcribe
+            )
         # A block is part of the same layout segment health renumbers.
         await self._documents.lock_part(session, part_id)
         block = await self._block_or_404(session, context.part.id, block_id)

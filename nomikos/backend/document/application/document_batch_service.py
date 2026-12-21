@@ -221,7 +221,7 @@ class DocumentBatchService:
             # lives in one place and this is the interface it offers. A chapter is a
             # handful of round trips per page against a warm session, and the alternative
             # is a second implementation of how a job row is built.
-            job = await self._enqueue_one(
+            part_jobs = await self._enqueue_part(
                 session,
                 user,
                 project_id,
@@ -231,10 +231,10 @@ class DocumentBatchService:
                 execution=execution,
                 model_id=model_id,
             )
-            jobs.append(job)
-        return BatchEnqueueResult(jobs=jobs, skipped=total_parts - len(jobs))
+            jobs.extend(part_jobs)
+        return BatchEnqueueResult(jobs=jobs, skipped=total_parts - len(eligible))
 
-    async def _enqueue_one(
+    async def _enqueue_part(
         self,
         session: AsyncSession,
         user: User,
@@ -245,18 +245,20 @@ class DocumentBatchService:
         job_type: JobType,
         execution: ExecutionRequest,
         model_id: UUID | None,
-    ) -> Job:
+    ) -> list[Job]:
         if job_type is JobType.segment:
-            return await self._enqueue.enqueue_segment_part(
-                session,
-                user,
-                project_id,
-                document_id,
-                part_id,
-                execution=execution,
-                model_id=model_id,
-            )
-        return await self._enqueue.enqueue_transcribe_part(
+            return [
+                await self._enqueue.enqueue_segment_part(
+                    session,
+                    user,
+                    project_id,
+                    document_id,
+                    part_id,
+                    execution=execution,
+                    model_id=model_id,
+                )
+            ]
+        return await self._enqueue.enqueue_transcribe_part_jobs(
             session,
             user,
             project_id,

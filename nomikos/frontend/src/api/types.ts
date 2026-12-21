@@ -207,7 +207,12 @@ export type LayoutBlockResponse = Pick<BlockResponse, "id"> &
   Partial<
     Pick<
       BlockResponse,
-      "box" | "manual_geometry" | "order" | "label" | "tag_id"
+      | "box"
+      | "manual_geometry"
+      | "order"
+      | "label"
+      | "tag_id"
+      | "transcribe_model_id"
     >
   >;
 export type SegmentHealthResponse =

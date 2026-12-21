@@ -408,6 +408,8 @@ class BlockResponse(BaseModel):
     created_at: datetime
     # The region's structural tag (ADR 0015), set through ``PUT .../blocks/{id}/tag``.
     tag_id: UUID | None = None
+    # Optional transcription model override for lines inside this region.
+    transcribe_model_id: UUID | None = None
 
 
 BlockLabel = Annotated[str, StringConstraints(strip_whitespace=True, max_length=64)]
@@ -418,6 +420,8 @@ class BlockCreateRequest(BaseModel):
     order: int | None = Field(default=None, ge=0)
     box: JsonObject
     label: BlockLabel | None = None
+    # Optional transcription model override for lines inside this region.
+    transcribe_model_id: UUID | None = None
     # Assign every line of the page whose centre lies inside ``box`` and that is in no
     # region yet (ADR 0011). The page is renumbered region-first either way.
     assign_contained: bool = True
@@ -439,6 +443,8 @@ class BlockPatchRequest(BaseModel):
     box: JsonObject | SkipJsonSchema[None] = None
     # Nullable column: an explicit ``null`` (or an empty string) clears the label.
     label: BlockLabel | None = None
+    # Nullable column: an explicit ``null`` clears the region's model override back to default.
+    transcribe_model_id: UUID | None = None
 
     @field_validator("label", mode="after")
     @classmethod

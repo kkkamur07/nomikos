@@ -689,6 +689,10 @@ export function PageEditorPlaceholderPage() {
           void regions.setRegionTag(regionId, tagId)
         }
         onTagSegment={(segmentId, tagId) => void setLineTag(segmentId, tagId)}
+        transcribeModels={transcribeModels}
+        onSetRegionModel={(regionId, modelId) =>
+          void regions.setRegionModel(regionId, modelId)
+        }
         onClose={() => setSelectedRegionId(null)}
         error={regions.regionError}
       />
