@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +19,11 @@ from nomikos_inference.architectures.artifact import ArtifactHandle, resolve_art
 from nomikos_inference.architectures.bibocr.preprocessing import (
     preprocess_line_image_bytes_to_bibocr_tensor,
 )
-from nomikos_inference.architectures.shared.onnx_session import OnnxSession, open_checked_session
+from nomikos_inference.architectures.shared.onnx_session import (
+    OnnxSession,
+    cached_session_loader,
+    open_checked_session,
+)
 from nomikos_inference.architectures.shared.transcribe import (
     TranscribeLineFailure,
     reject_fully_failed_batch,
@@ -84,7 +87,7 @@ def _checked_bibocr_session(session: OnnxSession) -> tuple[OnnxSession, list[str
     return session, charset, line_height
 
 
-@lru_cache(maxsize=4)
+@cached_session_loader("bibocr", unavailable=BibocrUnavailableError)
 def _load_session(
     model_path: str,
     fingerprint: tuple[int, int] | None = None,

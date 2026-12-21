@@ -211,6 +211,8 @@ def test_session_uses_extended_sequential_options(
 ) -> None:
     ppocr_det._load_ppocr_det_session.cache_clear()
     monkeypatch.delenv("NOMIKOS_PPOCR_DET_THREADS", raising=False)
+    monkeypatch.delenv("NOMIKOS_ORT_THREADS", raising=False)
+    monkeypatch.delenv("NOMIKOS_ORT_CPU_MEM_ARENA", raising=False)
     seen: dict = {}
     monkeypatch.setattr(ort, "InferenceSession", _fake_ort_session_class(seen))
     artifact = tmp_path / "ppocrv6-threads-default.onnx"
@@ -226,6 +228,8 @@ def test_session_uses_extended_sequential_options(
     assert seen["options"].execution_mode == ort.ExecutionMode.ORT_SEQUENTIAL
     assert seen["options"].inter_op_num_threads == 1
     assert seen["options"].intra_op_num_threads == 4
+    assert seen["options"].enable_cpu_mem_arena is False
+    assert seen["options"].enable_mem_pattern is False
 
 
 def test_session_threads_come_from_the_environment(

@@ -22,7 +22,6 @@ import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -38,6 +37,7 @@ from nomikos_inference.architectures.ppocr_rec.onnx_session import open_onnx_ses
 from nomikos_inference.architectures.ppocr_rec.preprocessing import (
     preprocess_line_image_bytes_to_ppocr_rec_tensor,
 )
+from nomikos_inference.architectures.shared.onnx_session import cached_session_loader
 from nomikos_inference.contracts.transcribe import CharacterConfidence, TranscribeRunResponse
 
 # The PP-OCR recognition **Hub artifact** is the self-contained ONNX graph.
@@ -189,7 +189,7 @@ def _check_session_io(session: ort.InferenceSession, config: PPOCRRecGraphConfig
         raise PPOCRRecUnavailableError("PP-OCR recognition ONNX artifact has incompatible outputs")
 
 
-@lru_cache(maxsize=4)
+@cached_session_loader("ppocr_rec", unavailable=PPOCRRecUnavailableError)
 def _load_session(
     model_path: str,
     fingerprint: tuple[int, int] | None = None,

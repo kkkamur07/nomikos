@@ -9,9 +9,7 @@ before the file is opened.
 from __future__ import annotations
 
 import math
-import os
 from collections.abc import Mapping
-from functools import lru_cache
 from pathlib import Path
 from types import ModuleType
 from typing import SupportsFloat, SupportsIndex, SupportsInt
@@ -42,7 +40,12 @@ from nomikos_inference.architectures.ppocr_det.response import (
     build_ppocr_det_response,
     build_refined_ppocr_det_response,
 )
-from nomikos_inference.architectures.shared.onnx_session import OnnxSession, open_checked_session
+from nomikos_inference.architectures.shared.onnx_session import (
+    OnnxSession,
+    build_session_options,
+    cached_session_loader,
+    open_checked_session,
+)
 from nomikos_inference.contracts.segment import SegmentRunResponse
 
 PPOCR_DET_ARTIFACT_SUFFIXES = frozenset({".onnx"})
@@ -80,34 +83,15 @@ def _resolve_ppocr_det_artifact(
     )
 
 
-def _session_threads() -> int:
-    """Intra-op threads for the detector session, from the environment."""
-    raw = os.environ.get("NOMIKOS_PPOCR_DET_THREADS")
-    if raw is None or raw == "":
-        return DEFAULT_PPOCR_DET_THREADS
-    try:
-        threads = int(raw)
-    except ValueError:
-        raise PPOCRDetUnavailableError(
-            "NOMIKOS_PPOCR_DET_THREADS must be an integer between 1 and "
-            f"{MAX_PPOCR_DET_THREADS}, got {raw!r}"
-        ) from None
-    if not 1 <= threads <= MAX_PPOCR_DET_THREADS:
-        raise PPOCRDetUnavailableError(
-            "NOMIKOS_PPOCR_DET_THREADS must be an integer between 1 and "
-            f"{MAX_PPOCR_DET_THREADS}, got {raw!r}"
-        )
-    return threads
-
-
 def _session_options(ort: ModuleType) -> object:
     """Sequential EXTENDED-optimised session, one inter-op thread."""
-    options = ort.SessionOptions()
-    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.inter_op_num_threads = 1
-    options.intra_op_num_threads = _session_threads()
-    return options
+    return build_session_options(
+        ort,
+        unavailable=PPOCRDetUnavailableError,
+        default_threads=DEFAULT_PPOCR_DET_THREADS,
+        threads_env_override="NOMIKOS_PPOCR_DET_THREADS",
+        graph_optimization_level=ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED,
+    )
 
 
 def _checked_ppocr_det_session(session: OnnxSession) -> tuple[OnnxSession, str, str]:
@@ -121,7 +105,7 @@ def _checked_ppocr_det_session(session: OnnxSession) -> tuple[OnnxSession, str, 
     return session, inputs[0].name, outputs[0].name
 
 
-@lru_cache(maxsize=4)
+@cached_session_loader("ppocr_det", unavailable=PPOCRDetUnavailableError)
 def _load_ppocr_det_session(
     model_path: str,
     fingerprint: tuple[int, int] | None = None,

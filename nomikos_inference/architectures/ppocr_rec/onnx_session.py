@@ -3,17 +3,20 @@
 Every architecture adapter opens its graph the same way: a CPU
 ``InferenceSession`` for a file path, with ``ImportError`` and any other
 failure rewrapped into the architecture's own ``...UnavailableError``. This
-module is the single ``InferenceSession(`` call site; the per-architecture
-graph checks (format tag, codec, tensor names) stay in their adapters, and
-the ``fingerprint`` cache key stays on each adapter's ``lru_cache`` loader.
-
-Intended final home is ``nomikos_inference/architectures/shared/`` (owned by
-another stream); until that move lands, adapters import it from here.
+module delegates default ``SessionOptions`` construction to
+``nomikos_inference.architectures.shared.onnx_session`` so PP-OCR recognition
+shares the same thread limits and memory-arena policy as every other
+architecture.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, TypeVar
+
+from nomikos_inference.architectures.shared.onnx_session import (
+    CPU_PROVIDERS,
+    build_session_options,
+)
 
 if TYPE_CHECKING:
     import onnxruntime as ort
@@ -37,10 +40,18 @@ def open_onnx_session(
     try:
         import onnxruntime as ort
 
-        options: dict[str, object] = {"providers": ["CPUExecutionProvider"]}
-        if session_options is not None:
-            options["sess_options"] = session_options
-        return ort.InferenceSession(model_path, **options)
+        resolved_options = (
+            build_session_options(ort, unavailable=error_cls)
+            if session_options is None
+            else session_options
+        )
+        return ort.InferenceSession(
+            model_path,
+            sess_options=resolved_options,
+            providers=CPU_PROVIDERS,
+        )
+    except error_cls:
+        raise
     except ImportError as error:
         raise error_cls(missing_message) from error
     except Exception as error:

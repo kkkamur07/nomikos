@@ -13,7 +13,6 @@ deployment however it fails.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +21,11 @@ from nomikos_inference.admission import open_image_bytes
 from nomikos_inference.architectures.artifact import ArtifactHandle, resolve_artifact
 from nomikos_inference.architectures.blla.blla_preprocessing import preprocess_blla_image
 from nomikos_inference.architectures.blla.blla_runtime import build_blla_segment_response
-from nomikos_inference.architectures.shared.onnx_session import OnnxSession, open_checked_session
+from nomikos_inference.architectures.shared.onnx_session import (
+    OnnxSession,
+    cached_session_loader,
+    open_checked_session,
+)
 from nomikos_inference.contracts.segment import SegmentRunResponse
 
 BLLA_ARTIFACT_SUFFIXES = frozenset({".onnx"})
@@ -73,7 +76,7 @@ def _checked_blla_session(session: OnnxSession) -> tuple[OnnxSession, str]:
     return session, inputs[0].name
 
 
-@lru_cache(maxsize=4)
+@cached_session_loader("blla", unavailable=BLLAUnavailableError)
 def _load_blla_session(
     model_path: str,
     fingerprint: tuple[int, int] | None = None,
