@@ -81,9 +81,27 @@ const SHORTCUTS: readonly Shortcut[] = [
   {
     handler: "onRedo",
     matches: (key, ctrl, shift) =>
-      (ctrl && shift && key === "z") || (ctrl && key === "y"),
+      (ctrl && shift && key === "z") || (ctrl && !shift && key === "y"),
   },
 ];
+
+/**
+ * Resolve the pressed key across Windows, Linux, macOS, and non-Latin keyboard
+ * layouts (Greek, Syriac, Hebrew, Arabic, Cyrillic, etc.).
+ *
+ * ASCII letters use ``e.key`` so QWERTZ/AZERTY layouts follow their printed
+ * keycaps. When a non-Latin layout produces a non-ASCII glyph (e.g. ``ζ`` for
+ * physical Z), fall back to ``e.code`` (``KeyZ`` -> ``"z"``) so Ctrl+Z / Cmd+Z
+ * and Redo keep working while transcribing.
+ */
+function normalizedShortcutKey(e: KeyboardEvent): string {
+  const key = e.key.toLowerCase();
+  if (/^[a-z]$/.test(key)) return key;
+  if (e.code && /^Key[A-Z]$/.test(e.code)) {
+    return e.code.slice(3).toLowerCase();
+  }
+  return key;
+}
 
 /**
  * A focused control that takes keyboard input keeps its keys: Backspace in a
@@ -135,7 +153,11 @@ export const useKeyboardShortcuts = (handlers: ShortcutHandlers) => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
+      if (e.defaultPrevented || e.isComposing) return;
+      // Exclude Alt / AltGr (Windows/Linux reports AltGr as ctrlKey + altKey),
+      // so typing AltGr characters never triggers Ctrl+Z / Ctrl+Y / etc.
+      if (e.altKey) return;
+      const key = normalizedShortcutKey(e);
       const ctrl = e.ctrlKey || e.metaKey;
       const shortcut = SHORTCUTS.find((entry) =>
         entry.matches(key, ctrl, e.shiftKey),

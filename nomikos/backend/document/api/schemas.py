@@ -363,6 +363,23 @@ class LinesBulkDeleteRequest(BaseModel):
         return value
 
 
+class ReorderLinesRequest(BaseModel):
+    """Explicit reading order for every line on a document part."""
+
+    line_ids: list[UUID] = Field(
+        min_length=1,
+        max_length=MAX_LINE_IDS_PER_REQUEST,
+        description="Every line id of this part in the desired reading order",
+    )
+
+    @field_validator("line_ids")
+    @classmethod
+    def _distinct(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("line ids must be distinct")
+        return value
+
+
 class LineUpsertRequest(BaseModel):
     id: UUID | None = None
     order: int = Field(ge=0)

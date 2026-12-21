@@ -80,7 +80,8 @@ function removedSegmentId(
   edit: CanvasEdit,
   direction: Direction,
 ): string | null {
-  if (edit.kind === "points" || edit.kind === "move") return null;
+  if (edit.kind === "points" || edit.kind === "move" || edit.kind === "reorder")
+    return null;
   return (edit.kind === "create") === (direction === "undo")
     ? edit.line.id
     : null;
@@ -165,6 +166,18 @@ async function replayEdit(
         (results[rejected] as PromiseRejectedResult).reason,
       );
     }
+    return edit;
+  }
+  if (edit.kind === "reorder") {
+    const targetIds = direction === "undo" ? edit.before : edit.after;
+    applyLocalLines(apply(previous, edit));
+    const saved = await api.reorderPartLines(
+      projectId,
+      documentId,
+      partId,
+      targetIds,
+    );
+    applyLocalLines(saved);
     return edit;
   }
   // Undoing a create and redoing a delete both remove the line.
@@ -265,6 +278,7 @@ export function useCanvasUndo({
 }: CanvasUndoInput) {
   const undoStackRef = useRef<UndoEntry[]>([]);
   const redoStackRef = useRef<UndoEntry[]>([]);
+  const replayQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const [editUndoRevision, setEditUndoRevision] = useState(0);
 
   const clearEditStacks = useCallback(() => {
@@ -298,12 +312,22 @@ export function useCanvasUndo({
   }, []);
 
   /**
-   * Pops one entry, writes it, and moves it to the other stack. Resolves the
-   * entry it replayed once the server took the write, or null when there was
-   * none; a failed write is put back and the page shows the segments as they
-   * were before the replay.
+   * Pops one entry, writes it, and moves it to the other stack. Serialized
+   * through a queue so rapid Ctrl+Z / Cmd+Z presses execute strictly in order
+   * without racing on ``linesRef`` or server ids. Resolves the entry it
+   * replayed once the server took the write, or null when there was none; a
+   * failed write is put back and the page shows the segments as they were
+   * before the replay.
    */
-  async function replay(direction: Direction): Promise<UndoEntry | null> {
+  function replay(direction: Direction): Promise<UndoEntry | null> {
+    const run = replayQueueRef.current
+      .catch(() => undefined)
+      .then(() => replayOnce(direction));
+    replayQueueRef.current = run;
+    return run;
+  }
+
+  async function replayOnce(direction: Direction): Promise<UndoEntry | null> {
     const [from, to] =
       direction === "undo"
         ? [undoStackRef, redoStackRef]

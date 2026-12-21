@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
 
 import type { LineResponse, PartLayoutResponse } from "../../api/client";
-import { PageEditorCanvas } from "./PageEditorCanvas";
+import {
+  computeGentleFocusTransform,
+  PageEditorCanvas,
+} from "./PageEditorCanvas";
 import { DEFAULT_PAGE_EDITOR_SETTINGS } from "./pageEditorSettings";
 
 type TransformState = {
@@ -193,7 +196,7 @@ describe("PageEditorCanvas sync", () => {
     });
   });
 
-  it("centres the focused segment at the current scale, once", () => {
+  it("does not pan when the focused segment is already comfortably visible", () => {
     const { viewport, setTransform } = fakeViewport();
     capture.instance = viewport;
     const view = render(<PageEditorCanvas {...baseProps()} />);
@@ -209,25 +212,61 @@ describe("PageEditorCanvas sync", () => {
       value: 900,
       configurable: true,
     });
-    expect(setTransform).not.toHaveBeenCalled();
 
+    // line-2 sits at [60..120, 60..90], already inside the 48px safe margin.
     view.rerender(
       <PageEditorCanvas
-        {...baseProps({ focusRequest: { segmentId: "line-1", nonce: 1 } })}
+        {...baseProps({ focusRequest: { segmentId: "line-2", nonce: 1 } })}
       />,
     );
-    expect(setTransform).toHaveBeenCalledTimes(1);
-    expect(setTransform).toHaveBeenCalledWith(290, 430, 1, 200);
+    expect(setTransform).not.toHaveBeenCalled();
 
+    // Missing segment is also ignored.
     view.rerender(
       <PageEditorCanvas
         {...baseProps({ focusRequest: { segmentId: "missing", nonce: 2 } })}
       />,
     );
-    expect(setTransform).toHaveBeenCalledTimes(1);
+    expect(setTransform).not.toHaveBeenCalled();
   });
 
-  it("reads the live scale when the ref has no state key", () => {
+  it("gently pans only as far as needed when the focused segment is outside the safe margin", () => {
+    const { viewport, setTransform } = fakeViewport();
+    capture.instance = viewport;
+    const offscreen = makeLine("line-off", 2, [
+      [100, 1100],
+      [300, 1100],
+      [300, 1140],
+      [100, 1140],
+    ]);
+    const props = baseProps({ lines: [...baseProps().lines, offscreen] });
+    const view = render(<PageEditorCanvas {...props} />);
+    const host = view.container.querySelector(
+      ".pe-canvas-host",
+    ) as HTMLElement | null;
+    if (!host) throw new Error("canvas host missing");
+    Object.defineProperty(host, "clientWidth", {
+      value: 640,
+      configurable: true,
+    });
+    Object.defineProperty(host, "clientHeight", {
+      value: 900,
+      configurable: true,
+    });
+
+    view.rerender(
+      <PageEditorCanvas
+        {...props}
+        focusRequest={{ segmentId: "line-off", nonce: 1 }}
+      />,
+    );
+    // Horizontal x=[100..300] is already within [48..592], so positionX stays 0.
+    // Vertical safeBottom = 900 - 70 (island) - 48 (margin) = 782 -> 782 - 1140 = -358.
+    expect(setTransform).toHaveBeenCalledTimes(1);
+    expect(setTransform).toHaveBeenCalledWith(0, -358, 1, 200);
+  });
+
+  it("reads the live transform when the ref has no state key", () => {
     const setTransform = vi.fn();
     const viewport = {
       instance: {
@@ -257,12 +296,58 @@ describe("PageEditorCanvas sync", () => {
       configurable: true,
     });
 
+    // line-1 is at [10..50, 10..30]; at scale 2 it renders at [20..100, 20..60],
+    // which is inside the 48px top/left margin -> gentle nudge to (28, 28).
     view.rerender(
       <PageEditorCanvas
         {...baseProps({ focusRequest: { segmentId: "line-1", nonce: 1 } })}
       />,
     );
     expect(setTransform).toHaveBeenCalledTimes(1);
-    expect(setTransform).toHaveBeenCalledWith(260, 410, 2, 200);
+    expect(setTransform).toHaveBeenCalledWith(28, 28, 2, 200);
+  });
+});
+
+describe("computeGentleFocusTransform", () => {
+  it("returns null when the segment is already within the comfortable viewport", () => {
+    const next = computeGentleFocusTransform(
+      [
+        [100, 100],
+        [400, 100],
+        [400, 150],
+        [100, 150],
+      ],
+      { width: 640, height: 900 },
+      { scale: 1, positionX: 0, positionY: 0 },
+    );
+    expect(next).toBeNull();
+  });
+
+  it("nudges a segment hidden behind the bottom island upward without moving X", () => {
+    const next = computeGentleFocusTransform(
+      [
+        [120, 810],
+        [420, 810],
+        [420, 850],
+        [120, 850],
+      ],
+      { width: 640, height: 900 },
+      { scale: 1, positionX: 10, positionY: 0 },
+    );
+    expect(next).toEqual({ scale: 1, positionX: 10, positionY: -68 });
+  });
+
+  it("centers a segment wider than the viewport only when it does not span the safe area", () => {
+    const next = computeGentleFocusTransform(
+      [
+        [0, 100],
+        [1000, 100],
+        [1000, 140],
+        [0, 140],
+      ],
+      { width: 640, height: 900 },
+      { scale: 1, positionX: 200, positionY: 0 },
+    );
+    expect(next).toEqual({ scale: 1, positionX: -180, positionY: 0 });
   });
 });

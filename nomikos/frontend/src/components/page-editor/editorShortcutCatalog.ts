@@ -228,6 +228,7 @@ export function formatChord(chord: string[], isMac: boolean): string {
 
 type PlatformNavigator = {
   platform?: string;
+  userAgent?: string;
   userAgentData?: { platform?: string };
 };
 
@@ -238,7 +239,8 @@ export function isMacPlatform(
     : (navigator as PlatformNavigator),
 ): boolean {
   const platform = nav?.userAgentData?.platform || nav?.platform || "";
-  return /mac|iphone|ipad|ipod/i.test(platform);
+  if (platform) return /mac|iphone|ipad|ipod/i.test(platform);
+  return /mac os x|macintosh|iphone|ipad/i.test(nav?.userAgent ?? "");
 }
 
 /** The first chord of an entry, formatted; the one a hint has room for. */

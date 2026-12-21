@@ -31,6 +31,65 @@ describe("useKeyboardShortcuts", () => {
     expect(onRedo).toHaveBeenCalledTimes(2);
   });
 
+  it("supports cross-platform Undo and Redo chords on Windows, Linux, and macOS", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderHook(() => useKeyboardShortcuts({ onUndo, onRedo }));
+
+    // Windows / Linux
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "Z", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    // macOS
+    fireEvent.keyDown(window, { key: "z", metaKey: true });
+    fireEvent.keyDown(window, { key: "Z", metaKey: true, shiftKey: true });
+
+    expect(onUndo).toHaveBeenCalledTimes(2);
+    expect(onRedo).toHaveBeenCalledTimes(3);
+  });
+
+  it("handles Undo and Redo on non-Latin keyboard layouts via event.code", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderHook(() => useKeyboardShortcuts({ onUndo, onRedo }));
+
+    // Greek layout: physical KeyZ produces "ζ", physical KeyY produces "υ"
+    fireEvent.keyDown(window, { key: "ζ", code: "KeyZ", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "ζ", code: "KeyZ", metaKey: true });
+    fireEvent.keyDown(window, {
+      key: "Ζ",
+      code: "KeyZ",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    fireEvent.keyDown(window, { key: "υ", code: "KeyY", ctrlKey: true });
+
+    expect(onUndo).toHaveBeenCalledTimes(2);
+    expect(onRedo).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores AltGr (ctrlKey + altKey), IME composition, and Ctrl+Shift+Y", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderHook(() => useKeyboardShortcuts({ onUndo, onRedo }));
+
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: "z", metaKey: true, altKey: true });
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true, shiftKey: true });
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "z",
+        ctrlKey: true,
+        isComposing: true,
+        cancelable: true,
+      }),
+    );
+
+    expect(onUndo).not.toHaveBeenCalled();
+    expect(onRedo).not.toHaveBeenCalled();
+  });
+
   it("does not treat Ctrl+B as the box tool", () => {
     const onDrawBox = vi.fn();
     renderHook(() => useKeyboardShortcuts({ onDrawBox }));

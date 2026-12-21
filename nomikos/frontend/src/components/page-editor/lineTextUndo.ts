@@ -24,7 +24,7 @@ const states = new WeakMap<HTMLElement, LineTextState>();
 function noteInput(event: Event): void {
   const state = states.get(event.currentTarget as HTMLElement);
   if (!state) return;
-  const { inputType } = event as InputEvent;
+  const inputType = (event as InputEvent).inputType ?? "";
   if (inputType === "historyUndo") state.redoDepth += 1;
   else if (inputType === "historyRedo")
     state.redoDepth = Math.max(0, state.redoDepth - 1);

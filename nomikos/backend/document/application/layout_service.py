@@ -420,6 +420,41 @@ class LayoutService:
         _apply_reading_order(remaining, await self._block_orders(session, context.part.id))
         await session.commit()
 
+    async def reorder_part_lines(
+        self,
+        session: AsyncSession,
+        user: User,
+        project_id: UUID,
+        document_id: UUID,
+        part_id: UUID,
+        *,
+        line_ids: list[UUID],
+    ) -> list[Line]:
+        """Persist an explicit reading order for all lines on a document part.
+
+        Every line of the part must appear exactly once. Reordering does not
+        alter geometry or claim manual authorship of a model-drawn shape. When
+        the page has regions, lines remain grouped region-first (ADR 0011)
+        while preserving the requested relative order inside each region.
+        """
+        context = await self._access.require_part(session, user, project_id, document_id, part_id)
+        await self._documents.lock_part(session, part_id)
+        part = context.part
+        existing = await self._documents.list_part_lines(session, part.id)
+        if len(set(line_ids)) != len(line_ids):
+            raise ValidationError("Line ids must be unique")
+        existing_by_id = {line.id: line for line in existing}
+        if len(line_ids) != len(existing_by_id) or set(line_ids) != existing_by_id.keys():
+            raise ValidationError("line_ids must contain every line of the part exactly once")
+        ordered = [existing_by_id[line_id] for line_id in line_ids]
+        previous_orders = {line.id: line.order for line in existing}
+        _apply_reading_order(ordered, await self._block_orders(session, part.id))
+        for line in ordered:
+            if line.order != previous_orders[line.id]:
+                line.updated_by = user.id
+        await session.commit()
+        return await self._documents.list_part_lines(session, part.id)
+
     async def reset_part_layout(
         self,
         session: AsyncSession,

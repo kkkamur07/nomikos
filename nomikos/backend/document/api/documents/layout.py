@@ -29,6 +29,7 @@ from backend.document.api.schemas import (
     LinesBulkDeleteRequest,
     LineSplitRequest,
     LinesReplaceRequest,
+    ReorderLinesRequest,
     SegmentPartRequest,
 )
 from backend.document.application.document_job_enqueue import DocumentJobEnqueueService
@@ -181,6 +182,27 @@ async def create_part_line(
         mask=body.mask,
     )
     return line_response(line)
+
+
+@router.patch("/{document_id}/parts/{part_id}/lines/reorder", response_model=list[LineResponse])
+async def reorder_part_lines(
+    project_id: UUID,
+    document_id: UUID,
+    part_id: UUID,
+    body: ReorderLinesRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[LineResponse]:
+    """Persist a new reading order for all lines on this document part."""
+    lines = await _layout.reorder_part_lines(
+        db,
+        current_user,
+        project_id,
+        document_id,
+        part_id,
+        line_ids=body.line_ids,
+    )
+    return [line_response(line) for line in lines]
 
 
 @router.patch("/{document_id}/parts/{part_id}/lines/{line_id}", response_model=LineResponse)

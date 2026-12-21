@@ -1304,6 +1304,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/reorder": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Reorder Part Lines
+     * @description Persist a new reading order for all lines on this document part.
+     */
+    patch: operations["reorder_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_reorder_patch"];
+    trace?: never;
+  };
   "/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/split": {
     parameters: {
       query?: never;
@@ -3969,6 +3989,17 @@ export interface components {
       password: string;
       /** Username */
       username: string;
+    };
+    /**
+     * ReorderLinesRequest
+     * @description Explicit reading order for every line on a document part.
+     */
+    ReorderLinesRequest: {
+      /**
+       * Line Ids
+       * @description Every line id of this part in the desired reading order
+       */
+      line_ids: string[];
     };
     /** ReorderPartsRequest */
     ReorderPartsRequest: {
@@ -11196,6 +11227,97 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["LineMergeRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineResponse"][];
+        };
+      };
+      /** @description Not authenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Not authorized */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Resource not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Conflict with current state */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Validation error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Rate limit exceeded */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+      /** @description Internal server error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ApiErrorResponse"];
+        };
+      };
+    };
+  };
+  reorder_part_lines_projects__project_id__documents__document_id__parts__part_id__lines_reorder_patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        project_id: string;
+        document_id: string;
+        part_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReorderLinesRequest"];
       };
     };
     responses: {

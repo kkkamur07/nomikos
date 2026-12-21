@@ -40,17 +40,121 @@ const NO_VERTICES: readonly number[] = [];
 const NO_IDS: readonly string[] = [];
 /** Animation for a programmatic "bring this segment into view" request. */
 const FOCUS_ANIMATION_MS = 200;
+/** Comfortable inset kept around a focused segment when panning it into view. */
+const FOCUS_MARGIN_PX = 48;
+/** Ignore sub-pixel deltas so already-visible segments never trigger a pan. */
+const FOCUS_EPSILON_PX = 0.5;
+
+export type ViewportTransform = {
+  scale: number;
+  positionX: number;
+  positionY: number;
+};
 
 /**
  * The typings claim the ref carries `state`, but at runtime it is undefined.
  * The live transform lives at `instance.transformState`.
  */
-function currentScale(viewport: ReactZoomPanPinchRef): number {
+function currentTransform(viewport: ReactZoomPanPinchRef): ViewportTransform {
   const live = viewport as unknown as {
-    instance?: { transformState?: { scale?: number } };
-    state?: { scale?: number };
+    instance?: {
+      transformState?: {
+        scale?: number;
+        positionX?: number;
+        positionY?: number;
+      };
+    };
+    state?: {
+      scale?: number;
+      positionX?: number;
+      positionY?: number;
+    };
   };
-  return live.instance?.transformState?.scale ?? live.state?.scale ?? 1;
+  const ts = live.instance?.transformState ?? live.state;
+  return {
+    scale: ts?.scale ?? 1,
+    positionX: ts?.positionX ?? 0,
+    positionY: ts?.positionY ?? 0,
+  };
+}
+
+/**
+ * Compute the minimal pan needed to bring ``segmentPoints`` comfortably inside
+ * the visible viewport at the current scale, or ``null`` when the segment is
+ * already visible (so selecting a visible line never jumps the canvas).
+ */
+export function computeGentleFocusTransform(
+  segmentPoints: readonly LinePoint[],
+  viewportSize: { width: number; height: number },
+  current: ViewportTransform,
+): ViewportTransform | null {
+  if (segmentPoints.length === 0) return null;
+  const { width: viewWidth, height: viewHeight } = viewportSize;
+  if (viewWidth <= 0 || viewHeight <= 0) return null;
+
+  const { scale, positionX, positionY } = current;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of segmentPoints) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  const usableHeight = Math.max(0, viewHeight - ISLAND_RESERVED_PX);
+  const marginX = Math.min(FOCUS_MARGIN_PX, viewWidth * 0.15);
+  const marginY = Math.min(FOCUS_MARGIN_PX, usableHeight * 0.15);
+
+  const safeLeft = marginX;
+  const safeRight = viewWidth - marginX;
+  const safeTop = marginY;
+  const safeBottom = Math.max(safeTop, usableHeight - marginY);
+
+  const segLeft = positionX + minX * scale;
+  const segRight = positionX + maxX * scale;
+  const segTop = positionY + minY * scale;
+  const segBottom = positionY + maxY * scale;
+
+  const safeWidth = safeRight - safeLeft;
+  const safeHeight = safeBottom - safeTop;
+  const segWidth = segRight - segLeft;
+  const segHeight = segBottom - segTop;
+
+  let nextX = positionX;
+  if (segWidth > safeWidth) {
+    if (segLeft > safeLeft || segRight < safeRight) {
+      const centerX = (minX + maxX) / 2;
+      nextX = viewWidth / 2 - centerX * scale;
+    }
+  } else if (segLeft < safeLeft) {
+    nextX = safeLeft - minX * scale;
+  } else if (segRight > safeRight) {
+    nextX = safeRight - maxX * scale;
+  }
+
+  let nextY = positionY;
+  if (segHeight > safeHeight) {
+    if (segTop > safeTop || segBottom < safeBottom) {
+      const centerY = (minY + maxY) / 2;
+      nextY = (safeTop + safeBottom) / 2 - centerY * scale;
+    }
+  } else if (segTop < safeTop) {
+    nextY = safeTop - minY * scale;
+  } else if (segBottom > safeBottom) {
+    nextY = safeBottom - maxY * scale;
+  }
+
+  if (
+    Math.abs(nextX - positionX) < FOCUS_EPSILON_PX &&
+    Math.abs(nextY - positionY) < FOCUS_EPSILON_PX
+  ) {
+    return null;
+  }
+
+  return { scale, positionX: nextX, positionY: nextY };
 }
 
 /** Write through to an optional forwarded ref without disturbing the local one. */
@@ -278,8 +382,10 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
   };
 
   /**
-   * Centre the requested segment in the visible canvas at the current scale.
-   * Keyed on the nonce so each request pans once; a missing segment or
+   * Gently pan the requested segment into view at the current scale only when
+   * it lies outside the comfortable visible area of the canvas. Segments
+   * already visible stay put so selecting lines never causes the page to jump.
+   * Keyed on the nonce so each request is evaluated once; a missing segment or
    * viewport is silently ignored.
    */
   const focusNonce = focusRequest?.nonce;
@@ -298,15 +404,16 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
     const viewWidth = host.clientWidth;
     const viewHeight = host.clientHeight;
     if (!viewWidth || !viewHeight) return;
-    const xs = segmentPoints.map(([x]) => x);
-    const ys = segmentPoints.map(([, y]) => y);
-    const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
-    const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
-    const scale = currentScale(viewport);
+    const next = computeGentleFocusTransform(
+      segmentPoints,
+      { width: viewWidth, height: viewHeight },
+      currentTransform(viewport),
+    );
+    if (!next) return;
     viewport.setTransform(
-      viewWidth / 2 - centerX * scale,
-      viewHeight / 2 - centerY * scale,
-      scale,
+      next.positionX,
+      next.positionY,
+      next.scale,
       FOCUS_ANIMATION_MS,
     );
     // Keyed on the nonce by design: lines and refs are read, not watched.

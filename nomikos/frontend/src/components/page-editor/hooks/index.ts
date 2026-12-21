@@ -10,3 +10,4 @@ export { useSegmentMerge } from "./useSegmentMerge";
 export { useSegmentSplit } from "./useSegmentSplit";
 export { useSegmentGroupDelete } from "./useSegmentGroupDelete";
 export { useSegmentEdits } from "./useSegmentEdits";
+export { useLineReorder } from "./useLineReorder";

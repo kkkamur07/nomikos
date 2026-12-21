@@ -33,7 +33,34 @@ export type CanvasEdit =
   | {
       kind: "delete";
       line: LineResponse;
+    }
+  | {
+      /** Line reading-order change: ids before and after. */
+      kind: "reorder";
+      before: string[];
+      after: string[];
     };
+
+export function applyLineOrder(
+  lines: LineResponse[],
+  orderedIds: readonly string[],
+): LineResponse[] {
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  const seen = new Set<string>();
+  const ordered: LineResponse[] = [];
+  for (const id of orderedIds) {
+    const line = byId.get(id);
+    if (!line || seen.has(id)) continue;
+    seen.add(id);
+    ordered.push(line);
+  }
+  for (const line of lines) {
+    if (!seen.has(line.id)) ordered.push(line);
+  }
+  return ordered.map((line, index) =>
+    line.order === index ? line : { ...line, order: index },
+  );
+}
 
 export function applyCanvasEdit(
   lines: LineResponse[],
@@ -48,6 +75,8 @@ export function applyCanvasEdit(
       return mergeLine(lines, edit.line);
     case "delete":
       return lines.filter((line) => line.id !== edit.line.id);
+    case "reorder":
+      return applyLineOrder(lines, edit.after);
   }
 }
 
@@ -64,6 +93,8 @@ export function applyCanvasEditInverse(
       return lines.filter((line) => line.id !== edit.line.id);
     case "delete":
       return mergeLine(lines, edit.line);
+    case "reorder":
+      return applyLineOrder(lines, edit.before);
   }
 }
 

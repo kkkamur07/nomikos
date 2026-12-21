@@ -124,3 +124,30 @@ describe("editUndo move", () => {
     expect(back[1].baseline).toEqual({ points: [[0, 8]] });
   });
 });
+
+describe("editUndo reorder", () => {
+  it("applies and inverts a line reorder and updates dense orders", () => {
+    const a = baseLine({ id: "a", order: 0 });
+    const b = baseLine({ id: "b", order: 1 });
+    const c = baseLine({ id: "c", order: 2 });
+    const edit: CanvasEdit = {
+      kind: "reorder",
+      before: ["a", "b", "c"],
+      after: ["c", "a", "b"],
+    };
+
+    const reordered = applyCanvasEdit([a, b, c], edit);
+    expect(reordered.map((line) => [line.id, line.order])).toEqual([
+      ["c", 0],
+      ["a", 1],
+      ["b", 2],
+    ]);
+
+    const restored = applyCanvasEditInverse(reordered, edit);
+    expect(restored.map((line) => [line.id, line.order])).toEqual([
+      ["a", 0],
+      ["b", 1],
+      ["c", 2],
+    ]);
+  });
+});

@@ -132,6 +132,17 @@ export const partsApi = {
       { method: "PATCH", body },
     ),
 
+  reorderPartLines: (
+    projectId: string,
+    documentId: string,
+    partId: string,
+    lineIds: string[],
+  ) =>
+    apiRequest<LineResponse[]>(
+      `${partPath(projectId, documentId, partId)}/lines/reorder`,
+      { method: "PATCH", body: { line_ids: lineIds } },
+    ),
+
   /**
    * The geometry-only slice of `patchPartLine`: same URL, same method, a
    * narrower body. Kept under its own name because the page editor's manual

@@ -23,3 +23,13 @@ export function undoShortcutLabel(mac: boolean = isMacPlatform()): string {
 export function undoAriaKeyshortcuts(mac: boolean = isMacPlatform()): string {
   return mac ? "Meta+Z" : "Control+Z";
 }
+
+/** The redo chord as the researcher presses it: "⌘⇧Z" or "Ctrl+Shift+Z". */
+export function redoShortcutLabel(mac: boolean = isMacPlatform()): string {
+  return mac ? "⌘⇧Z" : "Ctrl+Shift+Z";
+}
+
+/** Redo chords in ``aria-keyshortcuts`` syntax. */
+export function redoAriaKeyshortcuts(mac: boolean = isMacPlatform()): string {
+  return mac ? "Meta+Shift+Z" : "Control+Shift+Z Control+Y";
+}
