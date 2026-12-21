@@ -115,14 +115,10 @@ Prerequisites: Git, Docker Desktop with Compose, and about 10 GB of free disk sp
 ```bash
 git clone https://github.com/kkkamur07/nomikos.git
 cd nomikos
-cp infrastructure/.env.compose.example infrastructure/.env
+make up   # auto-generates infrastructure/.env with random secrets and starts the Compose stack
 ```
 
-Replace the placeholder values in `infrastructure/.env` for `POSTGRES_PASSWORD`, `JWT_SECRET`, and `INFERENCE_WEBHOOK_SECRET`. Then start the stack:
-
-```bash
-docker compose -f infrastructure/docker-compose.yml up --build
-```
+Or configure `infrastructure/.env` manually (`POSTGRES_PASSWORD`, `JWT_SECRET`, and `INFERENCE_WEBHOOK_SECRET`) and run `docker compose -f infrastructure/docker-compose.yml up --build`.
 
 Open the editor:
 
@@ -141,10 +137,11 @@ open http://localhost:5173   # or visit manually
 The first inference request downloads public weights into `~/.nomikos/hf/cache`.
 
 ```bash
-docker compose -f infrastructure/docker-compose.yml ps
+make ps     # docker compose ps
+make logs   # docker compose logs -f
+make test   # run unit, export, and Hub test suites
+make down   # docker compose down
 curl -s http://localhost:8000/health | python -m json.tool
-docker compose -f infrastructure/docker-compose.yml logs -f
-docker compose -f infrastructure/docker-compose.yml down
 ```
 
 ## Ways to Run Nomikos
