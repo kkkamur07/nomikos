@@ -1023,18 +1023,6 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
                 splittingRef.current = false;
               });
             } else if (
-              event.key === "Backspace" &&
-              onJoinWithPrevious &&
-              prevId !== null &&
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.altKey &&
-              event.currentTarget.selectionStart === 0 &&
-              event.currentTarget.selectionEnd === 0
-            ) {
-              event.preventDefault();
-              onJoinWithPrevious(line.id);
-            } else if (
               event.key === "Enter" &&
               (event.ctrlKey || event.metaKey)
             ) {

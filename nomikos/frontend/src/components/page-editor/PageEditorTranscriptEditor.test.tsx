@@ -721,4 +721,24 @@ describe("PageEditorTranscriptEditor", () => {
     fireEvent.drop(thirdRow, { dataTransfer });
     expect(onMoveLineToIndex).toHaveBeenCalledWith("line-a", 2);
   });
+
+  it("does not merge lines when pressing Backspace at the start of a row", () => {
+    const onJoinWithPrevious = vi.fn();
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "ground_truth", text: "first" }]),
+      makeLine("line-b", 1, 50, [{ kind: "ground_truth", text: "second" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor
+        {...editorProps({ lines, onJoinWithPrevious })}
+      />,
+    );
+
+    const second = textarea("Segment 2 text");
+    second.focus();
+    second.setSelectionRange(0, 0);
+    fireEvent.keyDown(second, { key: "Backspace" });
+
+    expect(onJoinWithPrevious).not.toHaveBeenCalled();
+  });
 });

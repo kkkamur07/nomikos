@@ -937,7 +937,6 @@ export function PageEditorPlaceholderPage() {
                       }}
                       scaleFontToMask={canvasSettings.transcriptFontFromMask}
                       onSplitLine={segmentEdits.splitAtCaret}
-                      onJoinWithPrevious={segmentEdits.joinWithPrevious}
                       draftResets={segmentEdits.draftResets}
                       onMoveLine={(lineId, direction) =>
                         void lineReorder.moveLine(lineId, direction)
