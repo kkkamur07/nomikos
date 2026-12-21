@@ -113,7 +113,7 @@ class DeviceSettings(BaseSettings):
     # install and nobody to wait for.
     # ------------------------------------------------------------------
     inference_agent_min_version: str = Field(
-        default="0.1.0",
+        default="0.5.2",
         alias="INFERENCE_AGENT_MIN_VERSION",
         description=(
             "Oldest agent allowed to claim. Anything below it is refused with 426 and "
