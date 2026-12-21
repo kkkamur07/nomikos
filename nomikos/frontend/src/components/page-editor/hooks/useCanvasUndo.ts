@@ -15,6 +15,7 @@ import {
   applyCanvasEdit,
   applyCanvasEditInverse,
   pushEditOntoStack,
+  remapSegmentIdInCanvasEdit,
   type CanvasEdit,
   type SegmentMove,
 } from "../editUndo";
@@ -57,6 +58,24 @@ export function isRegionEdit(entry: UndoEntry): entry is RegionEdit {
   return entry.kind === "region-create" || entry.kind === "region-delete";
 }
 
+function remapSegmentIdInEntry(
+  entry: UndoEntry,
+  oldId: string,
+  newId: string,
+): UndoEntry {
+  if (oldId === newId) return entry;
+  if (isRegionEdit(entry)) {
+    if (entry.kind === "region-delete" && entry.lineIds.includes(oldId)) {
+      return {
+        ...entry,
+        lineIds: entry.lineIds.map((id) => (id === oldId ? newId : id)),
+      };
+    }
+    return entry;
+  }
+  return remapSegmentIdInCanvasEdit(entry, oldId, newId);
+}
+
 function pushEntry(stack: UndoEntry[], entry: UndoEntry): UndoEntry[] {
   return pushEditOntoStack(stack as CanvasEdit[], entry as CanvasEdit);
 }
@@ -80,8 +99,15 @@ function removedSegmentId(
   edit: CanvasEdit,
   direction: Direction,
 ): string | null {
-  if (edit.kind === "points" || edit.kind === "move" || edit.kind === "reorder")
+  if (
+    edit.kind === "points" ||
+    edit.kind === "move" ||
+    edit.kind === "reorder" ||
+    edit.kind === "text" ||
+    edit.kind === "baseline"
+  ) {
     return null;
+  }
   return (edit.kind === "create") === (direction === "undo")
     ? edit.line.id
     : null;
@@ -105,6 +131,11 @@ type CanvasUndoInput = {
    * out a tag deleted since the entry was recorded instead of sending it.
    */
   isLiveTag?: (tagId: string) => boolean;
+  /** Called after a text edit is undone or redone so drafts/focus can sync. */
+  onTextReplayed?: (
+    edit: Extract<CanvasEdit, { kind: "text" }>,
+    direction: Direction,
+  ) => void;
 };
 
 /** The tag a replay may send back: recorded, and still in the vocabulary. */
@@ -178,6 +209,36 @@ async function replayEdit(
       targetIds,
     );
     applyLocalLines(saved);
+    return edit;
+  }
+  if (edit.kind === "text") {
+    const side = direction === "undo" ? "before" : "after";
+    applyLocalLines(apply(previous, edit));
+    for (const change of edit.changes) {
+      const targetText =
+        side === "before" ? change.beforeText : change.afterText;
+      const targetTags =
+        side === "before" ? change.beforeTags : change.afterTags;
+      await api.updateGroundTruthLineText(
+        projectId,
+        documentId,
+        edit.transcriptionId,
+        change.lineId,
+        {
+          text: targetText,
+          ...(targetTags !== undefined ? { text_tags: targetTags } : {}),
+        },
+      );
+    }
+    return edit;
+  }
+  if (edit.kind === "baseline") {
+    const target = direction === "undo" ? edit.before : edit.after;
+    applyLocalLines(apply(previous, edit));
+    await api.updateLineGeometry(projectId, documentId, partId, edit.lineId, {
+      baseline: target.baseline,
+      mask: target.mask,
+    });
     return edit;
   }
   // Undoing a create and redoing a delete both remove the line.
@@ -275,11 +336,27 @@ export function useCanvasUndo({
   setSelectedSegmentId,
   subscribeToJobCompletion,
   isLiveTag,
+  onTextReplayed,
 }: CanvasUndoInput) {
   const undoStackRef = useRef<UndoEntry[]>([]);
   const redoStackRef = useRef<UndoEntry[]>([]);
   const replayQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingWritesRef = useRef<Set<Promise<unknown>>>(new Set());
   const [editUndoRevision, setEditUndoRevision] = useState(0);
+  const [recordedEditRevision, setRecordedEditRevision] = useState(0);
+
+  const trackPendingWrite = useCallback(
+    <T>(promise: Promise<T>): Promise<T> => {
+      const tracked = promise
+        .catch(() => undefined)
+        .finally(() => {
+          pendingWritesRef.current.delete(tracked);
+        });
+      pendingWritesRef.current.add(tracked);
+      return promise;
+    },
+    [],
+  );
 
   const clearEditStacks = useCallback(() => {
     undoStackRef.current = [];
@@ -309,6 +386,7 @@ export function useCanvasUndo({
     undoStackRef.current = pushEntry(undoStackRef.current, edit);
     redoStackRef.current = [];
     setEditUndoRevision((value) => value + 1);
+    setRecordedEditRevision((value) => value + 1);
   }, []);
 
   /**
@@ -328,6 +406,12 @@ export function useCanvasUndo({
   }
 
   async function replayOnce(direction: Direction): Promise<UndoEntry | null> {
+    // Wait for any in-flight mutation (create, vertex edit, move, delete,
+    // reorder, baseline save, text commit) to finish and push its entry so an
+    // immediate Cmd+Z undoes that edit instead of the one before it.
+    while (pendingWritesRef.current.size > 0) {
+      await Promise.allSettled([...pendingWritesRef.current]);
+    }
     const [from, to] =
       direction === "undo"
         ? [undoStackRef, redoStackRef]
@@ -355,12 +439,32 @@ export function useCanvasUndo({
         return edit;
       }
       const done = await replayEdit(edit, direction, context);
+      // Re-creating a segment on undo(delete) or redo(create) mints a new
+      // server id; remap every reference on both stacks so earlier edits on
+      // the same line do not 404.
+      if (
+        (edit.kind === "delete" || edit.kind === "create") &&
+        (done.kind === "delete" || done.kind === "create") &&
+        done.line.id !== edit.line.id
+      ) {
+        const oldId = edit.line.id;
+        const newId = done.line.id;
+        undoStackRef.current = undoStackRef.current.map((entry) =>
+          remapSegmentIdInEntry(entry, oldId, newId),
+        );
+        redoStackRef.current = redoStackRef.current.map((entry) =>
+          remapSegmentIdInEntry(entry, oldId, newId),
+        );
+      }
       const removed = removedSegmentId(edit, direction);
       if (removed !== null && removed === selectedSegmentId) {
         setSelectedSegmentId(null);
       }
+      if (done.kind === "text") {
+        onTextReplayed?.(done, direction);
+      }
       to.current = pushEntry(to.current, done);
-      return edit;
+      return done;
     } catch (err) {
       if (err instanceof PartialMoveError) {
         // The written boxes stay where the replay put them and move to the
@@ -392,9 +496,11 @@ export function useCanvasUndo({
   return {
     recordEdit,
     clearEditStacks,
+    trackPendingWrite,
     replay,
     canUndo: undoStackRef.current.length > 0,
     canRedo: redoStackRef.current.length > 0,
     editUndoRevision,
+    recordedEditRevision,
   };
 }

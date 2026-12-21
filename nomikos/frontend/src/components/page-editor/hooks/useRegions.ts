@@ -26,6 +26,8 @@ type RegionsInput = {
   setLines: Dispatch<SetStateAction<LineResponse[]>>;
   /** Puts a region create or delete on the editor's undo stack. */
   onRecordEdit?: (edit: RegionEdit) => void;
+  /** Tracks in-flight region writes so immediate Cmd/Ctrl+Z waits for them. */
+  trackPendingWrite?: <T>(promise: Promise<T>) => Promise<T>;
 };
 
 function regionErrorMessage(error: unknown): string {
@@ -52,6 +54,7 @@ export function useRegions({
   lines,
   setLines,
   onRecordEdit,
+  trackPendingWrite,
 }: RegionsInput) {
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [regionError, setRegionError] = useState<string | null>(null);
@@ -99,7 +102,7 @@ export function useRegions({
     async (box: LinePoint[]) => {
       if (!projectId || !documentId || !partId) return;
       let createdId: string | null = null;
-      const ok = await run(async () => {
+      const work = run(async () => {
         const created = await api.createPartBlock(
           projectId,
           documentId,
@@ -112,9 +115,10 @@ export function useRegions({
           region: { id: created.id, box: created.box, label: null },
         });
       });
+      const ok = await (trackPendingWrite ? trackPendingWrite(work) : work);
       if (ok) setSelectedRegionId(createdId);
     },
-    [projectId, documentId, partId, run, onRecordEdit],
+    [projectId, documentId, partId, run, onRecordEdit, trackPendingWrite],
   );
 
   const renameRegion = useCallback(
@@ -147,7 +151,7 @@ export function useRegions({
       ) {
         return;
       }
-      const ok = await run(async () => {
+      const work = run(async () => {
         await api.deletePartBlock(projectId, documentId, partId, regionId);
         if (region?.box) {
           onRecordEdit?.({
@@ -162,9 +166,19 @@ export function useRegions({
           });
         }
       });
+      const ok = await (trackPendingWrite ? trackPendingWrite(work) : work);
       if (ok) setSelectedRegionId(null);
     },
-    [projectId, documentId, partId, layout.blocks, lines, run, onRecordEdit],
+    [
+      projectId,
+      documentId,
+      partId,
+      layout.blocks,
+      lines,
+      run,
+      onRecordEdit,
+      trackPendingWrite,
+    ],
   );
 
   /**

@@ -44,6 +44,7 @@ vi.mock("../../api/client", async (importOriginal) => {
     createPartLine: vi.fn(),
     patchPartLine: vi.fn(),
     deletePartLine: vi.fn(),
+    reorderPartLines: vi.fn(),
     createPartBlock: vi.fn(),
     patchPartBlock: vi.fn(),
     deletePartBlock: vi.fn(),

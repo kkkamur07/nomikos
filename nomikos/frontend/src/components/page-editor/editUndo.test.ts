@@ -5,6 +5,7 @@ import {
   applyCanvasEdit,
   applyCanvasEditInverse,
   pushEditOntoStack,
+  remapSegmentIdInCanvasEdit,
   type CanvasEdit,
 } from "./editUndo";
 
@@ -149,5 +150,151 @@ describe("editUndo reorder", () => {
       ["b", 1],
       ["c", 2],
     ]);
+  });
+});
+
+describe("editUndo text and baseline", () => {
+  it("applies and inverts single and batch text edits including tags", () => {
+    const a = baseLine({ id: "a", order: 0 });
+    const b = baseLine({ id: "b", order: 1 });
+    const edit: CanvasEdit = {
+      kind: "text",
+      transcriptionId: "gt-1",
+      changes: [
+        {
+          lineId: "a",
+          beforeText: "old a",
+          afterText: "new a",
+          beforeTags: [],
+          afterTags: [{ tag_id: "tag-1", offset: 0, length: 3 }],
+        },
+        {
+          lineId: "b",
+          beforeText: "",
+          afterText: "approved b",
+        },
+      ],
+    };
+
+    const forward = applyCanvasEdit([a, b], edit);
+    expect(forward[0].line_transcriptions[0].text).toBe("new a");
+    expect(forward[0].line_transcriptions[0].text_tags).toEqual([
+      { tag_id: "tag-1", offset: 0, length: 3 },
+    ]);
+    expect(forward[1].line_transcriptions[0].text).toBe("approved b");
+
+    const back = applyCanvasEditInverse(forward, edit);
+    expect(back[0].line_transcriptions[0].text).toBe("old a");
+    expect(back[0].line_transcriptions[0].text_tags).toEqual([]);
+    expect(back[1].line_transcriptions[0].text).toBe("");
+  });
+
+  it("applies and inverts baseline geometry edits", () => {
+    const a = baseLine({
+      id: "a",
+      baseline: {
+        points: [
+          [0, 5],
+          [10, 5],
+        ],
+      },
+      manual_geometry: false,
+    });
+    const edit: CanvasEdit = {
+      kind: "baseline",
+      lineId: "a",
+      before: {
+        baseline: {
+          points: [
+            [0, 5],
+            [10, 5],
+          ],
+        },
+        manual_geometry: false,
+      },
+      after: {
+        baseline: {
+          points: [
+            [0, 10],
+            [10, 10],
+          ],
+        },
+        manual_geometry: true,
+      },
+    };
+
+    const forward = applyCanvasEdit([a], edit);
+    expect(forward[0].baseline).toEqual({
+      points: [
+        [0, 10],
+        [10, 10],
+      ],
+    });
+    expect(forward[0].manual_geometry).toBe(true);
+
+    const back = applyCanvasEditInverse(forward, edit);
+    expect(back[0].baseline).toEqual({
+      points: [
+        [0, 5],
+        [10, 5],
+      ],
+    });
+    expect(back[0].manual_geometry).toBe(false);
+  });
+
+  it("remaps segment ids across all CanvasEdit kinds after delete-undo", () => {
+    const pts: [number, number][] = [
+      [0, 0],
+      [1, 0],
+      [1, 1],
+    ];
+    expect(
+      remapSegmentIdInCanvasEdit(
+        { kind: "points", segmentId: "old", before: pts, after: pts },
+        "old",
+        "new",
+      ),
+    ).toMatchObject({ segmentId: "new" });
+    expect(
+      remapSegmentIdInCanvasEdit(
+        {
+          kind: "move",
+          moves: [
+            {
+              segmentId: "old",
+              before: { points: pts, baseline: null },
+              after: { points: pts, baseline: null },
+            },
+          ],
+        },
+        "old",
+        "new",
+      ),
+    ).toMatchObject({ moves: [{ segmentId: "new" }] });
+    expect(
+      remapSegmentIdInCanvasEdit(
+        { kind: "reorder", before: ["old", "b"], after: ["b", "old"] },
+        "old",
+        "new",
+      ),
+    ).toMatchObject({ before: ["new", "b"], after: ["b", "new"] });
+    expect(
+      remapSegmentIdInCanvasEdit(
+        {
+          kind: "text",
+          transcriptionId: "gt",
+          changes: [{ lineId: "old", beforeText: "a", afterText: "b" }],
+        },
+        "old",
+        "new",
+      ),
+    ).toMatchObject({ changes: [{ lineId: "new" }] });
+    expect(
+      remapSegmentIdInCanvasEdit(
+        { kind: "baseline", lineId: "old", before: {}, after: {} },
+        "old",
+        "new",
+      ),
+    ).toMatchObject({ lineId: "new" });
   });
 });

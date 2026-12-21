@@ -27,6 +27,7 @@ const listPartLines = vi.fn();
 const getPartLayout = vi.fn();
 const getPagePairing = vi.fn();
 const createPartLine = vi.fn();
+const updateLineGeometry = vi.fn();
 
 vi.mock("../../../api/client", () => ({
   api: {
@@ -40,6 +41,8 @@ vi.mock("../../../api/client", () => ({
       getPagePairing(...args),
     createPartLine: (...args: Parameters<typeof api.createPartLine>) =>
       createPartLine(...args),
+    updateLineGeometry: (...args: Parameters<typeof api.updateLineGeometry>) =>
+      updateLineGeometry(...args),
   },
 }));
 
@@ -548,5 +551,112 @@ describe("useLayoutMutations drawn Segment numbering", () => {
     expect(
       Object.fromEntries(finalLines.map((line) => [line.id, line.order])),
     ).toEqual({ a: 0, new: 1, b: 2, c: 3 });
+  });
+
+  it("records saved baseline edits on the undo stack and replays undo/redo", async () => {
+    const initialBaseline = {
+      points: [
+        [0, 10],
+        [20, 10],
+      ],
+    };
+    const shiftedBaseline = {
+      points: [
+        [0, 15],
+        [20, 15],
+      ],
+    };
+    updateLineGeometry.mockResolvedValue(undefined);
+    getPagePairing.mockResolvedValue({
+      text_lines: [],
+      pairing_progress: { paired_lines: 0, total_lines: 1, percent: 0 },
+    });
+
+    const initialLines = [
+      {
+        ...segment("line-1", 0),
+        baseline: initialBaseline,
+        manual_geometry: false,
+      },
+    ];
+    let currentLayout = {
+      blocks: [],
+      lines: [
+        {
+          id: "line-1",
+          block_id: null,
+          baseline: shiftedBaseline,
+          mask: undefined,
+          manual_geometry: false,
+        },
+      ],
+    };
+    const setLines = vi.fn();
+    const setLayout = vi.fn((updater) => {
+      currentLayout =
+        typeof updater === "function" ? updater(currentLayout) : updater;
+    });
+
+    const { result } = renderHook(() =>
+      useLayoutMutations({
+        projectId: "project-1",
+        documentId: "document-1",
+        partId: "part-1",
+        layout: currentLayout,
+        setLayout,
+        lines: initialLines,
+        setLines,
+        setLineError: vi.fn(),
+        setTextLines: vi.fn(),
+        setPairingProgress: vi.fn(),
+        setPairingError: vi.fn(),
+        selectedSegmentId: null,
+        setSelectedSegmentId: vi.fn(),
+        setApprovedTextDraft: vi.fn(),
+        onDrawComplete: vi.fn(),
+        setSubmissionRefusal: vi.fn(),
+        trackJobAndWait: vi.fn(),
+      }),
+    );
+
+    act(() => {
+      result.current.setSelectedLineId("line-1");
+      result.current.setSelectedLineSnapshot({ baseline: initialBaseline });
+    });
+
+    await act(async () => {
+      await result.current.saveSelectedLine();
+    });
+    expect(updateLineGeometry).toHaveBeenLastCalledWith(
+      "project-1",
+      "document-1",
+      "part-1",
+      "line-1",
+      { baseline: shiftedBaseline, mask: undefined },
+    );
+
+    // Undo restores the initial baseline on server & locally.
+    await act(async () => {
+      await result.current.undoEdit();
+    });
+    expect(updateLineGeometry).toHaveBeenLastCalledWith(
+      "project-1",
+      "document-1",
+      "part-1",
+      "line-1",
+      { baseline: initialBaseline, mask: undefined },
+    );
+
+    // Redo re-applies the saved baseline.
+    await act(async () => {
+      await result.current.redoEdit();
+    });
+    expect(updateLineGeometry).toHaveBeenLastCalledWith(
+      "project-1",
+      "document-1",
+      "part-1",
+      "line-1",
+      { baseline: shiftedBaseline, mask: undefined },
+    );
   });
 });

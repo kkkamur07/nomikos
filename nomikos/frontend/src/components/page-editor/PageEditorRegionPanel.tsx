@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import type { InferenceModelResponse } from "../../api/client";
+import { normalizedShortcutKey } from "../../hooks/useKeyboardShortcuts";
+import {
+  lineTextHasNothingToRedo,
+  lineTextHasNoTypingToUndo,
+  markLineTextBaseline,
+} from "./lineTextUndo";
 import { PageEditorTagPicker } from "./PageEditorTagPicker";
 import { regionName, regionsInOrder, type Region } from "./regions";
 import { useTagsContext } from "./tagsContext";
@@ -90,11 +96,17 @@ function RegionLabelInput({
   /** Enter after the label moves on (to the tag picker). */
   onDone?: () => void;
 }) {
+  const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(region.label ?? "");
-  useEffect(() => setDraft(region.label ?? ""), [region.id, region.label]);
+  useEffect(() => {
+    const next = region.label ?? "";
+    setDraft(next);
+    markLineTextBaseline(inputRef.current, next);
+  }, [region.id, region.label]);
   const commit = () => onRename(region.id, draft);
   return (
     <input
+      ref={inputRef}
       type="text"
       aria-label="Region label"
       placeholder="Folio label, e.g. 4v"
@@ -103,12 +115,29 @@ function RegionLabelInput({
       autoFocus
       style={INPUT_STYLE}
       onChange={(event) => setDraft(event.target.value)}
+      onFocus={(event) => markLineTextBaseline(event.currentTarget)}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") {
           event.preventDefault();
           commit();
           onDone?.();
+        }
+        // Let Cmd/Ctrl+Z and Redo bubble to the page undo stack when the label
+        // box has no typing of its own to undo/redo (e.g. right after drawing a
+        // region, when autoFocus lands here).
+        const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
+        if (mod) {
+          const key = normalizedShortcutKey(event.nativeEvent);
+          const isUndo = key === "z" && !event.shiftKey;
+          const isRedo =
+            (key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey);
+          if (
+            (isUndo && lineTextHasNoTypingToUndo(event.currentTarget)) ||
+            (isRedo && lineTextHasNothingToRedo(event.currentTarget))
+          ) {
+            return;
+          }
         }
         // Esc belongs to the editor (deselect); keep typing keys local.
         if (event.key !== "Escape") event.stopPropagation();

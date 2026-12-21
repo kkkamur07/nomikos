@@ -6,6 +6,7 @@ import {
 } from "../../../api/client";
 import { invalidateAfter } from "../../../api/resources";
 import { useUnsavedTranscriptGuard } from "../PageEditorTranscriptEditor";
+import type { CanvasEdit } from "../editUndo";
 import { segmentNumberFor, segmentsInNumberOrder } from "../segmentNumbering";
 import { selectionAfterBox, selectionAfterClick } from "../segmentSelection";
 import type { StatusMessage } from "../statusMessage";
@@ -41,6 +42,10 @@ type PairingStateInput = {
    */
   setSubmissionRefusal: SetState<string | null>;
   trackJobAndWait: TrackJobAndWait;
+  /** Records committed text/approval edits onto the unified page undo stack. */
+  onRecordEdit?: (edit: CanvasEdit) => void;
+  /** Tracks in-flight text writes so immediate Cmd/Ctrl+Z waits for them. */
+  trackPendingWrite?: <T>(promise: Promise<T>) => Promise<T>;
 };
 
 export function usePairingState({
@@ -60,6 +65,8 @@ export function usePairingState({
   selectedTranscribeModelId,
   setSubmissionRefusal,
   trackJobAndWait,
+  onRecordEdit,
+  trackPendingWrite,
 }: PairingStateInput) {
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(
     null,
@@ -107,6 +114,7 @@ export function usePairingState({
     projectId,
     documentId,
     partId,
+    lines,
     setLines,
     groundTruthTranscriptionId,
     setSelectedTranscriptionLayerId,
@@ -121,6 +129,8 @@ export function usePairingState({
     setPairingProgress,
     setPairingError,
     notePartContentChanged,
+    onRecordEdit,
+    trackPendingWrite,
   });
 
   const ocrRun = useOcrRun({

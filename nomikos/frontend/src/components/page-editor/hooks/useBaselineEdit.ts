@@ -6,6 +6,7 @@ import {
   type PartLayoutResponse,
 } from "../../../api/client";
 import { offsetGeometry } from "../canvasGeometry";
+import type { CanvasEdit } from "../editUndo";
 import { statusMessage, type StatusMessage } from "../statusMessage";
 import { layoutMutationMessage, type SetState } from "./editorHookTypes";
 import { applyLayoutLineGeometryToSegments } from "./utils";
@@ -24,6 +25,8 @@ type BaselineEditInput = {
   setLines: SetState<LineResponse[]>;
   setLineError: SetState<string | null>;
   notePartContentChanged: () => void;
+  onRecordEdit?: (edit: CanvasEdit) => void;
+  trackPendingWrite?: <T>(promise: Promise<T>) => Promise<T>;
 };
 
 /** `lines` with the line `lineId` changed by `change`; the rest untouched. */
@@ -48,6 +51,8 @@ export function useBaselineEdit({
   setLines,
   setLineError,
   notePartContentChanged,
+  onRecordEdit,
+  trackPendingWrite,
 }: BaselineEditInput) {
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [selectedLineSnapshot, setSelectedLineSnapshot] =
@@ -106,41 +111,57 @@ export function useBaselineEdit({
       baseline: selectedLine.baseline,
       mask: selectedLine.mask,
     };
+    const beforeSnapshot = selectedLineSnapshot ?? {
+      baseline: selectedLine.baseline,
+      mask: selectedLine.mask,
+    };
 
-    try {
-      await api.updateLineGeometry(
-        projectId,
-        documentId,
-        partId,
-        selectedLineId,
-        geometry,
-      );
-      setLayout((current) => ({
-        ...current,
-        lines: withLine(current.lines, selectedLineId, (line) => ({
-          ...line,
-          manual_geometry: true,
-        })),
-      }));
-      setLines((current) =>
-        withLine(current, selectedLineId, (line) => ({
-          ...line,
-          baseline: selectedLine.baseline ?? line.baseline,
-          mask: selectedLine.mask ?? line.mask,
-          manual_geometry: true,
-        })),
-      );
-      notePartContentChanged();
-      setMutationError(null);
-      setSaveMessage(statusMessage("Manual geometry saved"));
-      setSelectedLineSnapshot(geometry);
-    } catch (err) {
-      if (selectedLineSnapshot) {
-        showLineGeometry(selectedLineId, selectedLineSnapshot);
+    const run = (async () => {
+      try {
+        await api.updateLineGeometry(
+          projectId,
+          documentId,
+          partId,
+          selectedLineId,
+          geometry,
+        );
+        setLayout((current) => ({
+          ...current,
+          lines: withLine(current.lines, selectedLineId, (line) => ({
+            ...line,
+            manual_geometry: true,
+          })),
+        }));
+        setLines((current) =>
+          withLine(current, selectedLineId, (line) => ({
+            ...line,
+            baseline: selectedLine.baseline ?? line.baseline,
+            mask: selectedLine.mask ?? line.mask,
+            manual_geometry: true,
+          })),
+        );
+        onRecordEdit?.({
+          kind: "baseline",
+          lineId: selectedLineId,
+          before: {
+            ...beforeSnapshot,
+            manual_geometry: selectedLine.manual_geometry,
+          },
+          after: { ...geometry, manual_geometry: true },
+        });
+        notePartContentChanged();
+        setMutationError(null);
+        setSaveMessage(statusMessage("Manual geometry saved"));
+        setSelectedLineSnapshot(geometry);
+      } catch (err) {
+        if (selectedLineSnapshot) {
+          showLineGeometry(selectedLineId, selectedLineSnapshot);
+        }
+        setSaveMessage(null);
+        setMutationError(layoutMutationMessage(err));
       }
-      setSaveMessage(null);
-      setMutationError(layoutMutationMessage(err));
-    }
+    })();
+    await (trackPendingWrite ? trackPendingWrite(run) : run);
   }
 
   async function resetSelectedLine() {

@@ -94,7 +94,7 @@ const SHORTCUTS: readonly Shortcut[] = [
  * physical Z), fall back to ``e.code`` (``KeyZ`` -> ``"z"``) so Ctrl+Z / Cmd+Z
  * and Redo keep working while transcribing.
  */
-function normalizedShortcutKey(e: KeyboardEvent): string {
+export function normalizedShortcutKey(e: KeyboardEvent): string {
   const key = e.key.toLowerCase();
   if (/^[a-z]$/.test(key)) return key;
   if (e.code && /^Key[A-Z]$/.test(e.code)) {

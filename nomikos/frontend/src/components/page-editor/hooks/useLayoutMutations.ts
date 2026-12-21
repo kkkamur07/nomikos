@@ -144,6 +144,9 @@ export function useLayoutMutations({
     [setLines, setLayout],
   );
 
+  const selectedSegmentIdRef = useRef(selectedSegmentId);
+  selectedSegmentIdRef.current = selectedSegmentId;
+
   const undo = useCanvasUndo({
     projectId,
     documentId,
@@ -155,8 +158,30 @@ export function useLayoutMutations({
     setSelectedSegmentId,
     subscribeToJobCompletion,
     isLiveTag,
+    onTextReplayed: (edit, direction) => {
+      const side = direction === "undo" ? "before" : "after";
+      const match = edit.changes.find(
+        (change) => change.lineId === selectedSegmentIdRef.current,
+      );
+      if (match) {
+        setApprovedTextDraft(
+          side === "before" ? match.beforeText : match.afterText,
+        );
+      }
+      if (edit.changes.length === 1) {
+        const only = edit.changes[0];
+        setSelectedSegmentId(only.lineId);
+        setApprovedTextDraft(
+          side === "before" ? only.beforeText : only.afterText,
+        );
+        const target = window.document.querySelector<HTMLTextAreaElement>(
+          `.pe-transcript-row[data-line-id="${only.lineId}"] textarea`,
+        );
+        target?.focus({ preventScroll: true });
+      }
+    },
   });
-  const { recordEdit } = undo;
+  const { recordEdit, trackPendingWrite } = undo;
 
   /**
    * Take the server's reading order after a create or delete. The server
@@ -203,6 +228,8 @@ export function useLayoutMutations({
     setLines,
     setLineError,
     notePartContentChanged,
+    onRecordEdit: recordEdit,
+    trackPendingWrite,
   });
 
   const autoSegment = useAutoSegment({
@@ -251,27 +278,36 @@ export function useLayoutMutations({
     points: LinePoint[],
   ) {
     if (!projectId || !documentId || !partId) return;
-    try {
-      // No `order`: the server places the Segment where it sits on the Page
-      // and renumbers the ones after it (ADR 0008).
-      const saved = await api.createPartLine(projectId, documentId, partId, {
-        kind,
-        points,
-      });
-      // Merge into the segments as they are *now*, not as they were when the
-      // request went out: an edit that landed while it was in flight must
-      // survive, the way undo/redo already reads `linesRef`.
-      applyLocalLines(mergeSavedLine(linesRef.current, saved));
-      recordEdit({ kind: "create", line: saved });
-      notePartContentChanged();
-      setLineError(null);
-      onDrawComplete();
-      await syncServerOrders();
-    } catch (err) {
-      setLineError(
-        layoutMutationMessage(err, "Failed to save Segment geometry."),
-      );
-    }
+    await trackPendingWrite(
+      (async () => {
+        try {
+          // No `order`: the server places the Segment where it sits on the Page
+          // and renumbers the ones after it (ADR 0008).
+          const saved = await api.createPartLine(
+            projectId,
+            documentId,
+            partId,
+            {
+              kind,
+              points,
+            },
+          );
+          // Merge into the segments as they are *now*, not as they were when the
+          // request went out: an edit that landed while it was in flight must
+          // survive, the way undo/redo already reads `linesRef`.
+          applyLocalLines(mergeSavedLine(linesRef.current, saved));
+          recordEdit({ kind: "create", line: saved });
+          notePartContentChanged();
+          setLineError(null);
+          onDrawComplete();
+          await syncServerOrders();
+        } catch (err) {
+          setLineError(
+            layoutMutationMessage(err, "Failed to save Segment geometry."),
+          );
+        }
+      })(),
+    );
   }
 
   async function updateSegmentPoints(segmentId: string, points: LinePoint[]) {
@@ -297,32 +333,41 @@ export function useLayoutMutations({
           : line,
       ),
     );
-    try {
-      const saved = await api.patchPartLine(
-        projectId,
-        documentId,
-        partId,
-        segmentId,
-        { points: cleanedPoints },
-      );
-      // Merging into the optimistic snapshot would revert any edit made while
-      // the patch was in flight.
-      applyLocalLines(mergeSavedLine(linesRef.current, saved));
-      recordEdit({ kind: "points", segmentId, before, after: cleanedPoints });
-      notePartContentChanged();
-      setLineError(null);
-    } catch (err) {
-      // Revert only this segment, against the segments as they are now: an edit to
-      // a different segment that landed while the patch was in flight must survive.
-      applyLocalLines(
-        linesRef.current.map((line) =>
-          line.id === segmentId
-            ? { ...line, points: before, source: previousSegment.source }
-            : line,
-        ),
-      );
-      setLineError(layoutMutationMessage(err));
-    }
+    await trackPendingWrite(
+      (async () => {
+        try {
+          const saved = await api.patchPartLine(
+            projectId,
+            documentId,
+            partId,
+            segmentId,
+            { points: cleanedPoints },
+          );
+          // Merging into the optimistic snapshot would revert any edit made while
+          // the patch was in flight.
+          applyLocalLines(mergeSavedLine(linesRef.current, saved));
+          recordEdit({
+            kind: "points",
+            segmentId,
+            before,
+            after: cleanedPoints,
+          });
+          notePartContentChanged();
+          setLineError(null);
+        } catch (err) {
+          // Revert only this segment, against the segments as they are now: an edit to
+          // a different segment that landed while the patch was in flight must survive.
+          applyLocalLines(
+            linesRef.current.map((line) =>
+              line.id === segmentId
+                ? { ...line, points: before, source: previousSegment.source }
+                : line,
+            ),
+          );
+          setLineError(layoutMutationMessage(err));
+        }
+      })(),
+    );
   }
 
   /**
@@ -381,8 +426,10 @@ export function useLayoutMutations({
     // Shown at once, saved in press order: each move's writes and its history
     // entry wait for the move before it, so a quick run of arrow presses can
     // never leave the server (or the undo stack) at an older position.
-    const write = moveQueueRef.current.then(() =>
-      saveMove(projectId, documentId, partId, moves, epochs),
+    const write = trackPendingWrite(
+      moveQueueRef.current.then(() =>
+        saveMove(projectId, documentId, partId, moves, epochs),
+      ),
     );
     moveQueueRef.current = write.catch(() => undefined);
     await write;
@@ -483,18 +530,24 @@ export function useLayoutMutations({
     if (!deletedLine) return;
     applyLocalLines(linesRef.current.filter((line) => line.id !== deletedId));
     setSelectedSegmentId(null);
-    try {
-      await api.deletePartLine(projectId, documentId, partId, deletedId);
-    } catch (err) {
-      // Re-insert only the segment whose delete failed, into the segments as they
-      // are now, so a concurrent edit to another segment is not rolled back too.
-      applyLocalLines(mergeSavedLine(linesRef.current, deletedLine));
-      setLineError(layoutMutationMessage(err));
-      return;
-    }
-    recordEdit({ kind: "delete", line: deletedLine });
-    notePartContentChanged();
-    setLineError(null);
+    const deleted = await trackPendingWrite(
+      (async (): Promise<boolean> => {
+        try {
+          await api.deletePartLine(projectId, documentId, partId, deletedId);
+        } catch (err) {
+          // Re-insert only the segment whose delete failed, into the segments as they
+          // are now, so a concurrent edit to another segment is not rolled back too.
+          applyLocalLines(mergeSavedLine(linesRef.current, deletedLine));
+          setLineError(layoutMutationMessage(err));
+          return false;
+        }
+        recordEdit({ kind: "delete", line: deletedLine });
+        notePartContentChanged();
+        setLineError(null);
+        return true;
+      })(),
+    );
+    if (!deleted) return;
     await syncServerOrders();
     await refreshPairing(projectId, documentId, partId);
   }
@@ -518,7 +571,12 @@ export function useLayoutMutations({
     notePartContentChanged();
     setLineError(null);
     if (isRegionEdit(edit)) return;
-    if (edit.kind !== "points" && edit.kind !== "move") {
+    if (
+      edit.kind !== "points" &&
+      edit.kind !== "move" &&
+      edit.kind !== "text" &&
+      edit.kind !== "baseline"
+    ) {
       await syncServerOrders();
     }
     await refreshPairing(projectId, documentId, partId);
@@ -545,9 +603,12 @@ export function useLayoutMutations({
     redoEdit: () => replayEdit("redo"),
     recordEdit,
     recordRegionEdit: recordEdit,
+    clearEditStacks: undo.clearEditStacks,
+    trackPendingWrite,
     canUndo: undo.canUndo,
     canRedo: undo.canRedo,
     editUndoRevision: undo.editUndoRevision,
+    recordedEditRevision: undo.recordedEditRevision,
     runAutoSegment: autoSegment.runAutoSegment,
   };
 }

@@ -56,6 +56,8 @@ type UseLineReorderInput = {
   onError?: (message: string | null) => void;
   /** Push the reorder onto the shared canvas undo stack for Ctrl+Z / Cmd+Z. */
   onRecordEdit?: (edit: LineReorderEdit) => void;
+  /** Track in-flight reorder so immediate Cmd+Z waits for it to record. */
+  trackPendingWrite?: <T>(promise: Promise<T>) => Promise<T>;
   /** Called once the server confirms the new order (e.g. cache invalidation). */
   onReordered?: (lines: LineResponse[]) => void;
 };
@@ -72,6 +74,7 @@ export function useLineReorder({
   setLines,
   onError,
   onRecordEdit,
+  trackPendingWrite,
   onReordered,
 }: UseLineReorderInput) {
   const [reordering, setReordering] = useState(false);
@@ -134,7 +137,7 @@ export function useLineReorder({
           }
         });
       queueRef.current = run;
-      return run;
+      return trackPendingWrite ? trackPendingWrite(run) : run;
     },
     [
       projectId,
@@ -144,6 +147,7 @@ export function useLineReorder({
       setLines,
       onError,
       onRecordEdit,
+      trackPendingWrite,
       onReordered,
     ],
   );

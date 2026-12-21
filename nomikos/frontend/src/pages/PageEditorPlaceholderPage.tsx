@@ -43,6 +43,7 @@ import { PageEditorToolbar } from "../components/page-editor/PageEditorToolbar";
 import { PageEditorTranscriptionPdfSlot } from "../components/page-editor/PageEditorTranscriptionPdfWrap";
 import { PageEditorBaselineBar } from "../components/page-editor/PageEditorBaselineBar";
 import { PageEditorCanvasHint } from "../components/page-editor/PageEditorCanvasHint";
+import type { CanvasEdit } from "../components/page-editor/editUndo";
 import { canvasHintFor } from "../components/page-editor/canvasHint";
 import { transcriptionStripView } from "../components/page-editor/transcriptionStripView";
 import { rectanglePoints } from "../components/page-editor/canvasGeometry";
@@ -229,6 +230,21 @@ export function PageEditorPlaceholderPage() {
     void hostPreference.setPreferLocalInference(false);
   }
 
+  // Unified page Undo stack bridge so committed transcript text edits record
+  // onto the same chronological stack as canvas/region edits.
+  const recordTextEditRef = useRef<(edit: CanvasEdit) => void>(() => {});
+  const trackPendingWriteRef = useRef<<T>(promise: Promise<T>) => Promise<T>>(
+    (promise) => promise,
+  );
+  const recordTextEdit = useCallback(
+    (edit: CanvasEdit) => recordTextEditRef.current(edit),
+    [],
+  );
+  const trackPendingWrite = useCallback(
+    <T,>(promise: Promise<T>) => trackPendingWriteRef.current(promise),
+    [],
+  );
+
   const pairing = usePairingState({
     projectId,
     documentId,
@@ -246,6 +262,8 @@ export function PageEditorPlaceholderPage() {
     selectedTranscribeModelId,
     setSubmissionRefusal,
     trackJobAndWait: jobQueue.trackAndWait,
+    onRecordEdit: recordTextEdit,
+    trackPendingWrite,
   });
 
   // The vocabulary as of the last render. Undo reads it to leave out a tag
@@ -277,6 +295,8 @@ export function PageEditorPlaceholderPage() {
     subscribeToJobCompletion: jobQueue.subscribeToJobCompletion,
     isLiveTag,
   });
+  recordTextEditRef.current = layoutMutations.recordEdit;
+  trackPendingWriteRef.current = layoutMutations.trackPendingWrite;
 
   const lineReorder = useLineReorder({
     projectId,
@@ -286,6 +306,7 @@ export function PageEditorPlaceholderPage() {
     setLines,
     onError: setLineError,
     onRecordEdit: layoutMutations.recordEdit,
+    trackPendingWrite: layoutMutations.trackPendingWrite,
     onReordered: () => {
       if (projectId && documentId) {
         invalidateAfter.partContentChanged(projectId, documentId);
@@ -304,7 +325,8 @@ export function PageEditorPlaceholderPage() {
     setLineError,
     pairing,
     onLinesReplaced: () => clearVerticesRef.current(),
-    editRevision: layoutMutations.editUndoRevision,
+    onClearEditStacks: layoutMutations.clearEditStacks,
+    editRevision: layoutMutations.recordedEditRevision,
   });
   const undoOffer = segmentEdits.undoOffer;
   const segmentMerge = segmentEdits.merge;
@@ -331,6 +353,7 @@ export function PageEditorPlaceholderPage() {
     lines,
     setLines,
     onRecordEdit: layoutMutations.recordRegionEdit,
+    trackPendingWrite: layoutMutations.trackPendingWrite,
   });
   const { selectedRegionId, setSelectedRegionId } = regions;
   // A deleted tag leaves this page's regions, segments and spans at once;

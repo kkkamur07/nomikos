@@ -53,6 +53,7 @@ import {
 } from "./pageEditorShortcuts";
 import { joinCaret, type JoinSide, type JoinSides } from "./lineJoin";
 import { markLineTextBaseline } from "./lineTextUndo";
+import { normalizedShortcutKey } from "../../hooks/useKeyboardShortcuts";
 import {
   LineReorderControls,
   lineReorderDirectionFromKey,
@@ -584,31 +585,61 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     if (element) growToContent(element);
   }, [draft]);
 
+  const lineRef = useRef(line);
+  const pendingExternalSyncRef = useRef(false);
+
   // Re-seed the draft when the saved text changes from outside, as long as
   // the row holds no unsaved draft. A focused row the user has not typed in
   // takes the new text too, or leaving it would save the old text back.
+  // Also catches an immediate undo that reverted a just-committed edit before
+  // React rendered the intermediate committed seedText.
   useEffect(() => {
-    if (seedText === seedRef.current) {
+    const lineChanged = line !== lineRef.current;
+    if (lineChanged) lineRef.current = line;
+    const seedChanged = seedText !== seedRef.current;
+    if (seedChanged) seedRef.current = seedText;
+
+    if (inFlightRef.current !== null) {
+      if (lineChanged) pendingExternalSyncRef.current = true;
+      return;
+    }
+
+    const needsPendingSync = pendingExternalSyncRef.current;
+    pendingExternalSyncRef.current = false;
+
+    if (!seedChanged && !lineChanged && !needsPendingSync) {
       // The same text now stored as Ground truth (a join saved a model
       // reading): a later edit starts from that.
       if (!editedRef.current) baseRef.current = baseText;
       return;
     }
-    seedRef.current = seedText;
     if (editedRef.current) return;
+    const lostGroundTruth =
+      seedSource !== "ground_truth" && committedRef.current !== null;
+    if (
+      !seedChanged &&
+      !lostGroundTruth &&
+      draftRef.current === seedText &&
+      baseRef.current === baseText
+    ) {
+      return;
+    }
     baseRef.current = baseText;
     draftRef.current = seedText;
+    textUndoRef.current = [];
+    textRedoRef.current = [];
     setDraft(seedText);
     markLineTextBaseline(textareaRef.current, seedText);
     if (!spansDirty()) replaceSpans(storedSpansRef.current);
-    // Our own save coming back as the page's text keeps its "Saved" mark.
-    if (seedText !== committedRef.current) {
+    // Our own save coming back as the page's text keeps its "Saved" mark,
+    // unless Ground truth was cleared (e.g. undoing an Approve back to model).
+    if (seedSource !== "ground_truth" || seedText !== committedRef.current) {
       committedRef.current = null;
       setCommitted(null);
     }
     setEdited(false);
     setError(null);
-  }, [seedText, baseText, spansDirty, replaceSpans]);
+  }, [line, seedText, baseText, seedSource, saving, spansDirty, replaceSpans]);
 
   const saveLoop = useCallback(async (): Promise<boolean> => {
     setSaving(true);
@@ -656,6 +687,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       // Text typed while the save was out stays in the row, still unsaved.
       if (draftRef.current === sent) {
         draftRef.current = trimmed;
+        textUndoRef.current = [];
+        textRedoRef.current = [];
         setDraft(trimmed);
         // Saved text has nothing typed left to undo: Cmd+Z goes to the page.
         markLineTextBaseline(textareaRef.current, trimmed);
@@ -761,6 +794,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
       committedRef.current = trimmed;
       setCommitted(trimmed);
       draftRef.current = trimmed;
+      textUndoRef.current = [];
+      textRedoRef.current = [];
       setDraft(trimmed);
       markLineTextBaseline(textareaRef.current, trimmed);
       setEdited(false);
@@ -821,6 +856,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     seedRef.current = fresh.seed;
     baseRef.current = fresh.base;
     draftRef.current = fresh.seed;
+    textUndoRef.current = [];
+    textRedoRef.current = [];
     setDraft(fresh.seed);
     markLineTextBaseline(textareaRef.current, fresh.seed);
     storedSpansRef.current = fresh.spans;
@@ -960,9 +997,9 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
             // A join is out: no save, split, revert or second join meanwhile.
             if (busy) return;
             const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
-            const keyLower = event.key.toLowerCase();
-            const isZ = keyLower === "z" || event.code === "KeyZ";
-            const isY = keyLower === "y" || event.code === "KeyY";
+            const shortcutKey = normalizedShortcutKey(event.nativeEvent);
+            const isZ = shortcutKey === "z";
+            const isY = shortcutKey === "y";
             if (mod && !event.shiftKey && isZ) {
               const prev = textUndoRef.current.pop();
               if (prev !== undefined) {
@@ -1047,6 +1084,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
                 return;
               }
               draftRef.current = seed;
+              textUndoRef.current = [];
+              textRedoRef.current = [];
               setDraft(seed);
               markLineTextBaseline(event.currentTarget, seed);
               setEdited(false);

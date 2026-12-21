@@ -26,6 +26,8 @@ type SegmentEditsInput = {
   pairing: ReturnType<typeof usePairingState>;
   /** The line list was replaced: per-vertex selection no longer applies. */
   onLinesReplaced: () => void;
+  /** Clears stale pre-merge/split/group-delete entries from the canvas undo stack. */
+  onClearEditStacks?: () => void;
   /** The canvas undo revision; a newer recorded edit retires the Undo offer. */
   editRevision: number;
 };
@@ -47,6 +49,7 @@ export function useSegmentEdits({
   setLineError,
   pairing,
   onLinesReplaced,
+  onClearEditStacks,
   editRevision,
 }: SegmentEditsInput) {
   const { draftResets, discardDrafts } = useTranscriptDraftResets();
@@ -72,6 +75,7 @@ export function useSegmentEdits({
         ...restored.map((line) => line.id),
       ]);
       onLinesReplaced();
+      onClearEditStacks?.();
     },
   });
   const { takeUndoPoint, offerUndo } = undoOffer;
@@ -84,6 +88,7 @@ export function useSegmentEdits({
       selectMergedSurvivor(survivor);
       discardDrafts(mergedIds);
       onLinesReplaced();
+      onClearEditStacks?.();
       offerUndo(undoPointId, `Merged ${mergedIds.length} lines`);
     },
   });
@@ -96,6 +101,7 @@ export function useSegmentEdits({
       selectMergedSurvivor(firstPiece);
       discardDrafts([splitLineId]);
       onLinesReplaced();
+      onClearEditStacks?.();
       offerUndo(
         undoPointId,
         number > 0 ? `Split line ${number}` : "Split the line",
@@ -111,6 +117,7 @@ export function useSegmentEdits({
       selectMergedSurvivor(null);
       discardDrafts(deletedIds);
       onLinesReplaced();
+      onClearEditStacks?.();
       offerUndo(undoPointId, `Deleted ${deletedIds.length} lines`);
     },
     takeUndoPoint,

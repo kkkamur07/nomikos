@@ -32,9 +32,17 @@ function noteInput(event: Event): void {
   else state.redoDepth = 0;
 }
 
+type TextControl = HTMLTextAreaElement | HTMLInputElement;
+
+function isTextControl(target: EventTarget | null): target is TextControl {
+  return (
+    target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement
+  );
+}
+
 /** The text ``element`` holds now counts as nothing typed, nothing to redo. */
 export function markLineTextBaseline(
-  element: HTMLTextAreaElement | null,
+  element: TextControl | null,
   value: string = element?.value ?? "",
 ): void {
   if (!element) return;
@@ -44,7 +52,7 @@ export function markLineTextBaseline(
 
 /** True for a registered line text box that holds its baseline text. */
 export function lineTextHasNoTypingToUndo(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLTextAreaElement)) return false;
+  if (!isTextControl(target)) return false;
   const state = states.get(target);
   return state !== undefined && state.baseline === target.value;
 }
@@ -55,7 +63,7 @@ export function lineTextHasNoTypingToUndo(target: EventTarget | null): boolean {
  * changes do not matter here; the browser has nothing to redo for them either.
  */
 export function lineTextHasNothingToRedo(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLTextAreaElement)) return false;
+  if (!isTextControl(target)) return false;
   const state = states.get(target);
   return state !== undefined && state.redoDepth === 0;
 }

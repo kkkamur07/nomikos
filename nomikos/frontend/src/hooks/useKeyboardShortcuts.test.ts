@@ -341,6 +341,23 @@ describe("useKeyboardShortcuts", () => {
     });
   });
 
+  it("passes Cmd/Ctrl+Z and Redo through a focused <select> to the page", () => {
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
+    renderHook(() => useKeyboardShortcuts({ onUndo, onRedo }));
+    const select = focused("select");
+
+    expect(fireEvent.keyDown(select, { key: "z", metaKey: true })).toBe(false);
+    expect(fireEvent.keyDown(select, { key: "z", ctrlKey: true })).toBe(false);
+    expect(
+      fireEvent.keyDown(select, { key: "z", metaKey: true, shiftKey: true }),
+    ).toBe(false);
+    expect(fireEvent.keyDown(select, { key: "y", ctrlKey: true })).toBe(false);
+
+    expect(onUndo).toHaveBeenCalledTimes(2);
+    expect(onRedo).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["input", "textarea"] as const)(
     "never hands Cmd+Z from an unregistered <%s> to the page",
     (tag) => {

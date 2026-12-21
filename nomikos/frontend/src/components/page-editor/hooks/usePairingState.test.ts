@@ -367,4 +367,35 @@ describe("usePairingState OCR", () => {
       "transcription-2",
     );
   });
+
+  it("switches to the new transcription layer after runRegionOcr completes", async () => {
+    listPartLines.mockResolvedValue([LINE_WITH_GROUND_TRUTH]);
+    listTranscriptions.mockResolvedValue([
+      { id: "ground-truth-1", kind: "ground_truth", name: "Ground truth" },
+      { id: "transcription-1", kind: "model", name: "Region model run" },
+    ]);
+    const { view, setSelectedTranscriptionLayerId } = setup({
+      lines: [LINE_WITH_GROUND_TRUTH],
+      selectedTranscriptionLayerId: "ground-truth-1",
+      groundTruthTranscriptionId: "ground-truth-1",
+    });
+
+    await act(async () => {
+      await view.result.current.runRegionOcr(
+        "Marginal Note",
+        ["line-1"],
+        "coptic-v2",
+      );
+    });
+
+    expect(enqueueTranscribePart).toHaveBeenCalledWith(
+      "project-1",
+      "document-1",
+      "part-1",
+      { model_id: "coptic-v2", line_ids: ["line-1"] },
+    );
+    expect(setSelectedTranscriptionLayerId).toHaveBeenLastCalledWith(
+      "transcription-1",
+    );
+  });
 });

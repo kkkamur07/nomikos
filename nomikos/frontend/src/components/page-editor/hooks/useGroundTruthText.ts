@@ -1,10 +1,12 @@
-import type { RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import {
   api,
   type LineResponse,
   type TextTagSpan,
   type TranscriptionLayerResponse,
 } from "../../../api/client";
+import type { CanvasEdit, TextChange } from "../editUndo";
+import { groundTruthSpans, sameSpans } from "../PageEditorTextTags";
 import { statusMessage, type StatusMessage } from "../statusMessage";
 import {
   errorMessage,
@@ -26,6 +28,7 @@ type GroundTruthTextInput = {
   projectId: string | undefined;
   documentId: string | undefined;
   partId: string | undefined;
+  lines: LineResponse[];
   setLines: SetState<LineResponse[]>;
   groundTruthTranscriptionId: string | null;
   setSelectedTranscriptionLayerId: SetState<string | null>;
@@ -41,6 +44,10 @@ type GroundTruthTextInput = {
   setPairingProgress: PairingProgressSetter;
   setPairingError: SetState<string | null>;
   notePartContentChanged: () => void;
+  /** Records committed text/approval edits onto the unified page undo stack. */
+  onRecordEdit?: (edit: CanvasEdit) => void;
+  /** Tracks in-flight writes so immediate Cmd/Ctrl+Z waits for them. */
+  trackPendingWrite?: <T>(promise: Promise<T>) => Promise<T>;
 };
 
 /**
@@ -53,6 +60,7 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
     projectId,
     documentId,
     partId,
+    lines,
     setLines,
     groundTruthTranscriptionId,
     selectedSegmentId,
@@ -61,7 +69,16 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
     setTranscriptionSaveMessage,
     setPairingError,
     notePartContentChanged,
+    onRecordEdit,
+    trackPendingWrite,
   } = input;
+
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+
+  function track<T>(promise: Promise<T>): Promise<T> {
+    return trackPendingWrite ? trackPendingWrite(promise) : promise;
+  }
 
   function stillSelected(segmentId: string): boolean {
     return selectedSegmentIdRef.current === segmentId;
@@ -88,24 +105,48 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
   async function pairTextLine(order: number) {
     if (!projectId || !documentId || !partId || !selectedSegmentId) return;
     const segmentId = selectedSegmentId;
-    try {
-      const pairing = await api.pairTextLine(projectId, documentId, partId, {
-        line_id: segmentId,
-        text_line_order: order,
-      });
-      const candidate = pairing.text_lines.find(
-        (textLine) => textLine.order === order,
-      );
-      if (candidate) {
-        foldGroundTruth(segmentId, candidate.text);
-        if (stillSelected(segmentId)) setApprovedTextDraft(candidate.text);
-      }
-      showPairing(pairing, input.setTextLines, input.setPairingProgress);
-      notePartContentChanged();
-      setPairingError(null);
-    } catch (err) {
-      setPairingError(errorMessage(err, "Failed to pair Text line."));
-    }
+    const existingLine = linesRef.current.find((line) => line.id === segmentId);
+    const beforeText = existingLine ? (approvedText(existingLine) ?? "") : "";
+    await track(
+      (async () => {
+        try {
+          const pairing = await api.pairTextLine(
+            projectId,
+            documentId,
+            partId,
+            {
+              line_id: segmentId,
+              text_line_order: order,
+            },
+          );
+          const candidate = pairing.text_lines.find(
+            (textLine) => textLine.order === order,
+          );
+          if (candidate) {
+            foldGroundTruth(segmentId, candidate.text);
+            if (stillSelected(segmentId)) setApprovedTextDraft(candidate.text);
+            if (groundTruthTranscriptionId && beforeText !== candidate.text) {
+              onRecordEdit?.({
+                kind: "text",
+                transcriptionId: groundTruthTranscriptionId,
+                changes: [
+                  {
+                    lineId: segmentId,
+                    beforeText,
+                    afterText: candidate.text,
+                  },
+                ],
+              });
+            }
+          }
+          showPairing(pairing, input.setTextLines, input.setPairingProgress);
+          notePartContentChanged();
+          setPairingError(null);
+        } catch (err) {
+          setPairingError(errorMessage(err, "Failed to pair Text line."));
+        }
+      })(),
+    );
   }
 
   /**
@@ -133,24 +174,60 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
     if (!groundTruthTranscriptionId) {
       throw new Error("Ground truth transcription layer is not available.");
     }
-    const updated = await api.updateGroundTruthLineText(
-      projectId,
-      documentId,
-      groundTruthTranscriptionId,
-      lineId,
-      {
-        text,
-        ...(previousText === undefined ? {} : { previous_text: previousText }),
-        ...(seededFromTranscriptionId === undefined
-          ? {}
-          : { seeded_from_transcription_id: seededFromTranscriptionId }),
-        ...(textTags === undefined ? {} : { text_tags: textTags }),
-      },
+    const existingLine = linesRef.current.find((line) => line.id === lineId);
+    const beforeText =
+      previousText ?? (existingLine ? (approvedText(existingLine) ?? "") : "");
+    const beforeTags =
+      textTags !== undefined
+        ? existingLine
+          ? groundTruthSpans(existingLine)
+          : []
+        : undefined;
+    await track(
+      (async () => {
+        const updated = await api.updateGroundTruthLineText(
+          projectId,
+          documentId,
+          groundTruthTranscriptionId,
+          lineId,
+          {
+            text,
+            ...(previousText === undefined
+              ? {}
+              : { previous_text: previousText }),
+            ...(seededFromTranscriptionId === undefined
+              ? {}
+              : { seeded_from_transcription_id: seededFromTranscriptionId }),
+            ...(textTags === undefined ? {} : { text_tags: textTags }),
+          },
+        );
+        foldGroundTruth(lineId, updated.text, updated.text_tags);
+        const afterTags =
+          textTags !== undefined ? (updated.text_tags ?? []) : undefined;
+        const textChanged = beforeText !== updated.text;
+        const tagsChanged =
+          beforeTags !== undefined &&
+          afterTags !== undefined &&
+          !sameSpans(beforeTags, afterTags);
+        if (textChanged || tagsChanged) {
+          onRecordEdit?.({
+            kind: "text",
+            transcriptionId: groundTruthTranscriptionId,
+            changes: [
+              {
+                lineId,
+                beforeText,
+                afterText: updated.text,
+                ...(textTags !== undefined ? { beforeTags, afterTags } : {}),
+              },
+            ],
+          });
+        }
+        const pairing = await api.getPagePairing(projectId, documentId, partId);
+        showPairing(pairing, input.setTextLines, input.setPairingProgress);
+        notePartContentChanged();
+      })(),
     );
-    foldGroundTruth(lineId, updated.text, updated.text_tags);
-    const pairing = await api.getPagePairing(projectId, documentId, partId);
-    showPairing(pairing, input.setTextLines, input.setPairingProgress);
-    notePartContentChanged();
   }
 
   /**
@@ -235,32 +312,51 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
       );
       return false;
     }
-    try {
-      await copyModelReading(segment.id, modelLayerId);
-      const [reloadedLines, pairing] = await Promise.all([
-        api.listPartLines(projectId, documentId, partId),
-        api.getPagePairing(projectId, documentId, partId),
-      ]);
-      setLines(reloadedLines);
-      showPairing(pairing, input.setTextLines, input.setPairingProgress);
-      notePartContentChanged();
-      setPairingError(null);
-      if (groundTruthTranscriptionId) {
-        input.setSelectedTranscriptionLayerId(groundTruthTranscriptionId);
-        const reloaded = reloadedLines.find((line) => line.id === segment.id);
-        if (reloaded && stillSelected(segment.id)) {
-          setApprovedTextDraft(
-            initialDraftFor(reloaded, groundTruthTranscriptionId),
-          );
+    const beforeText = approvedText(segment) ?? "";
+    return track(
+      (async (): Promise<boolean> => {
+        try {
+          await copyModelReading(segment.id, modelLayerId);
+          const [reloadedLines, pairing] = await Promise.all([
+            api.listPartLines(projectId, documentId, partId),
+            api.getPagePairing(projectId, documentId, partId),
+          ]);
+          setLines(reloadedLines);
+          showPairing(pairing, input.setTextLines, input.setPairingProgress);
+          const reloaded = reloadedLines.find((line) => line.id === segment.id);
+          const afterText = reloaded ? (approvedText(reloaded) ?? "") : "";
+          const transcriptionId =
+            groundTruthTranscriptionId ??
+            reloaded?.line_transcriptions.find(
+              (tx) => tx.transcription_kind === "ground_truth",
+            )?.transcription_id ??
+            null;
+          if (transcriptionId && beforeText !== afterText) {
+            onRecordEdit?.({
+              kind: "text",
+              transcriptionId,
+              changes: [{ lineId: segment.id, beforeText, afterText }],
+            });
+          }
+          notePartContentChanged();
+          setPairingError(null);
+          if (groundTruthTranscriptionId) {
+            input.setSelectedTranscriptionLayerId(groundTruthTranscriptionId);
+            if (reloaded && stillSelected(segment.id)) {
+              setApprovedTextDraft(
+                initialDraftFor(reloaded, groundTruthTranscriptionId),
+              );
+            }
+          }
+          setTranscriptionSaveMessage(statusMessage("Saved to Ground truth"));
+          return true;
+        } catch (err) {
+          setTranscriptionSaveMessage(null);
+          setPairingError(errorMessage(err, "Failed to save to Ground truth."));
+          return false;
         }
-      }
-      setTranscriptionSaveMessage(statusMessage("Saved to Ground truth"));
-      return true;
-    } catch (err) {
-      setTranscriptionSaveMessage(null);
-      setPairingError(errorMessage(err, "Failed to save to Ground truth."));
-      return false;
-    }
+      })(),
+    );
   }
 
   /**
@@ -276,25 +372,54 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
       throw new Error("Page context is missing. Reload and try again.");
     }
     if (entries.length === 0) return;
-    const byLayer = new Map<string, string[]>();
-    for (const { lineId, modelLayerId } of entries) {
-      const ids = byLayer.get(modelLayerId);
-      if (ids) ids.push(lineId);
-      else byLayer.set(modelLayerId, [lineId]);
+    const beforeById = new Map<string, string>();
+    for (const { lineId } of entries) {
+      const existing = linesRef.current.find((line) => line.id === lineId);
+      beforeById.set(lineId, existing ? (approvedText(existing) ?? "") : "");
     }
-    for (const [modelLayerId, lineIds] of byLayer) {
-      await api.copyToGroundTruth(projectId, documentId, modelLayerId, {
-        line_ids: lineIds,
-      });
-    }
-    const [reloadedLines, pairing] = await Promise.all([
-      api.listPartLines(projectId, documentId, partId),
-      api.getPagePairing(projectId, documentId, partId),
-    ]);
-    setLines(reloadedLines);
-    showPairing(pairing, input.setTextLines, input.setPairingProgress);
-    notePartContentChanged();
-    setPairingError(null);
+    await track(
+      (async () => {
+        const byLayer = new Map<string, string[]>();
+        for (const { lineId, modelLayerId } of entries) {
+          const ids = byLayer.get(modelLayerId);
+          if (ids) ids.push(lineId);
+          else byLayer.set(modelLayerId, [lineId]);
+        }
+        for (const [modelLayerId, lineIds] of byLayer) {
+          await api.copyToGroundTruth(projectId, documentId, modelLayerId, {
+            line_ids: lineIds,
+          });
+        }
+        const [reloadedLines, pairing] = await Promise.all([
+          api.listPartLines(projectId, documentId, partId),
+          api.getPagePairing(projectId, documentId, partId),
+        ]);
+        setLines(reloadedLines);
+        showPairing(pairing, input.setTextLines, input.setPairingProgress);
+        const changes: TextChange[] = [];
+        let transcriptionId = groundTruthTranscriptionId;
+        for (const { lineId } of entries) {
+          const reloaded = reloadedLines.find((line) => line.id === lineId);
+          if (!reloaded) continue;
+          if (!transcriptionId) {
+            transcriptionId =
+              reloaded.line_transcriptions.find(
+                (tx) => tx.transcription_kind === "ground_truth",
+              )?.transcription_id ?? null;
+          }
+          const beforeText = beforeById.get(lineId) ?? "";
+          const afterText = approvedText(reloaded) ?? "";
+          if (beforeText !== afterText) {
+            changes.push({ lineId, beforeText, afterText });
+          }
+        }
+        if (transcriptionId && changes.length > 0) {
+          onRecordEdit?.({ kind: "text", transcriptionId, changes });
+        }
+        notePartContentChanged();
+        setPairingError(null);
+      })(),
+    );
   }
 
   return {
