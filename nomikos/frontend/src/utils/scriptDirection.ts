@@ -99,3 +99,28 @@ export function rowDirection(
   const script = dominantScript(text);
   return script === null ? "auto" : directionOfScript(script);
 }
+
+const MODEL_SCRIPT_PATTERNS: readonly [RegExp, Script][] = [
+  [/\b(?:syriac|estrangel[ao]|serto|madnhaya|peshitta)\b|syriac/i, "syriac"],
+  [/\bhebrew\b|hebrew/i, "hebrew"],
+  [/\b(?:arabic|naskh|kufic|maghribi)\b|arabic/i, "arabic"],
+  [/\bgreek\b|greek/i, "greek"],
+  [/\bcoptic\b|coptic/i, "coptic"],
+  [/\barmenian\b|armenian/i, "armenian"],
+  [/\blatin\b|latin/i, "latin"],
+];
+
+/**
+ * Infers a script from a model name or artifact ref when a page has no text
+ * yet (e.g. "syriac-ppocr-v1" -> "syriac"), so empty/new lines start with the
+ * right direction and cursor side before the first character is typed.
+ */
+export function scriptFromModelHint(
+  hint: string | null | undefined,
+): Script | null {
+  if (!hint) return null;
+  for (const [pattern, script] of MODEL_SCRIPT_PATTERNS) {
+    if (pattern.test(hint)) return script;
+  }
+  return null;
+}

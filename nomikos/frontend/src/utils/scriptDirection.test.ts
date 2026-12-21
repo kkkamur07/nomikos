@@ -4,6 +4,7 @@ import {
   directionOfScript,
   dominantScript,
   rowDirection,
+  scriptFromModelHint,
   scriptOfCodePoint,
   textDirection,
 } from "./scriptDirection";
@@ -55,5 +56,18 @@ describe("rowDirection", () => {
   it("follows the letters of a row that has some", () => {
     expect(rowDirection("ܫܠܡܐ 12", "ltr")).toBe("rtl");
     expect(rowDirection("folio 12", "rtl")).toBe("ltr");
+  });
+});
+
+describe("scriptFromModelHint", () => {
+  it("recognises Syriac and other scripts from model names and artifact refs", () => {
+    expect(scriptFromModelHint("syriac-ppocr-v1")).toBe("syriac");
+    expect(scriptFromModelHint("registry://estrangela-htr")).toBe("syriac");
+    expect(scriptFromModelHint("serto-west")).toBe("syriac");
+    expect(scriptFromModelHint("greek-calamari-v1")).toBe("greek");
+    expect(scriptFromModelHint("hebrew-ms-v2")).toBe("hebrew");
+    expect(scriptFromModelHint("arabic-naskh")).toBe("arabic");
+    expect(scriptFromModelHint("kraken-default")).toBeNull();
+    expect(scriptFromModelHint(null)).toBeNull();
   });
 });

@@ -323,6 +323,7 @@ export function usePairingState({
     runPageOcr: ocrRun.runPageOcr,
     promoteSelectedSegmentToGroundTruth:
       groundTruthText.promoteSelectedSegmentToGroundTruth,
+    approveLinesToGroundTruth: groundTruthText.approveLinesToGroundTruth,
     selectSegment,
     navigateSegment,
   };

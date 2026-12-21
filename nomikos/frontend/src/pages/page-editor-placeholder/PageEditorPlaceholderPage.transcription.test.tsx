@@ -1,8 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { toast } from "../../components/ui/toast";
 import {
   DOCUMENT,
   flushPageEditorEffects,
@@ -14,16 +13,14 @@ import {
 
 describe("PageEditorPlaceholderPage transcription", () => {
   beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
     resetPageEditorApiMocks();
-    // These tests exercise the segment strip, which only opens when the transcript column is off.
-    localStorage.setItem(
-      "nomikos_page_editor_settings",
-      JSON.stringify({ sideBySide: false }),
-    );
   });
 
   afterEach(async () => {
     await flushPageEditorEffects();
+    localStorage.clear();
   });
 
   it("pairs a selected Segment to imported text lines and updates Pairing progress", async () => {
@@ -77,7 +74,7 @@ describe("PageEditorPlaceholderPage transcription", () => {
     ).toBeTruthy();
   });
 
-  it("saves typed approved text for the selected Segment and refreshes Pairing progress", async () => {
+  it("saves typed approved text in the Transcript pane and refreshes Pairing progress", async () => {
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
     mockedApi.listPartLines.mockResolvedValue([line()]);
     mockedApi.getPagePairing
@@ -100,14 +97,10 @@ describe("PageEditorPlaceholderPage transcription", () => {
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
-    fireEvent.change(
-      screen.getByLabelText(/approved text for selected segment/i),
-      {
-        target: { value: "typed approved text" },
-      },
-    );
-    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    const row = await screen.findByLabelText("Segment 1 text");
+    fireEvent.focus(row);
+    fireEvent.change(row, { target: { value: "typed approved text" } });
+    fireEvent.keyDown(row, { key: "Enter" });
 
     await waitFor(() => {
       expect(mockedApi.updateGroundTruthLineText).toHaveBeenLastCalledWith(
@@ -115,23 +108,19 @@ describe("PageEditorPlaceholderPage transcription", () => {
         "doc-1",
         "ground-truth-1",
         "line-1",
-        { text: "typed approved text" },
+        { text: "typed approved text", previous_text: "" },
       );
     });
     expect(
       await screen.findByText("Pairing progress: 1/2 Lines paired"),
     ).toBeTruthy();
-    // The strip stays open and says the line is done.
-    expect(
-      await screen.findByRole("button", { name: /^approved$/i }),
-    ).toBeDisabled();
     expect(screen.getByRole("button", { name: /^Segment 1/ })).toHaveAttribute(
       "aria-current",
       "true",
     );
   });
 
-  it("saves Ground truth text for the selected Segment", async () => {
+  it("saves edited Ground truth text for a Segment in the Transcript pane", async () => {
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
     mockedApi.listPartLines.mockResolvedValue([
       line({
@@ -185,16 +174,10 @@ describe("PageEditorPlaceholderPage transcription", () => {
 
     renderPageEditor();
 
-    expect(await screen.findByText("ANNOTE PAGE WORKSPACE")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Segment 1/ }));
-
-    const textArea = screen.getByLabelText(
-      /ground truth text for selected segment/i,
-    );
+    const textArea = await screen.findByLabelText("Segment 1 text");
     expect(textArea).toHaveValue("old approved text");
     fireEvent.change(textArea, { target: { value: "corrected ground truth" } });
-    const toastSuccess = vi.spyOn(toast, "success");
-    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    fireEvent.blur(textArea);
 
     await waitFor(() => {
       expect(mockedApi.updateGroundTruthLineText).toHaveBeenLastCalledWith(
@@ -202,15 +185,15 @@ describe("PageEditorPlaceholderPage transcription", () => {
         "doc-1",
         "ground-truth-1",
         "line-1",
-        { text: "corrected ground truth" },
+        {
+          text: "corrected ground truth",
+          previous_text: "old approved text",
+        },
       );
-    });
-    await waitFor(() => {
-      expect(toastSuccess).toHaveBeenCalledWith("Ground truth text saved");
     });
   });
 
-  it("re-runs OCR on the selected segment from the pairing strip", async () => {
+  it("re-runs OCR on the selected segment from the Transcript pane header", async () => {
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
     mockedApi.listInferenceModels.mockResolvedValue([
       {
@@ -244,7 +227,7 @@ describe("PageEditorPlaceholderPage transcription", () => {
     const groundTruthOnLine = {
       id: "line-tx-gt-1",
       transcription_id: "ground-truth-1",
-      transcription_kind: "ground_truth",
+      transcription_kind: "ground_truth" as const,
       text: "hand-checked text",
       confidence: null,
       character_confidences: null,
@@ -252,7 +235,7 @@ describe("PageEditorPlaceholderPage transcription", () => {
     const oldModelOutput = {
       id: "line-tx-model-1",
       transcription_id: "model-1",
-      transcription_kind: "model",
+      transcription_kind: "model" as const,
       text: "old ocr",
       confidence: 0.8,
       character_confidences: null,
@@ -260,13 +243,11 @@ describe("PageEditorPlaceholderPage transcription", () => {
     const freshModelOutput = {
       id: "line-tx-model-2",
       transcription_id: "model-2",
-      transcription_kind: "model",
+      transcription_kind: "model" as const,
       text: "fresh ocr",
       confidence: 0.92,
       character_confidences: null,
     };
-    // Only the reload that follows the run can see the new layer, and the job
-    // has to have been polled for that layer to exist at all.
     mockedApi.listPartLines.mockImplementation(async () => [
       line({
         line_transcriptions:
@@ -322,21 +303,16 @@ describe("PageEditorPlaceholderPage transcription", () => {
       expect(mockedApi.getJob).toHaveBeenCalledWith("job-ocr-1");
     });
 
-    // The line has Ground truth, so the fresh output does not replace it and
-    // is not coloured into the box: the researcher's text stays as they left it.
+    // Ground truth stays intact when OCR finishes.
     await waitFor(() => {
       expect(mockedApi.listPartLines.mock.calls.length).toBeGreaterThan(1);
     });
-    expect(
-      screen.getByLabelText(/ground truth text for selected segment/i),
-    ).toHaveValue("hand-checked text");
-    expect(
-      screen.getByTestId("strip-edit-mirror").querySelector("[data-conf]"),
-    ).toBeNull();
-    expect(screen.queryByText(/model output/i)).toBeNull();
+    expect(screen.getByLabelText("Segment 1 text")).toHaveValue(
+      "hand-checked text",
+    );
   });
 
-  it("offers the model output as a suggestion to accept while Ground truth is open", async () => {
+  it("approves a model reading via the row Approve button", async () => {
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
     mockedApi.listTranscriptions.mockResolvedValue([
       {
@@ -373,13 +349,12 @@ describe("PageEditorPlaceholderPage transcription", () => {
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
-    // The segment has no Ground truth yet, so the box opens holding the model
-    // output, ready to approve as it stands or to correct.
-    expect(
-      screen.getByLabelText(/approved text for selected segment/i),
-    ).toHaveValue("model suggestion");
-    fireEvent.click(await screen.findByRole("button", { name: /^approve$/i }));
+    expect(await screen.findByLabelText("Segment 1 text")).toHaveValue(
+      "model suggestion",
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Approve segment 1" }),
+    );
 
     await waitFor(() => {
       expect(mockedApi.copyToGroundTruth).toHaveBeenCalledWith(
@@ -410,14 +385,9 @@ describe("PageEditorPlaceholderPage transcription", () => {
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
-    fireEvent.change(
-      screen.getByLabelText(/approved text for selected segment/i),
-      { target: { value: "my own reading" } },
-    );
-    // One checked write stores the correction and names the model layer it
-    // came from; the uncorrected model output is never copied in.
-    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    const row = await screen.findByLabelText("Segment 1 text");
+    fireEvent.change(row, { target: { value: "my own reading" } });
+    fireEvent.blur(row);
 
     await waitFor(() => {
       expect(mockedApi.updateGroundTruthLineText).toHaveBeenLastCalledWith(
@@ -436,7 +406,7 @@ describe("PageEditorPlaceholderPage transcription", () => {
     expect(mockedApi.copyToGroundTruth).not.toHaveBeenCalled();
   });
 
-  it("approves with Ctrl+Enter and moves on to the next Segment", async () => {
+  it("approves with Ctrl+Enter and moves focus to the next row", async () => {
     const modelRow = (lineId: string, text: string) => ({
       id: `tx-${lineId}`,
       transcription_id: "model-1",
@@ -457,10 +427,10 @@ describe("PageEditorPlaceholderPage transcription", () => {
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
-    const box = screen.getByLabelText(/approved text for selected segment/i);
-    expect(box).toHaveValue("first reading");
-    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+    const first = await screen.findByLabelText("Segment 1 text");
+    expect(first).toHaveValue("first reading");
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter", ctrlKey: true });
 
     await waitFor(() => {
       expect(mockedApi.copyToGroundTruth).toHaveBeenCalledWith(
@@ -471,14 +441,14 @@ describe("PageEditorPlaceholderPage transcription", () => {
       );
     });
     await waitFor(() => {
-      expect(
-        screen.getByLabelText(/approved text for selected segment/i),
-      ).toHaveValue("second reading");
+      expect(document.activeElement).toBe(
+        screen.getByLabelText("Segment 2 text"),
+      );
     });
     expect(mockedApi.updateGroundTruthLineText).not.toHaveBeenCalled();
   });
 
-  it("stays on the Segment picked while a Ctrl+Enter save was in flight", async () => {
+  it("approves all unapproved model readings with Approve all", async () => {
     const modelRow = (lineId: string, text: string) => ({
       id: `tx-${lineId}`,
       transcription_id: "model-1",
@@ -495,65 +465,65 @@ describe("PageEditorPlaceholderPage transcription", () => {
         order: 1,
         line_transcriptions: [modelRow("line-2", "second reading")],
       }),
-      line({
-        id: "line-3",
-        order: 2,
-        line_transcriptions: [modelRow("line-3", "third reading")],
-      }),
     ]);
-    let resolveSave: (value: { line_ids: string[] }) => void = () => {};
-    mockedApi.copyToGroundTruth.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveSave = resolve as typeof resolveSave;
-        }) as never,
-    );
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
-    fireEvent.keyDown(
-      screen.getByLabelText(/approved text for selected segment/i),
-      { key: "Enter", ctrlKey: true },
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Approve all 2 model readings",
+      }),
     );
+
     await waitFor(() => {
-      expect(mockedApi.copyToGroundTruth).toHaveBeenCalledTimes(1);
+      expect(mockedApi.copyToGroundTruth).toHaveBeenCalledWith(
+        "project-1",
+        "doc-1",
+        "model-1",
+        { line_ids: ["line-1", "line-2"] },
+      );
     });
-
-    fireEvent.click(screen.getByRole("button", { name: /^Segment 3/ }));
-    const box = screen.getByLabelText(/approved text for selected segment/i);
-    expect(box).toHaveValue("third reading");
-    fireEvent.change(box, { target: { value: "third, fixed" } });
-
-    resolveSave({ line_ids: ["line-1"] });
-    await flushPageEditorEffects();
-
-    expect(screen.getByRole("button", { name: /^Segment 3/ })).toHaveAttribute(
-      "aria-current",
-      "true",
-    );
-    expect(
-      screen.getByLabelText(/approved text for selected segment/i),
-    ).toHaveValue("third, fixed");
   });
 
-  it("leaves plain Enter to the text box", async () => {
+  it("enforces RTL on empty rows when a Syriac HTR model is active", async () => {
+    const syriacModel = {
+      id: "model-syriac",
+      name: "syriac-ppocr-v1",
+      provider: "ppocr" as const,
+      task: "transcribe" as const,
+      artifact_ref: "registry://syriac-ppocr-v1",
+      default_params: {},
+      created_at: "2026-06-16T10:00:00Z",
+    };
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
+    mockedApi.listInferenceModels.mockResolvedValue([syriacModel]);
+    mockedApi.resolvePartModelBinding.mockResolvedValue({
+      binding: {
+        id: "binding-syriac",
+        task: "transcribe",
+        model_id: "model-syriac",
+        overrides: {},
+      },
+      model: syriacModel,
+      effective_params: {},
+    });
     mockedApi.listPartLines.mockResolvedValue([line()]);
 
     renderPageEditor();
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Segment 1/ }));
-    fireEvent.keyDown(
-      screen.getByLabelText(/approved text for selected segment/i),
-      { key: "Enter" },
-    );
-
-    expect(mockedApi.copyToGroundTruth).not.toHaveBeenCalled();
-    expect(mockedApi.updateGroundTruthLineText).not.toHaveBeenCalled();
+    const row = (await screen.findByLabelText(
+      "Segment 1 text",
+    )) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(row.getAttribute("dir")).toBe("rtl");
+    });
+    expect(row.getAttribute("data-script")).toBe("syriac");
+    expect(row.style.direction).toBe("rtl");
+    expect(row.style.unicodeBidi).toBe("embed");
+    expect(row.style.textAlign).toBe("right");
   });
 
-  it("surfaces Ground truth save API errors and keeps the typed text visible", async () => {
+  it("surfaces Ground truth save API errors in the row and keeps the typed text visible", async () => {
     mockedApi.getDocument.mockResolvedValue(DOCUMENT);
     mockedApi.listPartLines.mockResolvedValue([
       line({
@@ -575,21 +545,15 @@ describe("PageEditorPlaceholderPage transcription", () => {
 
     renderPageEditor();
 
-    expect(await screen.findByText("ANNOTE PAGE WORKSPACE")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^Segment 1/ }));
-    const textArea = screen.getByLabelText(
-      /ground truth text for selected segment/i,
-    );
+    const textArea = await screen.findByLabelText("Segment 1 text");
     fireEvent.change(textArea, { target: { value: "typed but rejected" } });
-    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    fireEvent.blur(textArea);
 
     expect(
-      await screen.findByText(
-        "Only Ground truth transcriptions can be edited.",
-      ),
+      await screen.findByText(/Only Ground truth transcriptions can be edited/),
     ).toBeTruthy();
-    expect(
-      screen.getByLabelText(/ground truth text for selected segment/i),
-    ).toHaveValue("typed but rejected");
+    expect(screen.getByLabelText("Segment 1 text")).toHaveValue(
+      "typed but rejected",
+    );
   });
 });

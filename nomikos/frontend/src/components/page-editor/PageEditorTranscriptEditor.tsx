@@ -8,9 +8,13 @@ import {
 } from "react";
 import type { CSSProperties, JSX } from "react";
 
-import type { LineResponse } from "../../api/client";
+import type {
+  LineResponse,
+  TranscriptionLayerResponse,
+} from "../../api/client";
 import { ApiError } from "../../api/errors";
 import {
+  directionOfScript,
   dominantScript,
   rowDirection,
   textDirection,
@@ -123,6 +127,34 @@ export type PageEditorTranscriptEditorProps = {
     lineId: string,
     sides?: JoinSides,
   ) => Promise<string | null>;
+  /** Transcription layers on the document, for the header layer selector. */
+  transcriptionLayers?: TranscriptionLayerResponse[];
+  /** Currently selected transcription layer id. */
+  selectedTranscriptionLayerId?: string | null;
+  /** Switches the active transcription layer from the header selector. */
+  onSelectTranscriptionLayer?: (layerId: string) => void;
+  /** Triggers single-line OCR on the currently selected segment. */
+  onRunSegmentOcr?: () => void;
+  /** True while an OCR job is running. */
+  ocrRunning?: boolean;
+  /** Active OCR scope ("segment" | "page" | null). */
+  ocrScope?: "segment" | "page" | null;
+  /** Display name of the chosen HTR model, or null when none is chosen. */
+  selectedTranscribeModelName?: string | null;
+  /** True when an HTR model is selected and ready for single-line OCR. */
+  hasTranscribeModel?: boolean;
+  /** Approves one untouched model reading into Ground truth. */
+  onApproveLine?: (lineId: string, modelLayerId: string) => Promise<void>;
+  /** Approves multiple untouched model readings into Ground truth at once. */
+  onApproveAll?: (
+    entries: readonly { lineId: string; modelLayerId: string }[],
+  ) => Promise<void>;
+  /**
+   * Fallback script when the page has no text yet (e.g. inferred from an
+   * active Syriac HTR model), so empty/new lines start with the right
+   * direction and cursor side.
+   */
+  defaultScript?: Script | null;
 };
 
 /** What a join needs from a row: its save, and what it shows after it. */
@@ -348,6 +380,27 @@ const STATUS_MARKS: Record<RowStatus, string> = {
   unsaved: "!",
 };
 
+function inputDirectionStyle(direction: RowDirection): CSSProperties {
+  if (direction === "rtl") {
+    return {
+      direction: "rtl",
+      unicodeBidi: "embed",
+      textAlign: "right",
+    };
+  }
+  if (direction === "ltr") {
+    return {
+      direction: "ltr",
+      unicodeBidi: "embed",
+      textAlign: "left",
+    };
+  }
+  return {
+    unicodeBidi: "plaintext",
+    textAlign: "start",
+  };
+}
+
 type TranscriptRowProps = {
   line: LineResponse;
   number: number;
@@ -373,6 +426,8 @@ type TranscriptRowProps = {
     previousText: string,
     textTags?: TextSpan[],
   ) => Promise<void>;
+  onApproveLine?: (lineId: string, modelLayerId: string) => Promise<void>;
+  onRowApproved?: (lineId: string) => void;
   onReloadRow: (
     lineId: string,
   ) => Promise<{ seed: string; base: string; spans: TextSpan[] } | null>;
@@ -415,6 +470,8 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     onHoverSegment,
     onFocusSegment,
     onCommitText,
+    onApproveLine,
+    onRowApproved,
     onReloadRow,
     onReturnToCanvas,
     onSplitAtCaret,
@@ -624,6 +681,51 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
 
   const seedLayerIdRef = useRef(seedLayerId);
   seedLayerIdRef.current = seedLayerId;
+
+  const canApprove =
+    effectiveSource === "model" && !edited && draft.trim() !== "";
+
+  /**
+   * Approves an untouched model reading as Ground truth without requiring a
+   * dummy edit. Uses ``onApproveLine`` (copy-to-ground-truth) when wired, or
+   * falls back to ``onCommitText``.
+   */
+  const approveRow = useCallback(async (): Promise<boolean> => {
+    if (splittingRef.current || busyRef.current) return false;
+    if (inFlightRef.current !== null) return inFlightRef.current;
+    const trimmed = draftRef.current.trim();
+    if (trimmed === "") return false;
+    const run = (async (): Promise<boolean> => {
+      setSaving(true);
+      setError(null);
+      try {
+        if (onApproveLine && seedLayerIdRef.current !== null) {
+          await onApproveLine(line.id, seedLayerIdRef.current);
+        } else {
+          await onCommitText(line.id, trimmed, baseRef.current);
+        }
+      } catch (unknownError) {
+        setError(rowError(unknownError));
+        return false;
+      } finally {
+        setSaving(false);
+        inFlightRef.current = null;
+      }
+      baseRef.current = trimmed;
+      committedRef.current = trimmed;
+      setCommitted(trimmed);
+      draftRef.current = trimmed;
+      setDraft(trimmed);
+      markLineTextBaseline(textareaRef.current, trimmed);
+      setEdited(false);
+      clearStoredDraft(line.id);
+      onRowApproved?.(line.id);
+      return true;
+    })();
+    inFlightRef.current = run;
+    return run;
+  }, [line.id, onApproveLine, onCommitText, onRowApproved]);
+
   useEffect(() => {
     registerJoinHandle(line.id, {
       commit: commitNow,
@@ -685,10 +787,19 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
     clearStoredDraft(line.id);
   }
 
-  // Script follows the row's own text as it is typed; an empty row takes the
-  // page's, so the caret starts on the side the script reads from.
-  const direction = focusDirection ?? rowDirection(draft, pageDirection);
-  const script = dominantScript(draft) ?? pageScript;
+  // RTL script letters in the row enforce RTL immediately (even while focused,
+  // so typing Syriac into an empty or LTR-focused row flips to RTL right
+  // away). Otherwise hold the focus direction until blur so typing digits,
+  // punctuation or brief Latin glosses on an RTL page does not jump mid-edit;
+  // empty rows take the page's direction (or the active model's script) so the
+  // caret starts on the right side for Syriac/RTL.
+  const textScript = dominantScript(draft);
+  const direction: RowDirection =
+    textScript !== null && directionOfScript(textScript) === "rtl"
+      ? "rtl"
+      : (focusDirection ?? rowDirection(draft, pageDirection));
+  const script = textScript ?? pageScript;
+  const directionStyle = inputDirectionStyle(direction);
   const status =
     error !== null
       ? "unsaved"
@@ -731,14 +842,7 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
           spellCheck={false}
           dir={direction}
           data-script={script ?? undefined}
-          style={{
-            textAlign:
-              direction === "rtl"
-                ? "right"
-                : direction === "ltr"
-                  ? "left"
-                  : "start",
-          }}
+          style={directionStyle}
           aria-label={`Segment ${number} text`}
           aria-keyshortcuts={
             onSplitAtCaret ? SPLIT_ARIA_KEYSHORTCUTS : undefined
@@ -819,10 +923,17 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
               (event.ctrlKey || event.metaKey)
             ) {
               event.preventDefault();
-              void commitNow();
+              if (canApprove) {
+                void approveRow().then((ok) => {
+                  if (ok && nextId !== null) onFocusId(nextId);
+                });
+              } else {
+                void commitNow();
+              }
             } else if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
-              void commitNow().then((ok) => {
+              const action = canApprove ? approveRow() : commitNow();
+              void action.then((ok) => {
                 if (ok && nextId !== null) onFocusId(nextId);
               });
             } else if (event.key === "Escape") {
@@ -860,26 +971,35 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
             aria-hidden="true"
             dir={direction}
             data-script={script ?? undefined}
-            style={{
-              textAlign:
-                direction === "rtl"
-                  ? "right"
-                  : direction === "ltr"
-                    ? "left"
-                    : "start",
-            }}
+            style={directionStyle}
           >
             <TagUnderlines text={draft} spans={spans} />{" "}
           </div>
         ) : null}
       </div>
-      <span
-        className="pe-transcript-status"
-        aria-label={status === null ? undefined : STATUS_LABELS[status]}
-        title={status === null ? undefined : STATUS_LABELS[status]}
-      >
-        {status === null ? "" : STATUS_MARKS[status]}
-      </span>
+      <div className="pe-transcript-row-actions">
+        {canApprove && !saving ? (
+          <button
+            type="button"
+            className="pe-transcript-approve"
+            aria-label={`Approve segment ${number}`}
+            title="Approve model reading (Enter)"
+            disabled={busy}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void approveRow()}
+          >
+            Approve
+          </button>
+        ) : (
+          <span
+            className="pe-transcript-status"
+            aria-label={status === null ? undefined : STATUS_LABELS[status]}
+            title={status === null ? undefined : STATUS_LABELS[status]}
+          >
+            {status === null ? "" : STATUS_MARKS[status]}
+          </span>
+        )}
+      </div>
       {tagging && selected ? (
         <TextTagBar
           spans={spans}
@@ -936,6 +1056,17 @@ export function PageEditorTranscriptEditor(
     onSplitLine,
     draftResets,
     onJoinWithPrevious,
+    transcriptionLayers,
+    selectedTranscriptionLayerId = null,
+    onSelectTranscriptionLayer,
+    onRunSegmentOcr,
+    ocrRunning = false,
+    ocrScope = null,
+    selectedTranscribeModelName = null,
+    hasTranscribeModel = false,
+    onApproveLine,
+    onApproveAll,
+    defaultScript = null,
   } = props;
 
   // Rows follow the stored Segment order, the same sequence the canvas numbers.
@@ -953,13 +1084,120 @@ export function PageEditorTranscriptEditor(
     [lines, preferredLayerId],
   );
   const pageScript = useMemo(
-    () => dominantScript([...seeds.values()].map((seed) => seed.text)),
-    [seeds],
+    () =>
+      dominantScript([...seeds.values()].map((seed) => seed.text)) ??
+      defaultScript ??
+      null,
+    [seeds, defaultScript],
   );
   const pageDirection = useMemo(
-    () => textDirection([...seeds.values()].map((seed) => seed.text)),
-    [seeds],
+    () =>
+      textDirection(
+        [...seeds.values()].map((seed) => seed.text),
+        defaultScript ? directionOfScript(defaultScript) : "ltr",
+      ),
+    [seeds, defaultScript],
   );
+
+  // Track rows approved locally so "Approve all" stays in sync even before a
+  // parent reload replaces `lines`.
+  const [locallyApprovedIds, setLocallyApprovedIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  useEffect(() => {
+    setLocallyApprovedIds(new Set());
+  }, [lines, preferredLayerId]);
+
+  const markRowApproved = useCallback((lineId: string) => {
+    setLocallyApprovedIds((current) => {
+      if (current.has(lineId)) return current;
+      const next = new Set(current);
+      next.add(lineId);
+      return next;
+    });
+  }, []);
+
+  const unapprovedModelEntries = useMemo(() => {
+    const entries: {
+      lineId: string;
+      modelLayerId: string | null;
+      text: string;
+      baseText: string;
+    }[] = [];
+    for (const line of ordered) {
+      if (locallyApprovedIds.has(line.id)) continue;
+      const seed = seeds.get(line.id);
+      if (!seed || seed.source !== "model" || seed.text.trim() === "") continue;
+      const modelTx = modelTranscriptionForLine(line, preferredLayerId);
+      entries.push({
+        lineId: line.id,
+        modelLayerId: modelTx?.transcription_id ?? null,
+        text: seed.text,
+        baseText: approvedText(line) ?? "",
+      });
+    }
+    return entries;
+  }, [ordered, locallyApprovedIds, seeds, preferredLayerId]);
+
+  const [approvingAll, setApprovingAll] = useState(false);
+  const [approveAllError, setApproveAllError] = useState<string | null>(null);
+
+  const handleApproveAll = useCallback(async () => {
+    if (approvingAll || unapprovedModelEntries.length === 0) return;
+    setApprovingAll(true);
+    setApproveAllError(null);
+    try {
+      const layerEntries = unapprovedModelEntries.filter(
+        (entry): entry is typeof entry & { modelLayerId: string } =>
+          entry.modelLayerId !== null,
+      );
+      if (
+        onApproveAll &&
+        layerEntries.length === unapprovedModelEntries.length
+      ) {
+        await onApproveAll(
+          layerEntries.map(({ lineId, modelLayerId }) => ({
+            lineId,
+            modelLayerId,
+          })),
+        );
+      } else if (
+        onApproveLine &&
+        layerEntries.length === unapprovedModelEntries.length
+      ) {
+        for (const { lineId, modelLayerId } of layerEntries) {
+          await onApproveLine(lineId, modelLayerId);
+        }
+      } else {
+        for (const entry of unapprovedModelEntries) {
+          await onCommitText(entry.lineId, entry.text.trim(), entry.baseText);
+        }
+      }
+      setLocallyApprovedIds((current) => {
+        const next = new Set(current);
+        for (const entry of unapprovedModelEntries) next.add(entry.lineId);
+        return next;
+      });
+    } catch (unknownError) {
+      setApproveAllError(rowError(unknownError).message);
+    } finally {
+      setApprovingAll(false);
+    }
+  }, [
+    approvingAll,
+    unapprovedModelEntries,
+    onApproveAll,
+    onApproveLine,
+    onCommitText,
+  ]);
+
+  const selectedSegmentNumber =
+    selectedSegmentId !== null
+      ? (numbers.get(selectedSegmentId) ?? null)
+      : null;
+  const segmentOcrRunning = ocrRunning && ocrScope === "segment";
+  const segmentOcrDisabled =
+    !selectedSegmentId || !hasTranscribeModel || ocrRunning;
   const baseFontSize = BASE_FONT_SIZE * fontScale;
   const maskFontSizes = useMemo(
     () =>
@@ -1141,31 +1379,83 @@ export function PageEditorTranscriptEditor(
         minHeight: 0,
       }}
     >
-      <div
-        className="pe-transcript-header"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "4px 8px 4px 16px",
-          borderBottom: "1px solid var(--border, #ebe8e3)",
-          fontSize: "0.75rem",
-          fontWeight: 600,
-          letterSpacing: "0.02em",
-          color: "var(--text-3, #6b6b6b)",
-        }}
-      >
-        <span>Transcript</span>
-        <button
-          type="button"
-          className="pe-icon-btn"
-          title="Hide transcript pane"
-          aria-label="Hide transcript pane"
-          onClick={onClose}
-        >
-          <CloseIcon />
-        </button>
+      <div className="pe-transcript-header">
+        <span className="pe-transcript-title">Transcript</span>
+        <div className="pe-transcript-header-controls">
+          {transcriptionLayers &&
+          transcriptionLayers.length > 0 &&
+          onSelectTranscriptionLayer ? (
+            <select
+              className="pe-transcript-layer-select"
+              aria-label="Transcription layer"
+              title="Transcription layer"
+              value={selectedTranscriptionLayerId ?? ""}
+              disabled={ocrRunning}
+              onChange={(event) =>
+                onSelectTranscriptionLayer(event.target.value)
+              }
+            >
+              {transcriptionLayers.map((layer) => (
+                <option key={layer.id} value={layer.id}>
+                  {layer.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {unapprovedModelEntries.length > 0 ? (
+            <button
+              type="button"
+              className="pe-transcript-header-btn pe-transcript-approve-all"
+              disabled={approvingAll}
+              aria-label={`Approve all ${unapprovedModelEntries.length} model readings`}
+              title="Approve all unapproved model readings as Ground truth"
+              onClick={() => void handleApproveAll()}
+            >
+              {approvingAll
+                ? "Approving…"
+                : `Approve all (${unapprovedModelEntries.length})`}
+            </button>
+          ) : null}
+          {onRunSegmentOcr ? (
+            <button
+              type="button"
+              className="pe-transcript-header-btn"
+              disabled={segmentOcrDisabled}
+              aria-label={
+                selectedSegmentNumber
+                  ? `Re-run OCR on segment ${selectedSegmentNumber}`
+                  : "Re-run OCR on selected segment"
+              }
+              title={
+                !hasTranscribeModel
+                  ? "Select an HTR model first"
+                  : !selectedSegmentId
+                    ? "Select a segment first"
+                    : selectedTranscribeModelName
+                      ? `Run ${selectedTranscribeModelName} on segment ${selectedSegmentNumber ?? ""}`.trim()
+                      : "Run OCR on selected segment"
+              }
+              onClick={onRunSegmentOcr}
+            >
+              {segmentOcrRunning ? "Running OCR…" : "Run OCR"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="pe-icon-btn"
+            title="Hide transcript pane"
+            aria-label="Hide transcript pane"
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </div>
       </div>
+      {approveAllError !== null ? (
+        <p className="pe-transcript-header-error" role="alert">
+          {approveAllError}
+        </p>
+      ) : null}
       <div
         ref={scrollerRef}
         className="pe-transcript"
@@ -1225,6 +1515,8 @@ export function PageEditorTranscriptEditor(
               onHoverSegment={onHoverSegment}
               onFocusSegment={onFocusSegment}
               onCommitText={onCommitText}
+              onApproveLine={onApproveLine}
+              onRowApproved={markRowApproved}
               onReloadRow={reloadRow}
               onReturnToCanvas={onReturnToCanvas}
               onSplitAtCaret={splitAtCaret}

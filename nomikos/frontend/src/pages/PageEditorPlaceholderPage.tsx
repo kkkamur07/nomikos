@@ -29,7 +29,6 @@ import {
   useShortcutSheet,
 } from "../components/page-editor/PageEditorShortcutSheet";
 import { PageEditorPageRailSlot } from "../components/page-editor/PageEditorPageRailSlot";
-import { PageEditorTranscriptionStrip } from "../components/page-editor/PageEditorTranscriptionStrip";
 import { PageEditorShell } from "../components/page-editor/PageEditorShell";
 import {
   loadPageEditorSettings,
@@ -73,8 +72,13 @@ import {
   withoutDeletedTags,
 } from "../components/page-editor/hooks/useTags";
 import { TagsContext } from "../components/page-editor/tagsContext";
-import { segmentIdsWithGroundTruth } from "../components/page-editor/hooks/utils";
+import {
+  approvedText,
+  modelTranscriptionForLine,
+  segmentIdsWithGroundTruth,
+} from "../components/page-editor/hooks/utils";
 import { scriptFontAttributes } from "../components/document/scriptFonts";
+import { scriptFromModelHint } from "../utils/scriptDirection";
 
 function documentHrefFor(
   projectId: string | undefined,
@@ -123,7 +127,6 @@ export function PageEditorPlaceholderPage() {
   const [transcriptionPdfOpen, setTranscriptionPdfOpen] = useState(false);
   const [transcriptionPdfRefreshKey, setTranscriptionPdfRefreshKey] =
     useState(0);
-  const [stripDismissed, setStripDismissed] = useState(false);
   // The canvas zoom as of its last transform, so an arrow nudge moves the
   // same distance on screen at any zoom. A ref: nothing renders from it.
   const zoomLevelRef = useRef(1);
@@ -158,7 +161,6 @@ export function PageEditorPlaceholderPage() {
 
   const editorData = usePageEditorData(projectId, documentId, partId, () => {
     draw.resetDrawing();
-    setStripDismissed(false);
     clearVerticesRef.current();
     setHoveredSegmentId(null);
     setFocusRequest(null);
@@ -351,7 +353,6 @@ export function PageEditorPlaceholderPage() {
     layoutLines: layout.lines,
     pairing,
     mutations: layoutMutations,
-    setStripDismissed,
     setSelectedRegionId,
     resetTools,
     setLineError,
@@ -360,8 +361,6 @@ export function PageEditorPlaceholderPage() {
   const pointLevel = selection.level === "points";
 
   const pairedIds = useMemo(() => segmentIdsWithGroundTruth(lines), [lines]);
-  const stripVisible =
-    Boolean(selectedSegment) && !stripDismissed && !canvasSettings.sideBySide;
   const runState = usePageEditorRunState({ segmenting, ocrRunning, ocrScope });
 
   function pickDrawMode(nextMode: DrawTool) {
@@ -595,6 +594,26 @@ export function PageEditorPlaceholderPage() {
       ? pairing.selectedTranscriptionLayer.id
       : null;
 
+  const selectedTranscribeModel = useMemo(
+    () =>
+      selectedTranscribeModelId
+        ? (transcribeModels.find(
+            (model) => model.id === selectedTranscribeModelId,
+          ) ?? null)
+        : null,
+    [transcribeModels, selectedTranscribeModelId],
+  );
+
+  const activeModelScript = useMemo(
+    () =>
+      selectedTranscribeModel
+        ? scriptFromModelHint(
+            `${selectedTranscribeModel.name} ${selectedTranscribeModel.artifact_ref ?? ""}`,
+          )
+        : null,
+    [selectedTranscribeModel],
+  );
+
   async function handleRectangleDrawn(end: LayoutPoint) {
     if (draw.drawMode === "region") {
       if (!draw.draftStart) return;
@@ -816,20 +835,51 @@ export function PageEditorPlaceholderPage() {
                       selectedSegmentId={selectedSegmentId}
                       hoveredSegmentId={hoveredSegmentId}
                       preferredLayerId={preferredModelLayerId}
+                      transcriptionLayers={transcriptionLayers}
+                      selectedTranscriptionLayerId={
+                        selectedTranscriptionLayerId
+                      }
+                      onSelectTranscriptionLayer={(layerId) =>
+                        pairing.selectTranscriptionLayer({
+                          target: { value: layerId },
+                        } as React.ChangeEvent<HTMLSelectElement>)
+                      }
+                      onRunSegmentOcr={pairing.runSegmentOcr}
+                      ocrRunning={ocrRunning}
+                      ocrScope={ocrScope}
+                      selectedTranscribeModelName={
+                        selectedTranscribeModel?.name ?? null
+                      }
+                      hasTranscribeModel={Boolean(selectedTranscribeModelId)}
+                      onApproveLine={(lineId, modelLayerId) =>
+                        pairing.approveLinesToGroundTruth([
+                          { lineId, modelLayerId },
+                        ])
+                      }
+                      onApproveAll={pairing.approveLinesToGroundTruth}
+                      defaultScript={activeModelScript}
                       onSelectSegment={selection.selectSegment}
                       onHoverSegment={setHoveredSegmentId}
                       onFocusSegment={(id) =>
                         setFocusRequest({ segmentId: id, nonce: Date.now() })
                       }
-                      onCommitText={(lineId, text, previousText, textTags) =>
-                        pairing.commitLineText(
+                      onCommitText={(lineId, text, previousText, textTags) => {
+                        const target = lines.find((item) => item.id === lineId);
+                        const seededFrom =
+                          target && !approvedText(target)?.trim()
+                            ? modelTranscriptionForLine(
+                                target,
+                                preferredModelLayerId,
+                              )?.transcription_id
+                            : undefined;
+                        return pairing.commitLineText(
                           lineId,
                           text,
                           previousText,
-                          undefined,
+                          seededFrom,
                           withoutDeletedTags(textTags, projectTags.deleted),
-                        )
-                      }
+                        );
+                      }}
                       onReloadLine={pairing.reloadLineText}
                       onReturnToCanvas={() =>
                         window.document
@@ -877,39 +927,6 @@ export function PageEditorPlaceholderPage() {
               onReset={() => void layoutMutations.resetSelectedLine()}
             />
           )}
-
-          <PageEditorTranscriptionStrip
-            visible={stripVisible}
-            transcriptionLayers={transcriptionLayers}
-            selectedTranscriptionLayerId={selectedTranscriptionLayerId}
-            onSelectTranscriptionLayer={pairing.selectTranscriptionLayer}
-            selectedSegmentNumber={selectedSegmentNumber}
-            selectedSegment={selectedSegment}
-            selectedTranscriptionLayer={pairing.selectedTranscriptionLayer}
-            approvedTextDraft={pairing.approvedTextDraft}
-            onApprovedTextDraftChange={pairing.setApprovedTextDraft}
-            onSaveText={(textTags) =>
-              pairing.saveSelectedSegmentText(
-                withoutDeletedTags(textTags, projectTags.deleted),
-              )
-            }
-            onApproveModelReading={pairing.promoteSelectedSegmentToGroundTruth}
-            onRunSegmentOcr={pairing.runSegmentOcr}
-            onNavigateSegment={pairing.navigateSegment}
-            onSplitAtCaret={(lineId, offset, text) =>
-              void segmentEdits.splitAtCaret(lineId, offset, text)
-            }
-            onJoinWithPrevious={segmentEdits.joinWithPrevious}
-            onDismiss={() => setStripDismissed(true)}
-            lines={lines}
-            selectedSegmentId={selectedSegmentId}
-            transcribeModels={transcribeModels}
-            selectedTranscribeModelId={selectedTranscribeModelId}
-            onSelectedTranscribeModelIdChange={setSelectedTranscribeModelId}
-            ocrRunning={ocrRunning}
-            ocrScope={ocrScope}
-            backgroundJobsActive={runState.backgroundJobsActive}
-          />
         </div>
       )}
     </PageEditorShell>

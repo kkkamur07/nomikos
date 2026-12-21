@@ -339,7 +339,7 @@ describe("PageEditorPlaceholderPage side by side", () => {
     expect(screen.queryByRole("heading", { name: /segment 1/i })).toBeNull();
   });
 
-  it("still opens the segment strip when a canvas segment is clicked and the setting is off", async () => {
+  it("does not render the removed bottom transcription strip even when the transcript pane is closed", async () => {
     seedSideBySide(false);
     seedEditor();
     renderPageEditor();
@@ -347,30 +347,17 @@ describe("PageEditorPlaceholderPage side by side", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Segment 1/ }));
 
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^Segment 1/ }),
+      ).toHaveAttribute("aria-current", "true");
+    });
     expect(
-      await screen.findByLabelText(/ground truth text for selected segment/i),
-    ).toBeTruthy();
-  });
-
-  it("lifts the jobs panel by the strip height only while the strip is open", async () => {
-    // .pe-job-panel sits at bottom: 16px + --nk-bottom-inset, so the strip's
-    // Save button is never under it.
-    const inset = () =>
-      document.documentElement.style.getPropertyValue("--nk-bottom-inset");
-    seedSideBySide(false);
-    seedEditor();
-    renderPageEditor();
-    await screen.findByLabelText("Page geometry canvas");
-    expect(inset()).toBe("0px");
-
-    fireEvent.click(screen.getByRole("button", { name: /^Segment 1/ }));
-    await screen.findByLabelText(/ground truth text for selected segment/i);
-    expect(inset()).toBe("240px");
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Hide transcription panel" }),
-    );
-    await waitFor(() => expect(inset()).toBe("0px"));
+      screen.queryByLabelText(/ground truth text for selected segment/i),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Hide transcription panel" }),
+    ).toBeNull();
   });
 
   it("renders no split pane when the setting is off", async () => {

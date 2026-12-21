@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LineResponse } from "../../api/client";
 import {
@@ -69,6 +69,10 @@ function rowOf(element: HTMLElement): HTMLElement {
 }
 
 describe("PageEditorTranscriptEditor", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
   it("renders rows in stored segment order with the canvas numbers", () => {
     const lines = [
       makeLine("line-c", 3, 90, [{ kind: "ground_truth", text: "third" }]),
@@ -454,5 +458,225 @@ describe("PageEditorTranscriptEditor", () => {
 
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(scroller.scrollTop).toBe(260);
+  });
+
+  it("shows an Approve button on unapproved model rows and approves without typing", async () => {
+    const onApproveLine = vi.fn(() => Promise.resolve());
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "model", text: "model words" }]),
+      makeLine("line-b", 1, 50, [{ kind: "ground_truth", text: "true words" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor {...editorProps({ lines, onApproveLine })} />,
+    );
+
+    const approveBtn = screen.getByRole("button", {
+      name: "Approve segment 1",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Approve segment 2" }),
+    ).toBeNull();
+
+    fireEvent.click(approveBtn);
+
+    await waitFor(() =>
+      expect(onApproveLine).toHaveBeenCalledWith("line-a", "model-line-a"),
+    );
+    await waitFor(() =>
+      expect(
+        rowOf(textarea("Segment 1 text")).getAttribute("data-status"),
+      ).toBe("saved"),
+    );
+    expect(rowOf(textarea("Segment 1 text")).className).not.toContain(
+      "is-model",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Approve segment 1" }),
+    ).toBeNull();
+  });
+
+  it("approves an unapproved model reading on Enter and advances to the next row", async () => {
+    const onApproveLine = vi.fn(() => Promise.resolve());
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "model", text: "first model" }]),
+      makeLine("line-b", 1, 50, [{ kind: "model", text: "second model" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor {...editorProps({ lines, onApproveLine })} />,
+    );
+
+    const first = textarea("Segment 1 text");
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(onApproveLine).toHaveBeenCalledWith("line-a", "model-line-a"),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(textarea("Segment 2 text")),
+    );
+  });
+
+  it("approves an unapproved model reading on Ctrl+Enter and Cmd+Enter and advances", async () => {
+    const onApproveLine = vi.fn(() => Promise.resolve());
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "model", text: "first model" }]),
+      makeLine("line-b", 1, 50, [{ kind: "model", text: "second model" }]),
+      makeLine("line-c", 2, 90, [{ kind: "ground_truth", text: "third gt" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor {...editorProps({ lines, onApproveLine })} />,
+    );
+
+    const first = textarea("Segment 1 text");
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter", ctrlKey: true });
+    await waitFor(() =>
+      expect(onApproveLine).toHaveBeenCalledWith("line-a", "model-line-a"),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(textarea("Segment 2 text")),
+    );
+
+    const second = textarea("Segment 2 text");
+    fireEvent.keyDown(second, { key: "Enter", metaKey: true });
+    await waitFor(() =>
+      expect(onApproveLine).toHaveBeenCalledWith("line-b", "model-line-b"),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(textarea("Segment 3 text")),
+    );
+  });
+
+  it("does not approve or advance on Shift+Enter", () => {
+    const onApproveLine = vi.fn(() => Promise.resolve());
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "model", text: "first model" }]),
+      makeLine("line-b", 1, 50, [{ kind: "model", text: "second model" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor {...editorProps({ lines, onApproveLine })} />,
+    );
+    const first = textarea("Segment 1 text");
+    first.focus();
+    fireEvent.keyDown(first, { key: "Enter", shiftKey: true });
+    expect(onApproveLine).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(first);
+  });
+
+  it("shows Approve all in the header when unapproved model readings exist and approves them", async () => {
+    const onApproveAll = vi.fn(() => Promise.resolve());
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "model", text: "first model" }]),
+      makeLine("line-b", 1, 50, [{ kind: "ground_truth", text: "already gt" }]),
+      makeLine("line-c", 2, 90, [{ kind: "model", text: "third model" }]),
+    ];
+    render(
+      <PageEditorTranscriptEditor {...editorProps({ lines, onApproveAll })} />,
+    );
+
+    const approveAll = screen.getByRole("button", {
+      name: "Approve all 2 model readings",
+    });
+    expect(approveAll).toHaveTextContent("Approve all (2)");
+    fireEvent.click(approveAll);
+
+    await waitFor(() =>
+      expect(onApproveAll).toHaveBeenCalledWith([
+        { lineId: "line-a", modelLayerId: "model-line-a" },
+        { lineId: "line-c", modelLayerId: "model-line-c" },
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /approve all/i })).toBeNull(),
+    );
+  });
+
+  it("renders transcription layer selector and single-line OCR trigger in the header", () => {
+    const onSelectTranscriptionLayer = vi.fn();
+    const onRunSegmentOcr = vi.fn();
+    render(
+      <PageEditorTranscriptEditor
+        {...editorProps({
+          selectedSegmentId: "line-b",
+          transcriptionLayers: [
+            {
+              id: "gt-1",
+              document_id: "doc-1",
+              name: "Ground truth",
+              kind: "ground_truth",
+              created_by_job_id: null,
+              created_at: "2026-06-16T10:00:00Z",
+            },
+            {
+              id: "model-1",
+              document_id: "doc-1",
+              name: "Kraken run",
+              kind: "model",
+              created_by_job_id: "job-1",
+              created_at: "2026-06-16T10:01:00Z",
+            },
+          ],
+          selectedTranscriptionLayerId: "gt-1",
+          onSelectTranscriptionLayer,
+          onRunSegmentOcr,
+          hasTranscribeModel: true,
+          selectedTranscribeModelName: "syriac-ppocr-v1",
+        })}
+      />,
+    );
+
+    const layerSelect = screen.getByLabelText(
+      "Transcription layer",
+    ) as HTMLSelectElement;
+    expect(layerSelect.value).toBe("gt-1");
+    fireEvent.change(layerSelect, { target: { value: "model-1" } });
+    expect(onSelectTranscriptionLayer).toHaveBeenCalledWith("model-1");
+
+    const ocrBtn = screen.getByRole("button", {
+      name: "Re-run OCR on segment 2",
+    });
+    expect(ocrBtn).not.toBeDisabled();
+    fireEvent.click(ocrBtn);
+    expect(onRunSegmentOcr).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces Syriac RTL direction, unicode-bidi, and alignment on empty lines when a Syriac model is active", () => {
+    const lines = [
+      makeLine("line-a", 0, 10, []),
+      makeLine("line-b", 1, 50, []),
+    ];
+    render(
+      <PageEditorTranscriptEditor
+        {...editorProps({ lines, defaultScript: "syriac" })}
+      />,
+    );
+
+    const first = textarea("Segment 1 text");
+    expect(first.getAttribute("dir")).toBe("rtl");
+    expect(first.getAttribute("data-script")).toBe("syriac");
+    expect(first.style.direction).toBe("rtl");
+    expect(first.style.unicodeBidi).toBe("embed");
+    expect(first.style.textAlign).toBe("right");
+  });
+
+  it("switches immediately to RTL when Syriac is typed into a focused empty LTR row", () => {
+    const lines = [
+      makeLine("line-a", 0, 10, [{ kind: "ground_truth", text: "latin line" }]),
+      makeLine("line-b", 1, 50, []),
+    ];
+    render(<PageEditorTranscriptEditor {...editorProps({ lines })} />);
+
+    const second = textarea("Segment 2 text");
+    expect(second.getAttribute("dir")).toBe("ltr");
+    second.focus();
+    fireEvent.focus(second);
+    fireEvent.change(second, { target: { value: "ܫܠܡܐ" } });
+
+    expect(second.getAttribute("dir")).toBe("rtl");
+    expect(second.getAttribute("data-script")).toBe("syriac");
+    expect(second.style.direction).toBe("rtl");
+    expect(second.style.unicodeBidi).toBe("embed");
+    expect(second.style.textAlign).toBe("right");
   });
 });

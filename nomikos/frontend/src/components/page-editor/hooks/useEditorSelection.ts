@@ -22,7 +22,7 @@ type EditorSelectionInput = {
   layoutLines: LayoutLineResponse[];
   pairing: ReturnType<typeof usePairingState>;
   mutations: ReturnType<typeof useLayoutMutations>;
-  setStripDismissed: SetState<boolean>;
+  setStripDismissed?: SetState<boolean>;
   setSelectedRegionId: SetState<string | null>;
   /** Back to the Select tool, with no menu left open. */
   resetTools: () => void;
@@ -110,7 +110,7 @@ export function useEditorSelection({
     setSelectedRegionId(null);
     setSelectedLineId(null);
     mutations.setSaveMessage(null);
-    setStripDismissed(false);
+    setStripDismissed?.(false);
   }
 
   /** ``additive`` is a shift-click or cmd/ctrl-click: toggle, do not replace. */
@@ -186,7 +186,7 @@ export function useEditorSelection({
     setSelectedLineId(null);
     setSelectedRegionId(null);
     setApprovedTextDraft("");
-    setStripDismissed(false);
+    setStripDismissed?.(false);
   }, [
     resetTools,
     setSelectedSegmentId,

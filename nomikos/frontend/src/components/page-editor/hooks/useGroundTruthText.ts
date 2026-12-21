@@ -263,10 +263,45 @@ export function useGroundTruthText(input: GroundTruthTextInput) {
     }
   }
 
+  /**
+   * Copies one or more segments' model readings into Ground truth, grouped by
+   * model layer, then reloads lines and pairing progress once. Throws on
+   * failure so the caller (a transcript row or the Approve-all header action)
+   * can surface the error inline.
+   */
+  async function approveLinesToGroundTruth(
+    entries: readonly { lineId: string; modelLayerId: string }[],
+  ): Promise<void> {
+    if (!projectId || !documentId || !partId) {
+      throw new Error("Page context is missing. Reload and try again.");
+    }
+    if (entries.length === 0) return;
+    const byLayer = new Map<string, string[]>();
+    for (const { lineId, modelLayerId } of entries) {
+      const ids = byLayer.get(modelLayerId);
+      if (ids) ids.push(lineId);
+      else byLayer.set(modelLayerId, [lineId]);
+    }
+    for (const [modelLayerId, lineIds] of byLayer) {
+      await api.copyToGroundTruth(projectId, documentId, modelLayerId, {
+        line_ids: lineIds,
+      });
+    }
+    const [reloadedLines, pairing] = await Promise.all([
+      api.listPartLines(projectId, documentId, partId),
+      api.getPagePairing(projectId, documentId, partId),
+    ]);
+    setLines(reloadedLines);
+    showPairing(pairing, input.setTextLines, input.setPairingProgress);
+    notePartContentChanged();
+    setPairingError(null);
+  }
+
   return {
     pairTextLine,
     commitLineText,
     saveSelectedSegmentText,
     promoteSelectedSegmentToGroundTruth,
+    approveLinesToGroundTruth,
   };
 }
