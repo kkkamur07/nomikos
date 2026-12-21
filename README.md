@@ -18,12 +18,6 @@
     <em>Watch the full walkthrough (2.5 minutes, with narration): <a href="https://nomikos.app/#walkthrough">on the website</a> or <a href="landing/assets/video/nomikos-walkthrough.mp4">as an MP4</a>.</em>
   </p>
 
-  <p>
-    <a href="https://nomikos.app/assets/video/nomikos-editor-shortcuts.mp4"><img src="landing/assets/video/nomikos-editor-shortcuts-poster.webp" alt="Play the video on what's new in the page editor" width="720"></a>
-    <br>
-    <em>What's new in the page editor (74 seconds, captions, no narration): <a href="https://nomikos.app/#editor-update">on the website</a> or <a href="landing/assets/video/nomikos-editor-shortcuts.mp4">as an MP4</a>.</em>
-  </p>
-
   <a href="https://nomikos.app"><img src="https://img.shields.io/badge/Website-nomikos.app-navy" alt="Website"></a>
   <a href="https://app.nomikos.app"><img src="https://img.shields.io/badge/App-app.nomikos.app-green" alt="Application"></a>
   <a href="https://huggingface.co/nomikos-project"><img src="https://img.shields.io/badge/Models-Hugging_Face-yellow" alt="Hugging Face models"></a>
@@ -39,7 +33,7 @@ Nomikos is the whole ecosystem, data, models, and the application to use them: w
 
 - **Keep the expert in the loop.** Models draft segments and transcriptions; researchers correct and approve. Model output is never treated as automatic ground truth.
 - **Operate inside your own data boundary.** Keep application data behind an API you control, with your own hosting, data policy, and review conventions.
-- **Run inference on your own computer.** Point the `nomikos` agent at the platform and run supported BLLA, Calamari, and PP-OCR models on a researcher's CPU. The agent only makes outbound requests, so it needs no inbound port, VPN, or proxy.
+- **Run inference on your own computer.** Point the `nomikos` agent at the platform and run supported BLLA, BibOCR, Calamari, and PP-OCR models on a researcher's CPU. The agent only makes outbound requests, so it needs no inbound port, VPN, or proxy.
 - **Collaborate through projects and sharing.** Organize work in projects, share documents with colleagues, and publish read-only views behind a secret link that a reader opens without an account.
 - **Correct rather than retype.** Fixing a model draft is faster than transcribing a blank page, and approved work exports in a predictable format for publication or retraining.
 
@@ -61,23 +55,19 @@ The system is expert-in-the-loop by design. Models draft, and researchers decide
 
 Through the pinned runtime registry, Nomikos pages can use:
 
-| Registry id | Task and script | Architecture | Weights |
-| --- | --- | --- | --- |
-| `blla-segment` | Page segmentation, any script | Kraken BLLA | [segmentation-blla](https://huggingface.co/nomikos-project/segmentation-blla) |
-| `ppocr-segment` | Page segmentation, any script | PP-OCRv6 detection (ONNX Runtime) | [segmentation-ppocrv6-det](https://huggingface.co/nomikos-project/segmentation-ppocrv6-det) |
-| `greek-calamari-v1` | Line HTR, Byzantine Greek (`grc`) | Calamari | [greek-htr-calamari](https://huggingface.co/nomikos-project/greek-htr-calamari) |
-| `armenian-calamari-v1` | Line HTR, Armenian (`hy`) | Calamari | [armenian-htr-calamari](https://huggingface.co/nomikos-project/armenian-htr-calamari) |
-| `syriac-calamari-v2` | Line HTR, Syriac (`syr`) | Calamari | [syriac-htr-calamari](https://huggingface.co/nomikos-project/syriac-htr-calamari) |
-| `syriac-ppocr-v1` | Line HTR, Syriac (`syr`) | PP-OCRv6 recognition (ONNX Runtime) | [syriac-htr-ppocr_rec](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec) |
-| `coptic-calamari-v1` | Line HTR, Coptic (`cop`) | Calamari | [coptic-htr-calamari](https://huggingface.co/nomikos-project/coptic-htr-calamari) |
+| Registry id | Display name | Task and script | Architecture | Weights |
+| --- | --- | --- | --- | --- |
+| `blla-segment` | `seg-v1` | Page segmentation, any script | Kraken BLLA (third-party) | [segmentation-blla](https://huggingface.co/nomikos-project/segmentation-blla) |
+| `ppocr-segment` | `seg-v2` | Page segmentation, any script | PP-OCRv6 detection (third-party) | [segmentation-ppocrv6-det](https://huggingface.co/nomikos-project/segmentation-ppocrv6-det) |
+| `armenian-bibocr-v2` | `armenian-v2` | Line HTR, Armenian (`hy`) | BibOCR v2 (ResNet + 2-BiLSTM) | [armenian-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/armenian-htr-calamari/tree/v2) |
+| `coptic-bibocr-v2` | `coptic-v2` | Line HTR, Coptic (`cop`) | BibOCR v2 (ResNet + 2-BiLSTM) | [coptic-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/coptic-htr-calamari/tree/v2) |
+| `west_syriac-bibocr-v2` | `syriac-west-v2` | Line HTR, West Syriac (`syr`) | BibOCR v2 (ResNet + 2-BiLSTM) | [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2) |
+| `greek-bibocr-v2` | `greek-v2` | Line HTR, Byzantine Greek (`grc`) | BibOCR v2 (ResNet + 2-BiLSTM) | [greek-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/greek-htr-calamari/tree/v2) |
+| `syriac-ppocr-v1` | `syriac-v2` | Line HTR, Syriac (`syr`) | PP-OCRv6 recognition (third-party) | [syriac-htr-ppocr_rec](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec) |
 
-In the platform pickers the segmenters appear as seg-v1 (blla-segment) and seg-v2 (ppocr-segment); each picker starts on the project's default model, else seg-v1, and there is no Default entry.
+In the platform pickers the segmenters appear as `seg-v1` (`blla-segment`) and `seg-v2` (`ppocr-segment`); each picker starts on the project's default model, else `seg-v1`, and there is no Default entry. Legacy Calamari v1 checkpoints (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) remain pinned in `nomikos_inference/registry.yaml` for backward compatibility.
 
-All four Calamari HTR checkpoints share one architecture: a 40/60-filter CNN followed by two 200-unit
-bidirectional LSTM layers at line height 48. Read off the Coptic and Syriac checkpoints, whose
-structural fields agree exactly (3x3 convolutions 1 to 40 to 60, BiLSTM weights at `layers.4`
-and `layers.6` with 200-unit hidden states, blank index 0, temperature -1.0); each trains
-its own codec.
+All four BibOCR v2 HTR checkpoints share one architecture: a slim ResNet encoder (widths 40/60/80, 2.68M parameters) followed by two 200-unit bidirectional LSTM layers at line height 48 with center-normalization and CTC decoding; each trains its own script-specific codec.
 
 A model is runtime-supported only after its weights are published, pinned, verified, and added to [nomikos_inference/registry.yaml](nomikos_inference/registry.yaml). Public weights live on [Hugging Face](https://huggingface.co/nomikos-project) and are cached under `~/.nomikos/hf/cache` on first inference. See [models and datasets](docs/inference/models-and-datasets.md) and the [publishing workflow](scripts/hf/README.md) for the pinning, verification, and release steps.
 
@@ -93,15 +83,26 @@ Point it at a different platform with `NOMIKOS_API_URL` or `--api-url`.
 
 ## Accuracy
 
-Test character error rate (CER) of each transcription model. Lower is better. Values come from the Hugging Face model cards, except `syriac-ppocr-v1`, whose approximate figure is reported by the model's authors and is not directly comparable.
+Test character error rate (CER) of each transcription model. Lower is better. Values come from the Hugging Face model cards and pinned registry evaluations, except `syriac-ppocr-v1`, whose approximate figure is reported by its upstream authors and is not directly comparable.
+
+### BibOCR v2 (latest)
+
+| Model | Display name | Script | Test CER | Test WER |
+| --- | --- | --- | ---: | ---: |
+| `armenian-bibocr-v2` | `armenian-v2` | Armenian | 0.0654 | 0.3707 |
+| `coptic-bibocr-v2` | `coptic-v2` | Coptic | 0.0661 | 0.4916 |
+| `west_syriac-bibocr-v2` | `syriac-west-v2` | West Syriac | 0.0899 | 0.3593 |
+| `greek-bibocr-v2` | `greek-v2` | Byzantine Greek | 0.1578 | 0.5434 |
+| `syriac-ppocr-v1` (third-party) | `syriac-v2` | Syriac | about 0.07 | - |
+
+### Calamari v1 (previous generation)
 
 | Model | Script | Test CER |
 | --- | --- | ---: |
-| `greek-calamari-v1` | Byzantine Greek | 0.226 |
 | `armenian-calamari-v1` | Armenian | 0.072 |
-| `syriac-calamari-v2` | Syriac | 0.210 |
-| `syriac-ppocr-v1` | Syriac | about 0.07 |
 | `coptic-calamari-v1` | Coptic | 0.082 |
+| `syriac-calamari-v2` | Syriac | 0.210 |
+| `greek-calamari-v1` | Byzantine Greek | 0.226 |
 
 These figures come from specific manuscripts and hands; expect CER to move with the script, the hand and the image quality. The [methodology slides](docs/talks/how-did-we-do-it.pdf) explain how the models were trained and evaluated.
 
