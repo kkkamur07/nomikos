@@ -1,23 +1,101 @@
 # Changelog
 
-All notable changes to Nomikos will be documented in this file.
+All notable changes to Nomikos are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased] - 2026-12-21
 
 ### Added
-- **Auto-updating agent model registry and CI gate**: Added `nomikos_inference.registry.sync` and `nomikos_inference.registry.validate` so the inference model registry stays synchronized with catalog/model definitions, enforced by a CI validation step in `.github/workflows/quality.yml`.
-- **Line reordering API and Transcript pane controls**: Added `PATCH /api/v1/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/reorder` and wired `useLineReorder` + `LineReorderControls` into `PageEditorTranscriptEditor` and `PageEditorPlaceholderPage` with drag-and-drop, Move Up/Down buttons, `Alt+ArrowUp`/`Alt+ArrowDown` keyboard shortcuts, and full integration with the canvas Undo/Redo stack.
-- **Per-region OCR model overrides**: Added `blocks.transcribe_model_id` (Alembic migration `014_block_transcribe_model`), region-aware OCR job enqueueing/batching so segments inside a region run with that region's assigned transcription model, and a per-region transcription model selector in `PageEditorRegionPanel`.
-- **Transcript pane approval workflow**: Added per-row `Approve` buttons, `Enter` / `Ctrl+Enter` / `Cmd+Enter` approval with automatic row advance, header `Approve all` action, transcription layer selector, and single-line `Run OCR` trigger directly inside the Transcript pane.
+- **Auto-updating agent model registry and CI gate**: Added `nomikos_inference.registry.sync` (`GET /inference/v1/registry`, ETag caching to `~/.nomikos/registry-cache.yaml` with offline fallback) and `nomikos_inference.registry.validate`, enforced by CI in `.github/workflows/quality.yml`.
+- **Line reordering API and Transcript pane controls**: Added `PATCH /api/v1/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/reorder` and wired `useLineReorder` + `LineReorderControls` into `PageEditorTranscriptEditor` and `PageEditorPlaceholderPage` with drag-and-drop, Move Up/Down buttons, `Alt+ArrowUp`/`Alt+ArrowDown` keyboard shortcuts, and full Canvas Undo/Redo integration.
+- **Per-region OCR model overrides**: Added `blocks.transcribe_model_id` (Alembic migration `014_block_transcribe_model`), atomic multi-model job splitting in `DocumentJobEnqueueService` / `DocumentBatchService`, and a per-region transcription model dropdown in `PageEditorRegionPanel`.
+- **Transcript pane approval workflow**: Added per-row `Approve` buttons, `Enter` / `Ctrl+Enter` / `Cmd+Enter` approval with automatic row advance, header `Approve all` action, transcription layer selector, and single-line `Run OCR` trigger directly inside `PageEditorTranscriptEditor`.
+- **Root `Makefile` Quick Start**: Added `make up`, `make down`, `make ps`, `make logs`, and `make test` targets with automatic local secret generation.
 
 ### Changed
-- **Inference ONNX runtime optimization**: Centralized ONNX `SessionOptions` across `bibocr`, `blla`, `calamari`, `ppocr_det`, and `ppocr_rec` adapters, configured bounded thread pools, disabled the CPU memory arena to prevent resident memory growth, and bounded the cached ONNX session pool.
-- **Archived V1 transcription models (keeping `seg-v1`)**: Archived superseded V1 transcription models from the active catalog and CLI defaults while retaining `seg-v1` for segmentation, accompanied by `docs/inference/archived-v1-models.md` and the catalog archival migration script `scripts/platform/catalog/2026-12-21_archive_v1_transcribe_models.sql`.
-- **Removed bottom transcription strip**: Consolidated transcription review, layer switching, and single-line OCR controls into the side-by-side Transcript pane and removed the redundant bottom transcription strip from `PageEditorPlaceholderPage`.
+- **Inference ONNX runtime optimization**: Centralized ONNX `SessionOptions` across `bibocr`, `blla`, `calamari`, `ppocr_det`, and `ppocr_rec` adapters (`NOMIKOS_ORT_THREADS`, `inter_op_num_threads=1`, `enable_cpu_mem_arena=False` by default, and a shared process-wide bounded LRU session cache via `NOMIKOS_ORT_SESSION_CACHE_SIZE`).
+- **Archived V1 transcription models (keeping `seg-v1`)**: Archived superseded V1 Calamari transcription models (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) in `docs/inference/archived-v1-models.md` and `scripts/platform/catalog/2026-12-21_archive_v1_transcribe_models.sql` while retaining `seg-v1` (`blla-segment`), `seg-v2` (`ppocr-segment`), and all V2 transcription models.
+- **Removed bottom transcription strip**: Consolidated transcription review, layer switching, and single-line OCR controls into the side-by-side Transcript pane and removed the redundant bottom `PageEditorTranscriptionStrip`.
+- **License**: Relicensed repository to `MITNC-1.0`.
 
 ### Fixed
-- **Cross-platform Undo/Redo (`Ctrl+Z` / `Cmd+Z`)**: Standardized Undo/Redo keyboard shortcuts across macOS, Windows, and Linux (`Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z`, `Ctrl+Y`) and serialized undo/redo replay to prevent rapid-press races.
-- **Minimal canvas jumping**: Updated `PageEditorCanvas` focus behavior to pan gently only when a selected segment is outside the visible viewport rather than recentering on every selection change.
-- **Syriac RTL direction and cursor placement**: Enforced explicit `dir="rtl"`, `unicode-bidi: embed`, and right alignment for Syriac and RTL lines, inferred default RTL direction on empty rows from active Syriac HTR models, and switched empty/LTR rows to RTL immediately when Syriac characters are entered.
+- **Cross-platform Undo/Redo (`Ctrl+Z` / `Cmd+Z`)**: Standardized Undo/Redo shortcuts across Windows, Linux, and macOS (`Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z`, `Ctrl+Y`), added `event.code` fallback for non-Latin keyboard layouts (Greek, Syriac, Arabic, Cyrillic), guarded `AltGr`, and serialized canvas undo replay to prevent rapid-press races.
+- **Minimal canvas jumping**: Updated `PageEditorCanvas` focus behavior (`computeGentleFocusTransform`) to pan gently only when a selected segment lies outside the visible viewport rather than recentering on every selection change.
+- **Syriac RTL direction and cursor placement**: Enforced `dir="rtl"`, `unicode-bidi: embed`, and right alignment for Syriac lines, inferred default RTL direction on empty rows from active Syriac HTR models, and switched empty/LTR rows to RTL immediately when Syriac characters are entered.
+
+---
+
+## [0.5.1] - 2026-12-14
+
+### Changed
+- **CLI model naming**: Aligned `nomikos fetch` and `nomikos transcribe` model names with platform display names (`greek-v2`, `coptic-v2`, `armenian-v2`, `syriac-v2`, `syriac-west-v2`, `seg-v1`, `seg-v2`).
+
+---
+
+## [0.5.0] - 2026-12-14
+
+### Added
+- **BibOCR v2 architecture & models**: Added BibOCR v2 (ResNet slim encoder + 2-layer BiLSTM with center normalization), ONNX exporter (`bibocr-onnx-v1`), parity tests across widths `1..1200`, and registry pins for `greek-bibocr-v2`, `coptic-bibocr-v2`, `armenian-bibocr-v2`, and `west_syriac-bibocr-v2`.
+- **Training pipeline**: Added BibOCR training pipeline under `training/` and updated `src/` training loop with ResNet encoder and center normalization (#199).
+
+---
+
+## [0.4.2] - 2026-12-04
+
+### Added
+- **Unified selection & undo model**: Single selection model across canvas and transcript, undo across canvas edits, and discoverable keyboard shortcut catalog (#192).
+- **Researcher feedback round (#190, #191)**:
+  - Union merge, caret line split, multi-delete with undo, and inline text tags.
+  - Offline `nomikos` CLI (`nomikos fetch` / `nomikos transcribe`).
+  - In-place line editing, whole-page Word (`.docx`) export, script-matching fonts, and improved transcription PDF layout/marks.
+- **Documentation**: Researcher self-hosting guide (#193) and updated page editor walkthrough video (#186, #188, #197).
+
+### Fixed
+- **Canvas panning**: Restored plain drag-to-pan on the page editor canvas while keeping Shift+drag marquee selection and Space/middle-click pan over selected segments (#195).
+- **Agent status banner**: Allowed dismissing the inference agent status line in every state (#194).
+
+---
+
+## [2026-10-12 to 2026-11-05] — Platform Correction Loop, Security & Stability
+
+### Added
+- **Correction loop (#181)**: Model output provenance tracking, multi-select segment merge, and trainable PAGE XML export.
+- **October platform feedback round (#165)**: Editor polish, reading order improvements, expanded exports, admin tools, regions, feedback flow, and notification emails.
+- **Health & diagnostics (#184, #187)**: Fail `/health` when the Alembic schema is behind; read the Alembic revision chain without requiring the `alembic` package in the runtime API image.
+
+### Fixed
+- **Security hardening (#189)**: Allowlisted error reasons in production, redacted logs, removed revision IDs from `/health`, and patched `next`, `pillow`, `pypdf`, `pyjwt`, and `urllib3` advisories (#167, #182, #185).
+- **Quality refactor (#183)**: Consolidated backend/frontend quality round (superseding #169–#179).
+
+---
+
+## [2026-09-03 to 2026-09-21] — PP-OCRv6, Coptic & Character Confidences
+
+### Added
+- **PP-OCRv6 segmentation & Syriac recognition (#147, #148, #149, #151, #156)**: Added `ppocr-segment` (`seg-v2`) with full contour line polygons, `syriac-ppocr-v1` (`syriac-v2`), and user-selectable segmentation models.
+- **Coptic HTR & 2-BiLSTM models (#121, #143)**: Shipped `coptic-calamari-v1` and 2-layer BiLSTM Greek, Syriac, and Armenian Calamari models, plus parity verification tooling (#153).
+- **Per-character model confidences (#158)** and **per-project default models (#155, #161)**.
+- **Editor & media performance (#124, #127, #134)**: Page-to-page navigation without remounting the editor, lean page turns, media egress caching, and segment health diagnostics.
+
+### Fixed
+- Kept Syriac letters joined in the character confidence view (#157), kept segment overlays crisp when zoomed (#139), and fixed paginated layout draining in the public viewer (#136).
+
+---
+
+## [2026-08-05 to 2026-08-29] — Nomikos Rebrand, Sharing, Public Reader & ONNX Migration
+
+### Added
+- **Project sharing & public reader (#97, #100, #102, #105)**: Email-based project sharing, secret share tokens, per-page publishing, and a read-only public document viewer.
+- **Editor workflow upgrades (#84, #86, #89, #93, #98, #107)**: Drag-and-drop PDF upload, presigned direct uploads (#72), PAGE XML export with image bundle, smooth cursor-anchored zoom, canvas island, Workflow menu, and whole-chapter batch segmentation/export.
+- **ONNX migration (`adr-0006-onnx-migration`)**: Standardized serving on ONNX artifacts with SHA-256 digests and Hub revision pinning, renamed project to **Nomikos** (#78), and shipped inference `0.3.0` (#82).
+
+### Fixed
+- Preserved human-edited lines when re-segmenting (#112), fixed zombie job claim race (#80), CSP for Supabase storage (#73), and canvas click-fling (#91).
+
+---
+
+## [inference-helper v0.1.0 – v0.1.6] - 2026-07-09 to 2026-07-21
+
+### Added
+- **Initial platform & ONNX inference helper releases**: Hugging Face Hub integration, targeted line mutations, ONNX-only inference helper with BLLA segmentation (`v0.1.5`), consolidated database migrations, and Vercel/Supabase deployment workflows.
