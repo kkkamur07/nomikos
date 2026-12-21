@@ -126,9 +126,27 @@ function passesThroughTextBox(
   target: EventTarget | null,
   handler: keyof ShortcutHandlers,
 ): boolean {
+  if (handler !== "onUndo" && handler !== "onRedo") return false;
+  // Non-text form controls (select dropdowns, checkboxes, radio/range/button
+  // inputs) have no browser text undo stack, so Cmd/Ctrl+Z and Redo always
+  // reach the page editor instead of being swallowed.
+  if (target instanceof HTMLSelectElement) return true;
+  if (
+    target instanceof HTMLInputElement &&
+    [
+      "checkbox",
+      "radio",
+      "button",
+      "submit",
+      "reset",
+      "range",
+      "color",
+    ].includes(target.type)
+  ) {
+    return true;
+  }
   if (handler === "onUndo") return lineTextHasNoTypingToUndo(target);
-  if (handler === "onRedo") return lineTextHasNothingToRedo(target);
-  return false;
+  return lineTextHasNothingToRedo(target);
 }
 
 /**

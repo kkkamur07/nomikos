@@ -691,7 +691,15 @@ export function PageEditorPlaceholderPage() {
         onPolygonPoint={draw.addPolygonPoint}
         onPolygonComplete={completeDraftPolygon}
         onSelectLine={selection.selectLine}
-        onSelectSegment={selection.selectSegment}
+        onSelectSegment={(lineId, additive) => {
+          selection.selectSegment(lineId, additive);
+          if (lineId && !additive && !canvasSettingsRef.current.sideBySide) {
+            handleCanvasSettingsChange({
+              ...canvasSettingsRef.current,
+              sideBySide: true,
+            });
+          }
+        }}
         selectedRegionId={selectedRegionId}
         onSelectRegion={selection.selectRegion}
         segmentVertexEditEnabled={draw.drawMode === "none" && pointLevel}
@@ -728,6 +736,24 @@ export function PageEditorPlaceholderPage() {
         onSetRegionModel={(regionId, modelId) =>
           void regions.setRegionModel(regionId, modelId)
         }
+        onRunRegionOcr={(regionId) => {
+          const region = layout.blocks.find((b) => b.id === regionId);
+          if (!region) return;
+          const regionLineIds = lines
+            .filter((line) => line.block_id === regionId)
+            .map((line) => line.id);
+          void pairing.runRegionOcr(
+            region.label?.trim() || "Region",
+            regionLineIds,
+            region.transcribe_model_id ?? null,
+          );
+        }}
+        selectedRegionLineCount={
+          selectedRegionId
+            ? lines.filter((line) => line.block_id === selectedRegionId).length
+            : undefined
+        }
+        ocrRunning={ocrRunning}
         onClose={() => setSelectedRegionId(null)}
         error={regions.regionError}
       />

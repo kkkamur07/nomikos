@@ -8,9 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - **Auto-updating agent model registry and CI gate**: Added `nomikos_inference.registry.sync` (`GET /inference/v1/registry`, ETag caching to `~/.nomikos/registry-cache.yaml` with offline fallback) and `nomikos_inference.registry.validate`, enforced by CI in `.github/workflows/quality.yml`.
-- **Line reordering API and Transcript pane controls**: Added `PATCH /api/v1/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/reorder` and wired `useLineReorder` + `LineReorderControls` into `PageEditorTranscriptEditor` and `PageEditorPlaceholderPage` with drag-and-drop, Move Up/Down buttons, `Alt+ArrowUp`/`Alt+ArrowDown` keyboard shortcuts, and full Canvas Undo/Redo integration.
-- **Per-region OCR model overrides**: Added `blocks.transcribe_model_id` (Alembic migration `014_block_transcribe_model`), atomic multi-model job splitting in `DocumentJobEnqueueService` / `DocumentBatchService`, and a per-region transcription model dropdown in `PageEditorRegionPanel`.
-- **Transcript pane approval workflow**: Added per-row `Approve` buttons, `Enter` / `Ctrl+Enter` / `Cmd+Enter` approval with automatic row advance, header `Approve all` action, transcription layer selector, and single-line `Run OCR` trigger directly inside `PageEditorTranscriptEditor`.
+- **Line reordering API and Transcript pane controls**: Added `PATCH /api/v1/projects/{project_id}/documents/{document_id}/parts/{part_id}/lines/reorder` and wired `useLineReorder` + `LineReorderControls` into `PageEditorTranscriptEditor` and `PageEditorPlaceholderPage` with drag-and-drop grip handles (`⋮⋮`), `Alt+ArrowUp`/`Alt+ArrowDown` keyboard shortcuts, and full Canvas Undo/Redo integration.
+- **Per-region OCR model overrides**: Added `blocks.transcribe_model_id` (Alembic migration `014_block_transcribe_model`), atomic multi-model job splitting in `DocumentJobEnqueueService` / `DocumentBatchService`, a per-region transcription model dropdown, and a one-click **Transcribe region** button in `PageEditorRegionPanel`.
+- **Transcript pane approval workflow**: Added per-row `Approve` buttons, `Enter` / `Ctrl+Enter` / `Cmd+Enter` approval with automatic row advance, header `Approve all` action, transcription layer selector, and single-line `Run OCR` trigger directly inside `PageEditorTranscriptEditor`, and auto-open the Transcript pane when clicking a segment on the canvas.
 - **Root `Makefile` Quick Start**: Added `make up`, `make down`, `make ps`, `make logs`, and `make test` targets with automatic local secret generation.
 
 ### Changed
@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **License**: Relicensed repository to `MITNC-1.0`.
 
 ### Fixed
-- **Cross-platform Undo/Redo (`Ctrl+Z` / `Cmd+Z`)**: Standardized Undo/Redo shortcuts across Windows, Linux, and macOS (`Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z`, `Ctrl+Y`), added `event.code` fallback for non-Latin keyboard layouts (Greek, Syriac, Arabic, Cyrillic), guarded `AltGr`, and serialized canvas undo replay to prevent rapid-press races.
+- **Cross-platform Undo/Redo (`Ctrl+Z` / `Cmd+Z`)**: Standardized Undo/Redo shortcuts across Windows, Linux, and macOS (`Ctrl+Z`/`Cmd+Z`, `Ctrl+Shift+Z`/`Cmd+Shift+Z`, `Ctrl+Y`), added `event.code` fallback for non-Latin keyboard layouts (Greek, Syriac, Arabic, Cyrillic), guarded `AltGr`, allowed Undo/Redo to pass through `<select>`/non-text inputs, blurred external form controls on canvas interaction so `Cmd+Z`/`Ctrl+Z` immediately reaches canvas edits (including newly drawn/moved lines), and serialized canvas undo replay to prevent rapid-press races.
 - **Minimal canvas jumping**: Updated `PageEditorCanvas` focus behavior (`computeGentleFocusTransform`) to pan gently only when a selected segment lies outside the visible viewport rather than recentering on every selection change.
 - **Syriac RTL direction and cursor placement**: Enforced `dir="rtl"`, `unicode-bidi: embed`, and right alignment for Syriac lines, inferred default RTL direction on empty rows from active Syriac HTR models, and switched empty/LTR rows to RTL immediately when Syriac characters are entered.
 

@@ -7,7 +7,7 @@ import {
 } from "./LineReorderControls";
 
 describe("LineReorderControls", () => {
-  it("disables Move Up on the first line and Move Down on the last line", () => {
+  it("renders only the drag handle without up/down arrow buttons and disables when total <= 1", () => {
     const onMove = vi.fn();
     const { rerender } = render(
       <LineReorderControls
@@ -18,27 +18,22 @@ describe("LineReorderControls", () => {
       />,
     );
 
-    const up = screen.getByRole("button", { name: "Move line 1 up" });
-    const down = screen.getByRole("button", { name: "Move line 1 down" });
-    expect(up).toBeDisabled();
-    expect(down).not.toBeDisabled();
-
-    fireEvent.click(down);
-    expect(onMove).toHaveBeenCalledWith("line-1", "down");
+    const handle = screen.getByRole("button", {
+      name: "Drag to reorder line 1",
+    });
+    expect(handle).not.toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Move line/i })).toBeNull();
 
     rerender(
       <LineReorderControls
-        lineId="line-3"
-        index={2}
-        total={3}
+        lineId="line-1"
+        index={0}
+        total={1}
         onMove={onMove}
       />,
     );
     expect(
-      screen.getByRole("button", { name: "Move line 3 up" }),
-    ).not.toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Move line 3 down" }),
+      screen.getByRole("button", { name: "Drag to reorder line 1" }),
     ).toBeDisabled();
   });
 

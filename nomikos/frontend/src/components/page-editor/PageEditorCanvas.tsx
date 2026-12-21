@@ -445,10 +445,26 @@ export function PageEditorCanvas(props: PageEditorCanvasProps) {
         );
       }}
       // Every new press starts out as a click; only panning past the threshold
-      // below turns it into a drag.
-      onPointerDownCapture={() => {
+      // below turns it into a drag. Also release focus from any external form
+      // control (select/input/textarea) so Cmd/Ctrl+Z immediately reaches the
+      // canvas undo stack after drawing or moving lines.
+      onPointerDownCapture={(event) => {
         panMovedRef.current = false;
         drag.swallowClickRef.current = false;
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          !target.closest("input, select, textarea, [contenteditable]")
+        ) {
+          const active = window.document.activeElement;
+          if (
+            active instanceof HTMLInputElement ||
+            active instanceof HTMLTextAreaElement ||
+            active instanceof HTMLSelectElement
+          ) {
+            active.blur();
+          }
+        }
       }}
       // A drag that panned the page ends in a click on whatever is under the
       // pointer; swallow it so releasing over a segment does not select it.

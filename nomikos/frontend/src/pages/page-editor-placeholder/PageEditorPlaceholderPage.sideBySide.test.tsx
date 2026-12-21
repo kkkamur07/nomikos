@@ -461,13 +461,19 @@ describe("PageEditorPlaceholderPage side by side", () => {
     ).not.toBeNull();
   });
 
-  it("focuses the selected row when T opens the pane", async () => {
+  it("opens the transcript pane when clicking a segment and focuses the selected row when T re-opens it", async () => {
     seedSideBySide(false);
     seedEditor();
     renderPageEditor();
     await screen.findByLabelText("Page geometry canvas");
     fireEvent.click(screen.getByRole("button", { name: /^Segment 2/ }));
+    await screen.findByLabelText("Segment 2 text");
 
+    // Closing and re-opening with T focuses the selected row.
+    fireEvent.keyDown(window, { key: "t" });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Segment 2 text")).toBeNull(),
+    );
     fireEvent.keyDown(window, { key: "t" });
 
     await waitFor(() => {

@@ -321,6 +321,7 @@ export function usePairingState({
     selectTranscriptionLayer,
     runSegmentOcr: ocrRun.runSegmentOcr,
     runPageOcr: ocrRun.runPageOcr,
+    runRegionOcr: ocrRun.runRegionOcr,
     promoteSelectedSegmentToGroundTruth:
       groundTruthText.promoteSelectedSegmentToGroundTruth,
     approveLinesToGroundTruth: groundTruthText.approveLinesToGroundTruth,

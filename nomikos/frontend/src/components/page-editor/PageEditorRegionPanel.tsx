@@ -37,6 +37,12 @@ type PageEditorRegionPanelProps = {
   transcribeModels?: InferenceModelResponse[];
   /** Sets or clears (null) a region's transcription model override. */
   onSetRegionModel?: (regionId: string, modelId: string | null) => void;
+  /** Runs transcription for all lines assigned to the selected region. */
+  onRunRegionOcr?: (regionId: string) => void;
+  /** Number of segments currently assigned to the selected region. */
+  selectedRegionLineCount?: number;
+  /** True while an OCR job is running. */
+  ocrRunning?: boolean;
   onClose: () => void;
   error: string | null;
 };
@@ -123,6 +129,9 @@ export function PageEditorRegionPanel({
   onTagSegment,
   transcribeModels = [],
   onSetRegionModel,
+  onRunRegionOcr,
+  selectedRegionLineCount,
+  ocrRunning = false,
   onClose,
   error,
 }: PageEditorRegionPanelProps) {
@@ -202,6 +211,21 @@ export function PageEditorRegionPanel({
               ))}
             </select>
           </label>
+        ) : null}
+        {onRunRegionOcr ? (
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            disabled={ocrRunning || selectedRegionLineCount === 0}
+            title={
+              selectedRegionLineCount === 0
+                ? "Assign segments to this region first"
+                : "Run transcription on segments in this region"
+            }
+            onClick={() => onRunRegionOcr(region.id)}
+          >
+            {ocrRunning ? "Transcribing…" : "Transcribe region"}
+          </button>
         ) : null}
         <button
           type="button"

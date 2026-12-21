@@ -680,7 +680,7 @@ describe("PageEditorTranscriptEditor", () => {
     expect(second.style.textAlign).toBe("right");
   });
 
-  it("renders line reorder controls and wires Move Up/Down, Alt+Arrow, and drag-and-drop", () => {
+  it("renders drag-and-drop reorder handle and wires Alt+Arrow and drag-and-drop", () => {
     const onMoveLine = vi.fn();
     const onMoveLineToIndex = vi.fn();
     const lines = [
@@ -694,19 +694,7 @@ describe("PageEditorTranscriptEditor", () => {
       />,
     );
 
-    const moveLine1Up = screen.getByRole("button", { name: "Move line 1 up" });
-    const moveLine1Down = screen.getByRole("button", {
-      name: "Move line 1 down",
-    });
-    const moveLine3Down = screen.getByRole("button", {
-      name: "Move line 3 down",
-    });
-    expect(moveLine1Up).toBeDisabled();
-    expect(moveLine3Down).toBeDisabled();
-    expect(moveLine1Down).not.toBeDisabled();
-
-    fireEvent.click(moveLine1Down);
-    expect(onMoveLine).toHaveBeenCalledWith("line-a", "down");
+    expect(screen.queryByRole("button", { name: /Move line/i })).toBeNull();
 
     const secondTextarea = textarea("Segment 2 text");
     secondTextarea.focus();

@@ -265,6 +265,55 @@ export function useOcrRun(input: OcrRunInput) {
     }
   }
 
+  async function runRegionOcr(
+    regionLabel: string,
+    lineIds: string[],
+    overrideModelId: string | null,
+  ) {
+    if (!projectId || !documentId || !partId) return;
+    if (lineIds.length === 0) {
+      input.setPairingError("This region has no segments to transcribe.");
+      return;
+    }
+    const modelId = overrideModelId ?? input.selectedTranscribeModelId;
+    if (!modelId) {
+      input.setPairingError("Select a transcription model before running OCR.");
+      return;
+    }
+    const segmentIdAtStart = input.selectedSegmentId;
+    setOcrRunCount((count) => count + 1);
+    setLastScope("page");
+    setOcrMessage(null);
+    input.setPairingError(null);
+    input.setSubmissionRefusal(null);
+    try {
+      const enqueued = await api.enqueueTranscribePart(
+        projectId,
+        documentId,
+        partId,
+        { model_id: modelId, line_ids: lineIds },
+      );
+      const job = await input.trackJobAndWait(
+        enqueued,
+        { label: regionLabel, kind: "transcription-page" },
+        { timeoutMs: INFERENCE_JOB_WAIT_CEILING_MS },
+      );
+      if (job.status === "cancelled") {
+        setOcrMessage(statusMessage("Job cancelled"));
+        return;
+      }
+      const result = await applyTranscribeJob(job, segmentIdAtStart);
+      setOcrMessage(statusMessage(ocrCompletionMessage("page", result)));
+    } catch (err) {
+      reportJobFailure(err, "Region OCR failed.", {
+        setSubmissionRefusal: input.setSubmissionRefusal,
+        setError: input.setPairingError,
+      });
+    } finally {
+      setOcrRunCount((count) => Math.max(0, count - 1));
+    }
+  }
+
   return {
     ocrRunning: ocrRunCount > 0,
     ocrScope: ocrRunCount > 0 ? lastScope : null,
@@ -272,5 +321,6 @@ export function useOcrRun(input: OcrRunInput) {
     setOcrMessage,
     runSegmentOcr: () => runOcr("segment"),
     runPageOcr: () => runOcr("page"),
+    runRegionOcr,
   };
 }

@@ -69,28 +69,10 @@ const HANDLE_STYLE: CSSProperties = {
   userSelect: "none",
 };
 
-const BUTTON_STYLE: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: 20,
-  height: 22,
-  padding: 0,
-  border: "1px solid transparent",
-  borderRadius: 4,
-  background: "transparent",
-  color: "var(--text-2, #4b5563)",
-  cursor: "pointer",
-  fontSize: "0.75rem",
-  lineHeight: 1,
-};
-
 /**
- * Self-contained reorder controls for a single transcript line:
- * a draggable grip handle with keyboard reordering (ArrowUp/ArrowDown/Home/End)
- * plus explicit Move Up / Move Down buttons.
- *
- * Ready to drop directly into ``PageEditorTranscriptEditor`` rows.
+ * Self-contained reorder handle for a single transcript line:
+ * a draggable grip handle with drag-and-drop plus keyboard reordering
+ * (ArrowUp/ArrowDown/Home/End when focused on the handle).
  */
 export function LineReorderControls({
   lineId,
@@ -192,7 +174,7 @@ export function LineReorderControls({
         draggable={!disabled && total > 1}
         disabled={disabled || total <= 1}
         aria-label={`Drag to reorder line ${lineNumber}`}
-        title="Drag or press Up/Down to reorder"
+        title="Drag to reorder (or press Up/Down when focused)"
         style={{
           ...HANDLE_STYLE,
           cursor: disabled || total <= 1 ? "default" : "grab",
@@ -203,36 +185,6 @@ export function LineReorderControls({
         onKeyDown={handleHandleKeyDown}
       >
         <span aria-hidden="true">⋮⋮</span>
-      </button>
-      <button
-        type="button"
-        className="pe-line-reorder__btn"
-        disabled={disabled || atTop}
-        aria-label={`Move line ${lineNumber} up`}
-        title="Move line up"
-        style={{
-          ...BUTTON_STYLE,
-          opacity: disabled || atTop ? 0.35 : 1,
-          cursor: disabled || atTop ? "default" : "pointer",
-        }}
-        onClick={() => onMove(lineId, "up")}
-      >
-        <span aria-hidden="true">↑</span>
-      </button>
-      <button
-        type="button"
-        className="pe-line-reorder__btn"
-        disabled={disabled || atBottom}
-        aria-label={`Move line ${lineNumber} down`}
-        title="Move line down"
-        style={{
-          ...BUTTON_STYLE,
-          opacity: disabled || atBottom ? 0.35 : 1,
-          cursor: disabled || atBottom ? "default" : "pointer",
-        }}
-        onClick={() => onMove(lineId, "down")}
-      >
-        <span aria-hidden="true">↓</span>
       </button>
     </div>
   );
