@@ -154,7 +154,10 @@ export function useOcrRun(input: OcrRunInput) {
    * was open when the run started: the researcher may have moved on, and the
    * draft box then belongs to another segment.
    */
-  async function refreshAfterOcr(segmentIdAtStart: string | null) {
+  async function refreshAfterOcr(
+    segmentIdAtStart: string | null,
+    switchToLayerId: string | null = null,
+  ) {
     if (!projectId || !documentId || !partId) return;
     const [reloadedLines, layers] = await Promise.all([
       api.listPartLines(projectId, documentId, partId),
@@ -163,11 +166,17 @@ export function useOcrRun(input: OcrRunInput) {
     setLines(reloadedLines);
     input.setTranscriptionLayers(layers);
     const openLayerId = input.selectedTranscriptionLayerIdRef.current;
-    const layerToShow = layerToShowAfterOcr(
-      layers,
-      openLayerId,
-      input.groundTruthTranscriptionId,
-    );
+    const preferredFromRun =
+      switchToLayerId && layers.some((layer) => layer.id === switchToLayerId)
+        ? switchToLayerId
+        : null;
+    const layerToShow =
+      preferredFromRun ??
+      layerToShowAfterOcr(
+        layers,
+        openLayerId,
+        input.groundTruthTranscriptionId,
+      );
     if (layerToShow === null) return;
     if (layerToShow !== openLayerId) {
       input.setSelectedTranscriptionLayerId(layerToShow);
@@ -189,6 +198,7 @@ export function useOcrRun(input: OcrRunInput) {
   async function applyTranscribeJob(
     job: JobResponse,
     segmentIdAtStart: string | null,
+    switchToResultLayer = false,
   ): Promise<TranscribeJobResult | null> {
     const result = job.result as TranscribeJobResult | null;
     if (result?.transcription_id) {
@@ -202,7 +212,10 @@ export function useOcrRun(input: OcrRunInput) {
         throw new Error("Transcribe job returned no result.");
       }
     }
-    await refreshAfterOcr(segmentIdAtStart);
+    await refreshAfterOcr(
+      segmentIdAtStart,
+      switchToResultLayer ? (result?.transcription_id ?? null) : null,
+    );
     notePartContentChanged();
     return result?.transcription_id ? result : null;
   }
@@ -302,7 +315,7 @@ export function useOcrRun(input: OcrRunInput) {
         setOcrMessage(statusMessage("Job cancelled"));
         return;
       }
-      const result = await applyTranscribeJob(job, segmentIdAtStart);
+      const result = await applyTranscribeJob(job, segmentIdAtStart, true);
       setOcrMessage(statusMessage(ocrCompletionMessage("page", result)));
     } catch (err) {
       reportJobFailure(err, "Region OCR failed.", {

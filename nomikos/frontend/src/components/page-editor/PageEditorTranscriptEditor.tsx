@@ -702,6 +702,31 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
 
   const seedLayerIdRef = useRef(seedLayerId);
   seedLayerIdRef.current = seedLayerId;
+  // Explicit per-row text undo/redo stack so Cmd/Ctrl+Z stays 100% reliable
+  // even across controlled React updates, RTL dir flips (e.g. mixed Latin +
+  // Syriac), and re-renders where browsers wipe native textarea history.
+  const textUndoRef = useRef<string[]>([]);
+  const textRedoRef = useRef<string[]>([]);
+
+  const applyRowDraft = useCallback(
+    (nextValue: string) => {
+      if (spansRef.current.length > 0) {
+        replaceSpans(
+          shiftTextSpans(draftRef.current, nextValue, spansRef.current),
+        );
+      }
+      draftRef.current = nextValue;
+      setDraft(nextValue);
+      setEdited(nextValue !== (committedRef.current ?? seedRef.current));
+      setError(null);
+      if (nextValue === (committedRef.current ?? seedRef.current)) {
+        clearStoredDraft(line.id);
+      } else {
+        writeStoredDraft(line.id, { text: nextValue, base: baseRef.current });
+      }
+    },
+    [line.id, replaceSpans],
+  );
 
   const canApprove =
     effectiveSource === "model" && !edited && draft.trim() !== "";
@@ -906,20 +931,15 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
           onChange={(event) => {
             if (busyRef.current) return;
             const value = event.target.value;
-            if (spansRef.current.length > 0) {
-              replaceSpans(
-                shiftTextSpans(draftRef.current, value, spansRef.current),
-              );
+            if (value !== draftRef.current) {
+              const stack = textUndoRef.current;
+              if (stack[stack.length - 1] !== draftRef.current) {
+                stack.push(draftRef.current);
+                if (stack.length > 100) stack.shift();
+              }
+              textRedoRef.current = [];
             }
-            draftRef.current = value;
-            setDraft(value);
-            setEdited(true);
-            setError(null);
-            if (value === (committedRef.current ?? seedRef.current)) {
-              clearStoredDraft(line.id);
-            } else {
-              writeStoredDraft(line.id, { text: value, base: baseRef.current });
-            }
+            applyRowDraft(value);
           }}
           onSelect={(event) =>
             setSelection(textareaSelection(event.currentTarget))
@@ -939,6 +959,36 @@ function TranscriptRow(props: TranscriptRowProps): JSX.Element {
           onKeyDown={(event) => {
             // A join is out: no save, split, revert or second join meanwhile.
             if (busy) return;
+            const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
+            const keyLower = event.key.toLowerCase();
+            const isZ = keyLower === "z" || event.code === "KeyZ";
+            const isY = keyLower === "y" || event.code === "KeyY";
+            if (mod && !event.shiftKey && isZ) {
+              const prev = textUndoRef.current.pop();
+              if (prev !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                textRedoRef.current.push(draftRef.current);
+                applyRowDraft(prev);
+                return;
+              }
+              // Nothing left in this row's text undo stack: mark baseline so
+              // the window shortcut handler can undo the latest canvas edit.
+              markLineTextBaseline(event.currentTarget, draftRef.current);
+              return;
+            }
+            if (mod && ((event.shiftKey && isZ) || (!event.shiftKey && isY))) {
+              const next = textRedoRef.current.pop();
+              if (next !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                textUndoRef.current.push(draftRef.current);
+                applyRowDraft(next);
+                return;
+              }
+              markLineTextBaseline(event.currentTarget, draftRef.current);
+              return;
+            }
             const reorderDirection = onMoveLine
               ? lineReorderDirectionFromKey(event)
               : null;
