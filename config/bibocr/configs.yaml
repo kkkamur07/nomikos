@@ -7,7 +7,6 @@ defaults:
   - logging@wandb: wand
   - output: default
   - evaluation: default
-  - preparation: default
   - _self_
 
 hydra:

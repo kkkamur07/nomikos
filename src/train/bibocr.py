@@ -66,8 +66,6 @@ def main(cfg: DictConfig) -> None:
         temperature=float(cfg.model.temperature),
         lstm_layers=int(cfg.model.lstm_layers),
         dropout_rate=float(cfg.model.dropout_rate),
-        conv0_filters=int(cfg.model.conv0_filters),
-        conv1_filters=int(cfg.model.conv1_filters),
         train_split=str(cfg.data.train_split),
         validation_split=str(cfg.data.validation_split),
         copies=_copies(cfg.augmentation.copies),
