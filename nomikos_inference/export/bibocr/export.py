@@ -86,6 +86,7 @@ def _metadata_values(metadata: BibocrCheckpointMetadata) -> dict[str, str]:
         "blank_index": str(metadata.blank_index),
         "temperature": repr(metadata.temperature),
         "lstm_layers": str(metadata.lstm_layers),
+        "text_order": metadata.text_order,
     }
 
 

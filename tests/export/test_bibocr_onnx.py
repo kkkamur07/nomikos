@@ -16,6 +16,7 @@ from nomikos_inference.architectures.bibocr.adapter import (  # noqa: E402
     run_bibocr_transcribe,
 )
 from nomikos_inference.export.bibocr import (  # noqa: E402
+    BibocrCheckpointError,
     Resnet60Model,
     Resnet60SlimModel,
     export_bibocr_onnx,
@@ -25,9 +26,15 @@ from nomikos_inference.export.calamari.config import default_model_config  # noq
 LINE_HEIGHT = 48
 CHARSET = ["", " ", "a", "b", "c", "d", "e"]
 WIDTHS = [1, 8, 64, 517, 1200]
+_UNSET = object()
 
 
-def _save_bibocr_checkpoint(path: Path, model_cls: type[Resnet60Model]) -> Resnet60Model:
+def _save_bibocr_checkpoint(
+    path: Path,
+    model_cls: type[Resnet60Model],
+    *,
+    text_order: object = _UNSET,
+) -> Resnet60Model:
     torch.manual_seed(11)
     model = model_cls(default_model_config(classes=len(CHARSET), temperature=-1.0, lstm_layers=2))
     with torch.no_grad():
@@ -36,19 +43,19 @@ def _save_bibocr_checkpoint(path: Path, model_cls: type[Resnet60Model]) -> Resne
             image_lengths=torch.tensor([8]),
         )
     model.eval()
-    torch.save(
-        {
-            "format": "bibocr-pytorch-v1",
-            "classes": len(CHARSET),
-            "line_height": LINE_HEIGHT,
-            "charset": CHARSET,
-            "blank_index": 0,
-            "temperature": -1.0,
-            "lstm_layers": 2,
-            "state_dict": model.state_dict(),
-        },
-        path,
-    )
+    payload: dict[str, object] = {
+        "format": "bibocr-pytorch-v1",
+        "classes": len(CHARSET),
+        "line_height": LINE_HEIGHT,
+        "charset": CHARSET,
+        "blank_index": 0,
+        "temperature": -1.0,
+        "lstm_layers": 2,
+        "state_dict": model.state_dict(),
+    }
+    if text_order is not _UNSET:
+        payload["text_order"] = text_order
+    torch.save(payload, path)
     return model
 
 
@@ -67,10 +74,12 @@ def test_bibocr_onnx_export_matches_pytorch_across_widths(
     assert metadata.arch == arch_name
     assert metadata.classes == len(CHARSET)
     assert metadata.line_height == LINE_HEIGHT
+    assert metadata.text_order == "logical"
 
-    session, charset, line_height = _load_session(str(onnx_path), None)
+    session, charset, line_height, text_order = _load_session(str(onnx_path), None)
     assert charset == CHARSET
     assert line_height == LINE_HEIGHT
+    assert text_order == "logical"
 
     rng = np.random.default_rng(42)
     with torch.no_grad():
@@ -85,6 +94,43 @@ def test_bibocr_onnx_export_matches_pytorch_across_widths(
             pt_out = model(torch.from_numpy(tensor), image_lengths=torch.from_numpy(lengths))
             assert int(np.asarray(ort_len)[0]) == int(pt_out["out_len"].numpy()[0])
             assert float(np.max(np.abs(np.asarray(ort_logits) - pt_out["logits"].numpy()))) < 1e-4
+
+
+@pytest.mark.parametrize(
+    ("saved_text_order", "expected_text_order"),
+    [
+        (_UNSET, "logical"),
+        ("logical", "logical"),
+        ("display", "display"),
+    ],
+)
+def test_bibocr_onnx_export_round_trips_text_order(
+    tmp_path: Path, saved_text_order: object, expected_text_order: str
+) -> None:
+    ckpt_path = tmp_path / "slim.pt"
+    onnx_path = tmp_path / "slim.onnx"
+    _save_bibocr_checkpoint(ckpt_path, Resnet60SlimModel, text_order=saved_text_order)
+
+    metadata = export_bibocr_onnx(ckpt_path, onnx_path)
+    assert metadata.text_order == expected_text_order
+
+    embedded = {entry.key: entry.value for entry in onnx.load(str(onnx_path)).metadata_props}
+    assert embedded["text_order"] == expected_text_order
+
+    _, _, _, loaded_text_order = _load_session(str(onnx_path), None)
+    assert loaded_text_order == expected_text_order
+
+
+@pytest.mark.parametrize("bad_text_order", ["rtl", "", "visual", 123, None])
+def test_bibocr_onnx_export_rejects_invalid_text_order(
+    tmp_path: Path, bad_text_order: object
+) -> None:
+    ckpt_path = tmp_path / "bad.pt"
+    onnx_path = tmp_path / "bad.onnx"
+    _save_bibocr_checkpoint(ckpt_path, Resnet60SlimModel, text_order=bad_text_order)
+
+    with pytest.raises(BibocrCheckpointError, match="text_order"):
+        export_bibocr_onnx(ckpt_path, onnx_path)
 
 
 def test_exported_bibocr_onnx_runs_through_runtime_adapter(tmp_path: Path) -> None:

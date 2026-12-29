@@ -6,6 +6,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import torch
 from torch import Tensor
@@ -22,6 +23,9 @@ class BibocrCheckpointError(ValueError):
     """Raised when a BibOCR PyTorch checkpoint cannot be loaded."""
 
 
+TextOrder = Literal["display", "logical"]
+
+
 @dataclass(frozen=True)
 class BibocrCheckpointMetadata:
     classes: int
@@ -31,6 +35,7 @@ class BibocrCheckpointMetadata:
     temperature: float = -1.0
     lstm_layers: int = 2
     arch: str = "slim"
+    text_order: TextOrder = "logical"
 
 
 def _detect_arch(
@@ -67,6 +72,7 @@ def _metadata_from_checkpoint(
     temperature = checkpoint.get("temperature", -1.0)
     blank_index = checkpoint.get("blank_index", 0)
     lstm_layers = checkpoint.get("lstm_layers", 2)
+    raw_text_order = checkpoint.get("text_order", "logical")
     if (
         not isinstance(classes, int)
         or isinstance(classes, bool)
@@ -88,6 +94,12 @@ def _metadata_from_checkpoint(
         or lstm_layers < 1
     ):
         raise BibocrCheckpointError("invalid BibOCR checkpoint metadata")
+    if raw_text_order == "display":
+        text_order: TextOrder = "display"
+    elif raw_text_order == "logical":
+        text_order = "logical"
+    else:
+        raise BibocrCheckpointError(f"invalid BibOCR checkpoint text_order: {raw_text_order!r}")
     return BibocrCheckpointMetadata(
         classes=classes,
         line_height=line_height,
@@ -96,6 +108,7 @@ def _metadata_from_checkpoint(
         temperature=float(temperature),
         lstm_layers=lstm_layers,
         arch=arch_name,
+        text_order=text_order,
     )
 
 

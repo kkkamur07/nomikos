@@ -16,6 +16,7 @@ def test_inference_registry_returns_yaml(client: TestClient):
     assert {
         "syriac-ppocr-v1",
         "west_syriac-bibocr-v2",
+        "east_syriac-bibocr-v2",
         "greek-bibocr-v2",
         "coptic-bibocr-v2",
         "armenian-bibocr-v2",

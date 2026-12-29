@@ -250,6 +250,7 @@ def test_no_torch_remains_in_the_inference_import_graph() -> None:
         "    'nomikos_inference.architectures.ppocr_rec.adapter',\n"
         "    'nomikos_inference.architectures.ppocr_rec.preprocessing',\n"
         "    'nomikos_inference.architectures.ppocr_rec.bidi',\n"
+        "    'nomikos_inference.architectures.shared.bidi',\n"
         "    'nomikos_inference.architectures.blla',\n"
         "    'nomikos_inference.architectures.blla.blla',\n"
         "    'nomikos_inference.architectures.blla.blla_runtime',\n"
@@ -258,7 +259,7 @@ def test_no_torch_remains_in_the_inference_import_graph() -> None:
         "    importlib.import_module(name)\n"
         "leaked = sorted(\n"
         "    m for m in sys.modules\n"
-        "    if m.split('.')[0] in {'torch', 'torchvision', 'safetensors', 'kraken'}\n"
+        "    if m.split('.')[0] in {'torch', 'torchvision', 'safetensors', 'kraken', 'bidi'}\n"
         ")\n"
         "print(','.join(leaked))\n"
     )

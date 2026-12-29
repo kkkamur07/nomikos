@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 
@@ -19,6 +20,7 @@ from nomikos_inference.architectures.artifact import ArtifactHandle, resolve_art
 from nomikos_inference.architectures.bibocr.preprocessing import (
     preprocess_line_image_bytes_to_bibocr_tensor,
 )
+from nomikos_inference.architectures.shared.bidi import reorder_display_to_logical
 from nomikos_inference.architectures.shared.onnx_session import (
     OnnxSession,
     cached_session_loader,
@@ -32,6 +34,7 @@ from nomikos_inference.architectures.shared.transcribe import (
 from nomikos_inference.contracts.transcribe import TranscribeRunResponse
 
 BIBOCR_ARTIFACT_SUFFIXES = frozenset({".onnx"})
+TextOrder = Literal["display", "logical"]
 
 
 class BibocrUnavailableError(RuntimeError):
@@ -66,7 +69,20 @@ def _checked_charset(metadata: Mapping[str, str], classes: int) -> list[str]:
     return charset
 
 
-def _checked_bibocr_session(session: OnnxSession) -> tuple[OnnxSession, list[str], int]:
+def _checked_text_order(metadata: Mapping[str, str]) -> TextOrder:
+    text_order = metadata.get("text_order", "logical")
+    if text_order == "display":
+        return "display"
+    if text_order == "logical":
+        return "logical"
+    raise BibocrUnavailableError(
+        f"BibOCR ONNX artifact has an unsupported text_order: {text_order!r}"
+    )
+
+
+def _checked_bibocr_session(
+    session: OnnxSession,
+) -> tuple[OnnxSession, list[str], int, TextOrder]:
     """Validate metadata and IO signature of a ``bibocr-onnx-v1`` graph."""
     metadata = session.get_modelmeta().custom_metadata_map
     if metadata.get("format") != "bibocr-onnx-v1":
@@ -79,19 +95,20 @@ def _checked_bibocr_session(session: OnnxSession) -> tuple[OnnxSession, list[str
         raise BibocrUnavailableError("BibOCR ONNX artifact has an unsupported input polarity")
     if metadata.get("paper_value") != "0":
         raise BibocrUnavailableError("BibOCR ONNX artifact has an unsupported paper value")
+    text_order = _checked_text_order(metadata)
     charset = _checked_charset(metadata, classes)
     if not {"image", "image_lengths"}.issubset({input_.name for input_ in session.get_inputs()}):
         raise BibocrUnavailableError("BibOCR ONNX artifact has incompatible inputs")
     if not {"logits", "out_len"}.issubset({output.name for output in session.get_outputs()}):
         raise BibocrUnavailableError("BibOCR ONNX artifact has incompatible outputs")
-    return session, charset, line_height
+    return session, charset, line_height, text_order
 
 
 @cached_session_loader("bibocr", unavailable=BibocrUnavailableError)
 def _load_session(
     model_path: str,
     fingerprint: tuple[int, int] | None = None,
-) -> tuple[OnnxSession, list[str], int]:
+) -> tuple[OnnxSession, list[str], int, TextOrder]:
     """Open a session and read the codec the graph carries with it."""
     return open_checked_session(
         model_path,
@@ -119,8 +136,8 @@ def _decode_greedy(
             last_label = label
             continue
         if label != last_label:
-            char = charset[label] if label < len(charset) else ""
-            if char:
+            grapheme = charset[label] if label < len(charset) else ""
+            for char in grapheme:
                 text_parts.append(char)
                 confidences.append(float(softmax[index, label]))
         elif confidences:
@@ -155,7 +172,7 @@ def _run_onnx_transcribe_many(
     *,
     handle: ArtifactHandle,
 ) -> list[TranscribeRunResponse | TranscribeLineFailure]:
-    session, charset, line_height = _load_session(handle.path, handle.fingerprint)
+    session, charset, line_height, text_order = _load_session(handle.path, handle.fingerprint)
 
     responses: list[TranscribeRunResponse | TranscribeLineFailure] = []
     for index, image_bytes in enumerate(line_images):
@@ -181,6 +198,8 @@ def _run_onnx_transcribe_many(
             softmax = np.exp(logits)
             softmax /= np.sum(softmax, axis=-1, keepdims=True)
             text, confidences = _decode_greedy(softmax, charset=charset)
+            if text_order == "display":
+                text, confidences = reorder_display_to_logical(text, confidences)
             responses.append(response_from_decoded(text, confidences))
         except Exception as error:  # noqa: BLE001 - per-line isolation is the point
             responses.append(TranscribeLineFailure(index=index, error=error))

@@ -113,3 +113,42 @@ def test_explicit_levels_remove_x9_characters_and_bump_l() -> None:
     levels, visual = resolve_levels(["RLE", "L", "PDF", "R"], [0x202B, 65, 0x202C, 0x05D0], 0)
     assert levels == [None, 2, None, 1]
     assert visual == [3, 1]
+
+
+def test_l3_keeps_combining_marks_after_rtl_base_and_preserves_index_map() -> None:
+    from nomikos_inference.architectures.shared.bidi import (
+        get_display_map_l3,
+        reorder_display_to_logical,
+    )
+
+    # Default get_display_map stays kraken-compatible (no L3).
+    assert get_display_map("א\u0301x", None) == ("x\u0301א", [2, 1, 0])
+
+    # With Rule L3, combining marks stay after their base character in RTL runs.
+    text, order = get_display_map("א\u0301x", None, apply_l3=True)
+    assert text == "xא\u0301"
+    assert order == [2, 0, 1]
+    assert get_display_map_l3("א\u0301x", None) == ("xא\u0301", [2, 0, 1])
+
+    # Multi-mark Syriac round-trip preserves both character order and 1:1 confidences.
+    logical = "ܕܹܝܢ܃ ܝ̣ܕܲܥܬ̣ܵܐ"
+    display, disp_order = get_display_map_l3(logical, None)
+    assert display == "ܐܬ̣ܵܥܕܲܝ̣ ܃ܢܝܕܹ"
+    assert sorted(disp_order) == list(range(len(logical)))
+
+    display_confs = [round(0.5 + 0.03 * i, 4) for i in range(len(display))]
+    restored, restored_confs = reorder_display_to_logical(display, display_confs)
+    assert restored == logical
+    _, inv_order = get_display_map_l3(display, None)
+    assert restored_confs == [display_confs[i] for i in inv_order]
+
+
+def test_l3_matches_python_bidi_on_orphan_marks_brackets_digits_and_ltr() -> None:
+    from nomikos_inference.architectures.shared.bidi import get_display_map_l3
+
+    # Leading combining marks before RTL base stay in logical order.
+    assert get_display_map_l3("\u0735\u0741ܐܒ", None) == ("ܒܐ\u0735\u0741", [3, 2, 0, 1])
+    # Brackets and digits inside RTL.
+    assert get_display_map_l3("ܐܒ (123) ܓܕ", None)[0] == "ܕܓ (123) ܒܐ"
+    # Pure LTR with combining marks is unchanged.
+    assert get_display_map_l3("α\u0301\u0313β", None) == ("α\u0301\u0313β", [0, 1, 2, 3])

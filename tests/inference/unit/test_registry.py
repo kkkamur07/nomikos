@@ -24,6 +24,7 @@ ARCHIVED_V1_TRANSCRIBE_MODEL_IDS = (
 ACTIVE_TRANSCRIBE_MODEL_IDS = (
     "syriac-ppocr-v1",
     "west_syriac-bibocr-v2",
+    "east_syriac-bibocr-v2",
     "greek-bibocr-v2",
     "coptic-bibocr-v2",
     "armenian-bibocr-v2",
@@ -31,6 +32,7 @@ ACTIVE_TRANSCRIBE_MODEL_IDS = (
 
 BIBOCR_TRANSCRIBE_MODEL_IDS = (
     "west_syriac-bibocr-v2",
+    "east_syriac-bibocr-v2",
     "greek-bibocr-v2",
     "coptic-bibocr-v2",
     "armenian-bibocr-v2",

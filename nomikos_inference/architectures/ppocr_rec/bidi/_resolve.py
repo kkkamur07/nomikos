@@ -206,7 +206,39 @@ def resolve_levels(
     return levels, _visual_order(levels, keep)
 
 
-def get_display_map(text: str, base_dir: Literal["L", "R"] | None = None) -> tuple[str, list[int]]:
+def _apply_l3(visual: list[int], levels: list[int | None], types: list[str]) -> list[int]:
+    """Rule L3: place combining marks after their base character in RTL runs.
+
+    After L2 reverses an odd-level run, a logical cluster ``[base, m1, m2]``
+    sits in visual order as ``[m2, m1, base]`` at the same odd embedding level.
+    Reversing ``[m2, m1, base]`` restores ``[base, m1, m2]``. An orphan
+    odd-level ``NSM`` run with no following base at the same level (e.g.
+    leading combining marks in logical order) is reversed in place so the marks
+    keep their logical order, matching ``python-bidi`` (Rust ``unicode-bidi``).
+    """
+    out = list(visual)
+    i = 0
+    n = len(out)
+    while i < n:
+        lvl = level_at(levels, out[i])
+        if lvl % 2 and types[out[i]] == "NSM":
+            j = i + 1
+            while j < n and level_at(levels, out[j]) == lvl and types[out[j]] == "NSM":
+                j += 1
+            end = j + 1 if j < n and level_at(levels, out[j]) == lvl else j
+            out[i:end] = out[i:end][::-1]
+            i = end
+        else:
+            i += 1
+    return out
+
+
+def get_display_map(
+    text: str,
+    base_dir: Literal["L", "R"] | None = None,
+    *,
+    apply_l3: bool = False,
+) -> tuple[str, list[int]]:
     """Reorder a string from logical order into display order (UAX #9).
 
     The text is treated as a single paragraph. Returns the reordered string
@@ -214,6 +246,11 @@ def get_display_map(text: str, base_dir: Literal["L", "R"] | None = None) -> tup
     (e.g. parentheses in right-to-left runs) are replaced by their mirror
     image; explicit directional formatting characters (LRE, RLE, LRO, RLO,
     PDF, LRI, RLI, FSI, PDI) and BN-class characters are removed.
+
+    By default ``apply_l3`` is ``False`` to match kraken 7.1.1 verbatim (used
+    by ``ppocr_rec``). Pass ``apply_l3=True`` to also apply UAX #9 Rule L3 so
+    combining marks remain after their base character in RTL runs, matching
+    ``python-bidi`` (used by BibOCR ``text_order="display"`` models).
     """
     if base_dir not in (None, "L", "R"):
         raise ValueError(f"Invalid base direction {base_dir!r}")
@@ -224,11 +261,12 @@ def get_display_map(text: str, base_dir: Literal["L", "R"] | None = None) -> tup
     else:
         para_level = 0 if base_dir == "L" else 1
     levels, visual = resolve_levels(types, cps, para_level)
+    filtered = [k for k in visual if types[k] not in ISOLATES]
+    if apply_l3:
+        filtered = _apply_l3(filtered, levels, types)
     display = []
     order = []
-    for k in visual:
-        if types[k] in ISOLATES:
-            continue
+    for k in filtered:
         cp = cps[k]
         # L4
         if level_at(levels, k) % 2 and cp in MIRRORED:

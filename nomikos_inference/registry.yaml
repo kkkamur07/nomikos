@@ -48,10 +48,28 @@ models:
     versions:
       stable:
         weights_source: hf://nomikos-project/syriac-htr-calamari@stable
-        # HF branch `v2` (West Syriac only; test CER 0.0899, WER 0.3593, exact 0.2907 over 65 classes).
-        # Verified PyTorch <-> ONNX exact greedy match across widths 1..1200.
-        hub_revision: 5bb30baea1f30dfc9f9c13b57d1ed705e11cb518
-        artifact_sha256: f6c2b3c172b7ebb088aba0fb597dc3e918798f30cbe69268203425aff723a6e0
+        # HF branch `v2` (West Syriac only; test CER 0.0712 over 43 classes, text_order="display").
+        # Verified PyTorch <-> ONNX exact greedy match and L3 bidi parity with python-bidi.
+        hub_revision: ad47b7eafcc0b44117e7016c141cc288563cebe1
+        artifact_sha256: 51f4d1f776fa8e4a33bbd52d848931c60d8c5c2ca9eadd46b461cdd6f71176ab
+
+  east_syriac-bibocr-v2:
+    display_name: syriac-east-v2
+    task: transcribe
+    architecture: bibocr
+    device: cpu
+    host_eligibility: local
+    line_crop: polygon-white
+    line_crop_padding: 12
+    versions:
+      stable:
+        # `@stable` is the registry tag required by resolve_hf_weights_source;
+        # `hub_revision` pins the immutable commit on HF branch `v2`.
+        weights_source: hf://nomikos-project/east-syriac-htr-calamari@stable
+        # HF branch `v2` (East Syriac only; test CER 0.1100 over 41 classes, text_order="display").
+        # Verified PyTorch <-> ONNX exact greedy match and L3 bidi parity with python-bidi.
+        hub_revision: 1c3f52fc2949ddfd8db08e22c4da6bf91e6e7cf2
+        artifact_sha256: 0df6016350ef87e9b57c12a34522f75f4641f390329a1d64b3a3fb28c22aa882
 
   greek-bibocr-v2:
     display_name: greek-v2

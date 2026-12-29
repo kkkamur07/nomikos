@@ -21,6 +21,7 @@ from nomikos_inference.architectures.bibocr.preprocessing import (
     preprocess_line_array_to_bibocr_tensor,
     preprocess_line_image_bytes_to_bibocr_tensor,
 )
+from nomikos_inference.architectures.shared.bidi import reorder_display_to_logical
 from tests.fixtures.paths import REPO_ROOT, TRANSCRIBE_LINE
 
 _LINE_HEIGHT = 48
@@ -148,3 +149,66 @@ def test_bibocr_decoder_matches_training_codec(labels: list[int]) -> None:
     text, confidences = _decode_greedy(softmax, charset=charset)
     assert text == codec.decode_ctc(list(np.argmax(softmax, axis=1)))
     assert len(confidences) == len(text)
+
+
+_DISPLAY_ORDER_PARITY_CASES = [
+    # Vocalized East Syriac (Alqosh 65 line 0)
+    "ܠܡܵܪܝ ܝܼܫܘܿܥܒܿܘܿܟܼܬܿ ܡܸܛܪܵܦܘܿܠܹܝܛܿܐ ܕܪܝܼܘܲܕܪܫܹܝܪ܀",
+    # Vocalized West Syriac with mixed punctuation and diacritics
+    "ܕܹܝܢ܃ ܝ̣ܕܲܥܬ̣ܵܐ",
+    # Multi-mark clusters (2 and 3 combining marks on one base)
+    "ܐ\u0730\u0741ܒ\u0732\u0742\u0735",
+    # Leading combining marks before RTL base
+    "\u0735ܐܒ",
+    "\u0735\u0741ܐܒ",
+    # Digits and brackets inside Syriac
+    "ܐܒ (123) ܓܕ",
+    "ܐܒ 123 ܓܕ",
+    "ܐ(\u0735\u0741ܒ)",
+    "(ܐ\u0735\u0741)",
+    # Mixed RTL + LTR
+    "ܐ\u0735\u0741 a\u0301b ܒ\u0732",
+    "abc ܐ\u0735\u0741ܒ def",
+    # Pure LTR scripts (Greek with combining marks, Armenian, Coptic)
+    "α\u0301\u0313βγ καὶ",
+    "Հայերեն",
+    "Ⲁⲃⲅ",
+]
+
+
+@pytest.mark.parametrize("logical_line", _DISPLAY_ORDER_PARITY_CASES)
+def test_bibocr_display_order_decode_matches_training_python_bidi(logical_line: str) -> None:
+    """Pure-Python L3 bidi in serving must match ``CharacterCodec.decode_logits`` 1:1."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("bidi")
+    CharacterCodec = _load_training_codec()
+
+    codec = CharacterCodec.from_texts([logical_line], text_order="display")
+    display_target = codec.to_target_order(logical_line)
+    target_ids = codec.encode(display_target).tolist()
+
+    # Build synthetic CTC logits that emit display_target (separated by blanks so
+    # repeated characters stay distinct).
+    frames = max(1, len(target_ids) * 2 - 1)
+    logits = np.full((frames, codec.classes), -5.0, dtype=np.float32)
+    for pos, token_id in enumerate(target_ids):
+        logits[pos * 2, token_id] = 4.0 + 0.1 * pos
+        if pos + 1 < len(target_ids):
+            logits[pos * 2 + 1, 0] = 6.0
+
+    # Training decode via CharacterCodec.decode_logits (uses python-bidi)
+    expected = codec.decode_logits(
+        torch.from_numpy(logits).unsqueeze(0),
+        torch.tensor([frames], dtype=torch.long),
+    )[0]
+
+    # Serving decode via _decode_greedy + pure-Python L3 reorder_display_to_logical
+    shifted = logits - np.max(logits, axis=-1, keepdims=True)
+    softmax = np.exp(shifted)
+    softmax /= np.sum(softmax, axis=-1, keepdims=True)
+    raw_text, raw_confidences = _decode_greedy(softmax, charset=list(codec.charset))
+    actual, confidences = reorder_display_to_logical(raw_text, raw_confidences)
+
+    assert actual == expected
+    assert len(confidences) == len(actual)
+    assert sorted(confidences) == pytest.approx(sorted(raw_confidences))
