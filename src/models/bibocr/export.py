@@ -10,6 +10,7 @@ from torch import Tensor, nn
 
 from .checkpoint import BibocrCheckpointMetadata, load_bibocr_checkpoint
 from .model import BibocrTorchModel
+from .textorder import TEXT_ORDER_KEY
 
 
 def export_bibocr_onnx(
@@ -55,7 +56,6 @@ class _OnnxWrapper(nn.Module):
 
 
 def _metadata(metadata: BibocrCheckpointMetadata) -> dict[str, str]:
-    # TODO: export metadata.text_order; serving must reorder "display" output to logical.
     return {
         "format": "bibocr-onnx-v1",
         "architecture": "bibocr",
@@ -66,4 +66,5 @@ def _metadata(metadata: BibocrCheckpointMetadata) -> dict[str, str]:
         "line_height": str(metadata.line_height),
         "charset": json.dumps(list(metadata.charset), ensure_ascii=False),
         "blank_index": "0",
+        TEXT_ORDER_KEY: metadata.text_order,
     }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,13 +19,14 @@ from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 
 from ...augmentation.augmentation import DEFAULT_COPIES
 from ...early_stopping import EarlyStoppingCallback
-
 from ...metrics.languages import language_indices
 from ...metrics.metrics import (
     compute_reference_length_counts,
     compute_sequence_length_metrics,
     compute_text_metrics,
 )
+from .arch import DEFAULT_ARCH as _DEFAULT_ARCH
+from .arch import MODELS as _ARCH_MODELS
 from .checkpoint import load_bibocr_checkpoint, save_bibocr_checkpoint
 from .codec import CharacterCodec
 from .config import default_model_config
@@ -32,14 +34,14 @@ from .ctc_steps import ctc_step_report, write_ctc_step_report
 from .data import (
     BibocrAugmentedDataset,
     BibocrLineDataset,
-    collect_samples,
     collate_ctc,
+    collect_samples,
     repeat_syriac_2024_train,
 )
 from .model import BibocrTorchModel
-from .textorder import TEXT_ORDER_KEY, TextOrder
+from .textorder import TEXT_ORDER_KEY, TextOrder, require_text_order
 
-from .arch import DEFAULT_ARCH as _DEFAULT_ARCH, MODELS as _ARCH_MODELS
+LOGGER = logging.getLogger(__name__)
 
 # Rebound by src.models.bibocr.arch.apply(); slim is the default encoder width.
 MODEL_CLASS: type[BibocrTorchModel] = _ARCH_MODELS[_DEFAULT_ARCH]
@@ -542,9 +544,27 @@ def _initial_model(
     resume_checkpoint = _trainer_checkpoint(settings)
     if resume_checkpoint is not None:
         metadata = _read_metadata(resume_checkpoint / _METADATA_FILENAME)
-        codec = CharacterCodec(
-            tuple(metadata["charset"]), metadata.get(TEXT_ORDER_KEY, "logical")
-        )
+        resumed_line_height = metadata.get("line_height")
+        if (
+            not isinstance(resumed_line_height, int)
+            or isinstance(resumed_line_height, bool)
+            or resumed_line_height != settings.line_height
+        ):
+            raise ValueError(
+                "Resumed line height must match the checkpoint: "
+                f"{resumed_line_height}, received {settings.line_height}."
+            )
+        configured_text_order = require_text_order(settings.text_order)
+        resumed_text_order = require_text_order(metadata.get(TEXT_ORDER_KEY, "logical"))
+        if configured_text_order != resumed_text_order:
+            LOGGER.warning(
+                "Resuming checkpoint %s with checkpoint text_order=%r instead of configured "
+                "text_order=%r to keep mid-run targets consistent.",
+                resume_checkpoint,
+                resumed_text_order,
+                configured_text_order,
+            )
+        codec = CharacterCodec(tuple(metadata["charset"]), resumed_text_order)
         return (
             MODEL_CLASS(
                 default_model_config(
@@ -569,9 +589,25 @@ def _initial_model(
                 "Fine-tuning line height must match the checkpoint: "
                 f"{metadata.line_height}, received {settings.line_height}."
             )
-        codec = CharacterCodec(metadata.charset, settings.text_order)
+        configured_text_order = require_text_order(settings.text_order)
+        if metadata.text_order != configured_text_order:
+            LOGGER.warning(
+                "Fine-tuning checkpoint %s trained with text_order=%r using configured "
+                "text_order=%r; training targets will use %r.",
+                settings.checkpoint,
+                metadata.text_order,
+                configured_text_order,
+                configured_text_order,
+            )
+        codec = CharacterCodec(metadata.charset, configured_text_order)
         unsupported = sorted(
-            {character for sample in samples for character in sample.text} - set(codec.charset)
+            {
+                character
+                for sample in samples
+                for text in (sample.text, codec.to_target_order(sample.text))
+                for character in text
+            }
+            - set(codec.charset)
         )
         if unsupported:
             model, codec = _expand_checkpoint_charset(

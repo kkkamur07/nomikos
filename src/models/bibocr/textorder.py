@@ -27,8 +27,16 @@ TEXT_ORDER_KEY = "text_order"
 def to_display_order(text: str) -> str:
     """Return ``text`` as it reads left to right on the page.
 
-    The base direction is detected from the text, so left-to-right lines come
-    back unchanged. Combining marks stay behind their base letter.
+    The base direction is detected from the text (``base_dir=None``), so
+    left-to-right lines come back unchanged and combining marks stay behind
+    their base letter.
+
+    Caveat: because ``base_dir=None`` infers paragraph direction from the first
+    strong directional character, a mixed RTL line ending with strong LTR
+    characters (for example a Syriac line with a trailing Latin folio reference
+    such as ``f.12r``) places the LTR run first in display order, so the
+    inverse ``to_logical_order`` call detects an LTR base direction and does
+    not round-trip the RTL word order.
     """
     return get_display(text, base_dir=None)
 
@@ -36,10 +44,12 @@ def to_display_order(text: str) -> str:
 def to_logical_order(text: str) -> str:
     """Undo ``to_display_order``.
 
-    ``get_display`` is its own inverse for simple right-to-left lines, so the
-    same call is used both ways. Rare lines do not round trip, for example one
-    that starts with a combining mark; compare metrics against the original
-    text, never against a reordered copy.
+    ``get_display`` is its own inverse for pure right-to-left lines (including
+    embedded digits and punctuation), so the same ``base_dir=None`` call is
+    used both ways. Rare lines do not round trip — for example lines starting
+    with a combining mark, or mixed RTL lines with trailing strong LTR runs
+    such as Latin folio references; compare metrics against the original text,
+    never against a reordered copy.
     """
     return get_display(text, base_dir=None)
 

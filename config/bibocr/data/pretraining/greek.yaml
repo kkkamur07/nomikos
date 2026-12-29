@@ -1,0 +1,9 @@
+# @package _global_
+
+data:
+  # Override via Hydra (`data.dir=/path/to/dataset`) if stored outside the default local data tree.
+  dir: data/processed/greek/pretraining
+  train_split: train
+  validation_split: val
+  test_split: test
+  text_order: display

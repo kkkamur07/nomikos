@@ -23,6 +23,7 @@ from src.models.bibocr.arch import Resnet60SlimModel  # noqa: E402
 from src.models.bibocr.checkpoint import save_bibocr_checkpoint  # noqa: E402
 from src.models.bibocr.config import default_model_config  # noqa: E402
 from src.models.bibocr.export import export_bibocr_onnx  # noqa: E402
+from src.models.bibocr.textorder import TEXT_ORDER_KEY, TextOrder  # noqa: E402
 
 LINE_HEIGHT = 48
 CHARSET = ["", " ", "a", "b", "c", "d", "e"]
@@ -39,11 +40,12 @@ REQUIRED_METADATA_KEYS = frozenset(
         "line_height",
         "charset",
         "blank_index",
+        TEXT_ORDER_KEY,
     }
 )
 
 
-def _tiny_checkpoint(path: Path) -> Resnet60SlimModel:
+def _tiny_checkpoint(path: Path, *, text_order: TextOrder = "logical") -> Resnet60SlimModel:
     """A random-weight ResNet slim model saved in ``bibocr-pytorch-v1`` format."""
     torch.manual_seed(7)
     model = Resnet60SlimModel(
@@ -55,7 +57,9 @@ def _tiny_checkpoint(path: Path) -> Resnet60SlimModel:
             image_lengths=torch.tensor([8]),
         )
     model.eval()
-    save_bibocr_checkpoint(path, model, charset=CHARSET, line_height=LINE_HEIGHT)
+    save_bibocr_checkpoint(
+        path, model, charset=CHARSET, line_height=LINE_HEIGHT, text_order=text_order
+    )
     return model
 
 
@@ -73,10 +77,13 @@ def test_trainer_export_produces_a_servable_artifact(tmp_path: Path) -> None:
 
     embedded = {entry.key: entry.value for entry in onnx.load(str(destination)).metadata_props}
     assert REQUIRED_METADATA_KEYS.issubset(frozenset(embedded))
+    assert embedded[TEXT_ORDER_KEY] == "logical"
 
-    session, charset, line_height = _load_session(str(destination), None)
+    session, charset, line_height, *rest = _load_session(str(destination), None)
     assert line_height == LINE_HEIGHT
     assert len(charset) == len(CHARSET)
+    if rest:
+        assert rest == ["logical"]
 
     out_lens: list[int] = []
     with torch.no_grad():
@@ -96,3 +103,16 @@ def test_trainer_export_produces_a_servable_artifact(tmp_path: Path) -> None:
             assert float(np.max(np.abs(logits - expected["logits"].numpy()))) < 1e-4
             out_lens.append(int(np.asarray(out_len)[0]))
     assert out_lens == sorted(out_lens) and len(set(out_lens)) == len(out_lens)
+
+
+@pytest.mark.parametrize("text_order", ["display", "logical"])
+def test_trainer_export_writes_text_order_metadata(tmp_path: Path, text_order: TextOrder) -> None:
+    checkpoint = tmp_path / f"{text_order}.pt"
+    destination = tmp_path / f"{text_order}.onnx"
+    _tiny_checkpoint(checkpoint, text_order=text_order)
+
+    metadata = export_bibocr_onnx(checkpoint, destination)
+    assert metadata.text_order == text_order
+
+    embedded = {entry.key: entry.value for entry in onnx.load(str(destination)).metadata_props}
+    assert embedded[TEXT_ORDER_KEY] == text_order

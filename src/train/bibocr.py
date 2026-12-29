@@ -18,7 +18,6 @@ from ..models.bibocr.arch import apply as apply_arch
 from ..models.bibocr.evaluate import evaluate_checkpoint
 from ..models.bibocr.trainer import BibocrTrainingSettings, train_bibocr
 
-
 LOGGER = logging.getLogger(__name__)
 
 
@@ -38,22 +37,11 @@ def _copies(node: DictConfig) -> dict[str, int]:
     return {str(tier): int(count) for tier, count in copies.items()}
 
 
-@hydra.main(version_base=None, config_path="../../config/bibocr", config_name="configs")
-def main(cfg: DictConfig) -> None:
-    apply_arch(str(cfg.model.get("arch", "slim")))
-    _set_seed(int(cfg.training.seed))
-    data_root = Path(to_absolute_path(cfg.data.dir)).expanduser().resolve()
-    run_name = str(cfg.wandb.name) if cfg.wandb.name is not None else "bibocr"
-    output_dir = Path(to_absolute_path(cfg.output.root)).expanduser().resolve() / run_name
-    output_dir.mkdir(parents=True, exist_ok=True)
-    OmegaConf.update(cfg, "output.root", str(output_dir), merge=False)
-    checkpoint = (
-        Path(to_absolute_path(cfg.training.checkpoint)).expanduser().resolve()
-        if cfg.training.checkpoint is not None
-        else None
-    )
+def _training_settings(
+    cfg: DictConfig, checkpoint: Path | None
+) -> BibocrTrainingSettings:
     patience = cfg.training.get("early_stopping_patience")
-    settings = BibocrTrainingSettings(
+    return BibocrTrainingSettings(
         mode=str(cfg.training.mode),
         checkpoint=checkpoint,
         epochs=int(cfg.training.epochs),
@@ -62,7 +50,7 @@ def main(cfg: DictConfig) -> None:
         learning_rate=float(cfg.training.learning_rate),
         weight_decay=float(cfg.training.weight_decay),
         line_height=int(cfg.model.line_height),
-        text_order=str(cfg.data.text_order),
+        text_order=str(cfg.data.get("text_order", "display")),
         device=str(cfg.training.device),
         temperature=float(cfg.model.temperature),
         lstm_layers=int(cfg.model.lstm_layers),
@@ -84,6 +72,23 @@ def main(cfg: DictConfig) -> None:
         early_stopping_min_delta=float(cfg.training.get("early_stopping_min_delta", 0.0)),
         seed=int(cfg.training.seed),
     )
+
+
+@hydra.main(version_base=None, config_path="../../config/bibocr", config_name="configs")
+def main(cfg: DictConfig) -> None:
+    apply_arch(str(cfg.model.get("arch", "slim")))
+    _set_seed(int(cfg.training.seed))
+    data_root = Path(to_absolute_path(cfg.data.dir)).expanduser().resolve()
+    run_name = str(cfg.wandb.name) if cfg.wandb.name is not None else "bibocr"
+    output_dir = Path(to_absolute_path(cfg.output.root)).expanduser().resolve() / run_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    OmegaConf.update(cfg, "output.root", str(output_dir), merge=False)
+    checkpoint = (
+        Path(to_absolute_path(cfg.training.checkpoint)).expanduser().resolve()
+        if cfg.training.checkpoint is not None
+        else None
+    )
+    settings = _training_settings(cfg, checkpoint)
     (output_dir / "config.yaml").write_text(OmegaConf.to_yaml(cfg, resolve=True), encoding="utf-8")
     log_dir = (
         Path(to_absolute_path(cfg.logging.root)).expanduser().resolve()

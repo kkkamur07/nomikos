@@ -25,7 +25,7 @@ data/estebanData
 data/labelledData
 dataset/
 outputs/
-output/
+/output/
 model/data/
 model/outputs/
 nomikos/data/
@@ -68,7 +68,7 @@ lerna-debug.log*
 *.sln
 *.sw?
 
-data/
+/data/
 .vercel
 .lgraph/
 

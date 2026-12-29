@@ -1,0 +1,5 @@
+# @package _global_
+
+output:
+  # Override via Hydra (`output.root=/path/to/runs`) to change the checkpoint output root.
+  root: var/runs/bibocr

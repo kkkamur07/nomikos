@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 import torch
 from torch import Tensor
@@ -42,7 +42,16 @@ class CharacterCodec:
     def from_texts(
         cls, texts: Iterable[str], *, text_order: TextOrder = "logical"
     ) -> CharacterCodec:
-        return cls(("", *sorted({character for text in texts for character in text})), text_order)
+        require_text_order(text_order)
+        characters: set[str] = set()
+        for text in texts:
+            characters.update(text)
+            if text_order == "display":
+                # Bidi mirroring can emit paired brackets (e.g. '[' -> ']') that do
+                # not appear in the logical text; include both so strict CTC target
+                # encoding never fails with OOV.
+                characters.update(to_display_order(text))
+        return cls(("", *sorted(characters)), text_order)
 
     def __post_init__(self) -> None:
         if (

@@ -28,7 +28,9 @@ def main() -> None:
 
     model, metadata = load_bibocr_checkpoint(args.checkpoint)
     codec = CharacterCodec(metadata.charset, metadata.text_order)
-    dataset = BibocrLineDataset(args.data, args.split, codec, metadata.line_height)
+    dataset = BibocrLineDataset(
+        args.data, args.split, codec, metadata.line_height, strict_encoding=False
+    )
     device = torch.device(args.device)
     report = ctc_step_report(
         model.to(device), dataset, codec, device, n_lines=args.n, top_k=args.top_k
