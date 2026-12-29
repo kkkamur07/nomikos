@@ -4,6 +4,25 @@ All notable changes to Nomikos are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- **East Syriac BibOCR v2 (`east_syriac-bibocr-v2` / `syriac-east-v2`)**: Registered the 2026-12-29 single-stage display-order East Syriac recognizer (`1c3f52fc`, 41 classes, test CER `0.1100`, WER `0.3528`, exact `0.2449`, `line_crop_padding: 12`, `text_order="display"`) in `nomikos_inference/registry.yaml` and `scripts/platform/seed_dev_inference.py`.
+- **Pure-Python UAX #9 Rule L3 bidi serving**: Added `_apply_l3` and keyword-only `apply_l3: bool = False` in `nomikos_inference/architectures/ppocr_rec/bidi/_resolve.py` plus `get_display_map_l3` / `reorder_display_to_logical` in `nomikos_inference/architectures/shared/bidi.py`, converting display-order BibOCR outputs back to logical reading order with 1:1 `character_confidences` permutation, 100% `python-bidi` parity on vocalized Syriac, and zero new runtime wheel dependencies.
+- **Tracked Hydra BibOCR configs**: Anchored `/data/` and `/output/` in `.gitignore` and tracked `config/bibocr/output/default.yaml` alongside 11 `config/bibocr/data/{finetuning,pretraining}/*.yaml` templates (all defaulting to `text_order: display`) with composition tests in `tests/bibocr/test_configs.py`.
+- **ADR 0016 & BibOCR documentation**: Documented the display-order CTC training contract, LTR safety verification, Hydra/codec/checkpoint guards, `bibocr-onnx-v1` `text_order` metadata, and Rule L3 serving in `docs/adr/0016-display-order-ctc-and-bidi-serving.md`, `src/models/bibocr/bibocr.md`, and `docs/inference/models-and-datasets.md`.
+
+### Changed
+- **Updated West Syriac BibOCR v2 pin (`west_syriac-bibocr-v2` / `syriac-west-v2`)**: Repinned to the 2026-12-29 single-stage display-order release (`ad47b7ea`, 43 classes, test CER `0.0712` down from `0.0899`, WER `0.2915`, exact `0.3893`, `text_order="display"`).
+- **BibOCR ONNX metadata & adapter**: Both ONNX exporters (`src/models/bibocr/export.py`, `nomikos_inference/export/bibocr/export.py`) now validate and emit `text_order` in `bibocr-onnx-v1` `metadata_props`; `nomikos_inference/architectures/bibocr/adapter.py` reads `text_order` (defaulting missing keys to `"logical"` for backward compatibility with pre-2026-12-29 v2 artifacts, rejecting unknown values) and applies Rule L3 bidi reordering when `text_order == "display"`.
+
+### Fixed
+- **Syriac RTL CTC target alignment**: Trained and evaluated BibOCR targets in visual display order (`text_order="display"` default) so left-to-right CTC aligns monotonically with right-to-left Syriac line images while leaving pure LTR scripts (Armenian, Greek, Coptic) unchanged.
+- **Bidi-mirrored bracket OOV crashes**: Unioned logical and display-ordered characters in `CharacterCodec.from_texts()` and `trainer.py` fine-tune charset expansion so unmatched brackets mirrored by UAX #9 (e.g. `[` → `]`) never fail strict CTC encoding.
+- **Hydra config & checkpoint guards**: Added `cfg.data.get("text_order", "display")` fallback in `src/train/bibocr.py`, warned on `finetune`/`resume` `text_order` mismatches (preserving checkpoint `text_order` on `resume`), validated `line_height` on `resume`, and passed `strict_encoding=False` in `src/evaluate/bibocr_steps.py`.
+
+---
+
 ## [0.5.2] - 2026-12-21
 
 ### Added

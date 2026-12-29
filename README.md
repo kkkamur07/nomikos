@@ -62,12 +62,13 @@ Through the pinned runtime registry, Nomikos pages can use:
 | `armenian-bibocr-v2` | `armenian-v2` | Line HTR, Armenian (`hy`) | BibOCR v2 (ResNet + 2-BiLSTM) | [armenian-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/armenian-htr-calamari/tree/v2) |
 | `coptic-bibocr-v2` | `coptic-v2` | Line HTR, Coptic (`cop`) | BibOCR v2 (ResNet + 2-BiLSTM) | [coptic-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/coptic-htr-calamari/tree/v2) |
 | `west_syriac-bibocr-v2` | `syriac-west-v2` | Line HTR, West Syriac (`syr`) | BibOCR v2 (ResNet + 2-BiLSTM) | [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2) |
+| `east_syriac-bibocr-v2` | `syriac-east-v2` | Line HTR, East Syriac (`syr`) | BibOCR v2 (ResNet + 2-BiLSTM) | [east-syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/east-syriac-htr-calamari/tree/v2) |
 | `greek-bibocr-v2` | `greek-v2` | Line HTR, Byzantine Greek (`grc`) | BibOCR v2 (ResNet + 2-BiLSTM) | [greek-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/greek-htr-calamari/tree/v2) |
 | `syriac-ppocr-v1` | `syriac-v2` | Line HTR, Syriac (`syr`) | PP-OCRv6 recognition (third-party) | [syriac-htr-ppocr_rec](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec) |
 
-In the platform pickers the segmenters appear as `seg-v1` (`blla-segment`) and `seg-v2` (`ppocr-segment`); each picker starts on the project's default model, else `seg-v1`, and there is no Default entry. Legacy Calamari v1 checkpoints (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) remain pinned in `nomikos_inference/registry.yaml` for backward compatibility.
+In the platform pickers the segmenters appear as `seg-v1` (`blla-segment`) and `seg-v2` (`ppocr-segment`); each picker starts on the project's default model, else `seg-v1`, and there is no Default entry. Legacy Calamari v1 checkpoints (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) were archived in [docs/inference/archived-v1-models.md](docs/inference/archived-v1-models.md) for provenance and local reproduction.
 
-All four BibOCR v2 HTR checkpoints share one architecture: a slim ResNet encoder (widths 40/60/80, 2.68M parameters) followed by two 200-unit bidirectional LSTM layers at line height 48 with center-normalization and CTC decoding; each trains its own script-specific codec.
+All five BibOCR v2 HTR checkpoints share one architecture: a slim ResNet encoder (widths 40/60/80, 2.68M parameters) followed by two 200-unit bidirectional LSTM layers at line height 48 with center-normalization and CTC decoding; each trains its own script-specific codec, and the Syriac models train in display order with pure-Python UAX #9 Rule L3 bidi reordering at serving time ([ADR 0016](docs/adr/0016-display-order-ctc-and-bidi-serving.md)).
 
 A model is runtime-supported only after its weights are published, pinned, verified, and added to [nomikos_inference/registry.yaml](nomikos_inference/registry.yaml). Public weights live on [Hugging Face](https://huggingface.co/nomikos-project) and are cached under `~/.nomikos/hf/cache` on first inference. See [models and datasets](docs/inference/models-and-datasets.md) and the [publishing workflow](scripts/hf/README.md) for the pinning, verification, and release steps.
 
@@ -87,13 +88,14 @@ Test character error rate (CER) of each transcription model. Lower is better. Va
 
 ### BibOCR v2 (latest)
 
-| Model | Display name | Script | Test CER | Test WER |
-| --- | --- | --- | ---: | ---: |
-| `armenian-bibocr-v2` | `armenian-v2` | Armenian | 0.0654 | 0.3707 |
-| `coptic-bibocr-v2` | `coptic-v2` | Coptic | 0.0661 | 0.4916 |
-| `west_syriac-bibocr-v2` | `syriac-west-v2` | West Syriac | 0.0899 | 0.3593 |
-| `greek-bibocr-v2` | `greek-v2` | Byzantine Greek | 0.1578 | 0.5434 |
-| `syriac-ppocr-v1` (third-party) | `syriac-v2` | Syriac | about 0.07 | - |
+| Model | Display name | Script | Classes | Test CER | Test WER | Exact |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `armenian-bibocr-v2` | `armenian-v2` | Armenian | 95 | 0.0654 | 0.3707 | 0.3918 |
+| `coptic-bibocr-v2` | `coptic-v2` | Coptic | 39 | 0.0661 | 0.4916 | 0.5084 |
+| `west_syriac-bibocr-v2` | `syriac-west-v2` | West Syriac (single-stage, display-order) | 43 | 0.0712 | 0.2915 | 0.3893 |
+| `east_syriac-bibocr-v2` | `syriac-east-v2` | East Syriac (single-stage, display-order) | 41 | 0.1100 | 0.3528 | 0.2449 |
+| `greek-bibocr-v2` | `greek-v2` | Byzantine Greek | 246 | 0.1578 | 0.5434 | 0.0435 |
+| `syriac-ppocr-v1` (third-party) | `syriac-v2` | Syriac | 1623 | about 0.07 | - | - |
 
 ### Calamari v1 (previous generation)
 

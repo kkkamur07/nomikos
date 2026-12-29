@@ -24,11 +24,55 @@ In the platform pickers the segmenters appear as seg-v1 (blla-segment) and
 seg-v2 (ppocr-segment); each picker starts on the project's default model,
 else seg-v1, and there is no Default entry.
 
-### Calamari HTR
+### BibOCR v2 HTR
 
-`greek-calamari-v1`, `armenian-calamari-v1`, `syriac-calamari-v2` and `coptic-calamari-v1` run the
-Calamari graph on ONNX Runtime for line transcription. All four are the same
-topology, retrained per script:
+`west_syriac-bibocr-v2` (`syriac-west-v2`), `east_syriac-bibocr-v2` (`syriac-east-v2`),
+`greek-bibocr-v2` (`greek-v2`), `coptic-bibocr-v2` (`coptic-v2`), and
+`armenian-bibocr-v2` (`armenian-v2`) are the five active BibOCR v2 line recognizers
+on ONNX Runtime. All five share one architecture, trained per script:
+
+```text
+center-normalized ink-bright line (W × 48 × 1, paper=0, ink=255)
+   → slim ResNet encoder (widths 40 / 60 / 80, 2.68M params)
+   → 2× 200-unit bidirectional LSTM (dropout 0.3)
+   → linear CTC logits (blank index 0)
+   → greedy text decoding + character confidences
+   → UAX #9 Rule L3 display→logical bidi reorder when text_order="display"
+```
+
+Every `best.onnx` graph is self-describing under `bibocr-onnx-v1` `metadata_props`
+(`format`, `classes`, `line_height`, `charset`, `blank_index`, `input_polarity: "ink_bright"`,
+`paper_value: "0"`, and `text_order`). Line crops follow the same per-model
+`line_crop: polygon-white` contract established in
+[ADR 0007](../adr/0007-serving-preprocessing-reproduces-the-training-loader.md):
+`line_crop_padding: 0` for `greek-bibocr-v2` and `12` for Armenian, Coptic, West Syriac,
+and East Syriac.
+
+**Display-order CTC and pure-Python Rule L3 bidi serving:** Because CTC aligns targets
+monotonically left to right along image columns, the 2026-12-29 Syriac v2 models
+(`west_syriac-bibocr-v2`, 43 classes, test CER `0.0712`; `east_syriac-bibocr-v2`,
+41 classes, test CER `0.1100`) are trained with `text_order="display"` and embed
+`text_order: "display"` in ONNX metadata. At serving time,
+`nomikos_inference/architectures/bibocr/adapter.py` reads `text_order` (defaulting
+missing keys to `"logical"` for backward compatibility with the 2026-12-10 Greek,
+Coptic, and Armenian artifacts, and rejecting unknown values) and converts `"display"`
+predictions back to logical reading order via the shared pure-Python UAX #9 Rule L3
+helper (`nomikos_inference/architectures/shared/bidi.py`, backed by
+`nomikos_inference/architectures/ppocr_rec/bidi/_resolve.py`). Keeping Rule L3 enabled
+keeps combining vowel and diacritic marks attached to their base letters on vocalized
+Syriac, permutes `character_confidences` 1:1 with the text, matches `python-bidi` 100%,
+and adds zero new wheel dependencies. See
+[ADR 0016](../adr/0016-display-order-ctc-and-bidi-serving.md) for measurements and
+training/export invariants, and [archived-v1-models.md](archived-v1-models.md) for the
+retired Calamari v1 predecessors.
+
+### Calamari HTR (archived V1)
+
+`greek-calamari-v1`, `armenian-calamari-v1`, `syriac-calamari-v2` and `coptic-calamari-v1` were
+retired from the active registry on 2026-12-21 in favor of BibOCR v2 (see
+[archived-v1-models.md](archived-v1-models.md) for their pinned revisions and reproduction
+snapshot). They ran the earlier Calamari graph on ONNX Runtime for line transcription, sharing one
+topology retrained per script:
 
 ```text
 CNN → max pooling → CNN → max pooling
@@ -119,17 +163,22 @@ the product.
 
 ## Current catalog
 
-| ID                   | Task       | Architecture     | Artifact                                                                                         |
-| -------------------- | ---------- | ---------------- | ------------------------------------------------------------------------------------------------ |
-| `blla-segment`     | Segment    | BLLA (ONNX Runtime) | `blla.onnx` from [segmentation repo](https://huggingface.co/nomikos-project/segmentation-blla) |
-| `ppocr-segment` | Segment | PP-OCRv6 detection (ONNX Runtime) | `ppocrv6-det.onnx` from [segmentation repo](https://huggingface.co/nomikos-project/segmentation-ppocrv6-det) |
-| `greek-calamari-v1` | Transcribe | Calamari (ONNX Runtime) | `best.onnx` from the [Hugging Face checkpoint](https://huggingface.co/nomikos-project/greek-htr-calamari), pinned revision |
-| `armenian-calamari-v1` | Transcribe | Calamari (ONNX Runtime) | `best.onnx` from the [Hugging Face checkpoint](https://huggingface.co/nomikos-project/armenian-htr-calamari), pinned revision |
-| `syriac-calamari-v2` | Transcribe | Calamari (ONNX Runtime) | `best.onnx` from the [Hugging Face checkpoint](https://huggingface.co/nomikos-project/syriac-htr-calamari), pinned revision |
-| `syriac-ppocr-v1` | Transcribe | PP-OCR recognition (ONNX Runtime) | `model.onnx` from the [Hugging Face checkpoint](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec), pinned revision |
-| `coptic-calamari-v1` | Transcribe | Calamari (ONNX Runtime) | `best.onnx` from the [Hugging Face checkpoint](https://huggingface.co/nomikos-project/coptic-htr-calamari), pinned revision |
+| ID | Display name | Task | Architecture | Crop pad | Artifact |
+| --- | --- | --- | --- | ---: | --- |
+| `blla-segment` | `seg-v1` | Segment | BLLA (ONNX Runtime) | — | `blla.onnx` from [segmentation-blla](https://huggingface.co/nomikos-project/segmentation-blla) |
+| `ppocr-segment` | `seg-v2` | Segment | PP-OCRv6 detection (ONNX Runtime) | — | `ppocrv6-det.onnx` from [segmentation-ppocrv6-det](https://huggingface.co/nomikos-project/segmentation-ppocrv6-det) |
+| `armenian-bibocr-v2` | `armenian-v2` | Transcribe | BibOCR v2 (ONNX Runtime) | 12 px | `best.onnx` from [armenian-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/armenian-htr-calamari/tree/v2), pinned revision (`95` cls) |
+| `coptic-bibocr-v2` | `coptic-v2` | Transcribe | BibOCR v2 (ONNX Runtime) | 12 px | `best.onnx` from [coptic-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/coptic-htr-calamari/tree/v2), pinned revision (`39` cls) |
+| `west_syriac-bibocr-v2` | `syriac-west-v2` | Transcribe | BibOCR v2 (ONNX Runtime, `text_order="display"`) | 12 px | `best.onnx` from [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2), pinned revision (`43` cls) |
+| `east_syriac-bibocr-v2` | `syriac-east-v2` | Transcribe | BibOCR v2 (ONNX Runtime, `text_order="display"`) | 12 px | `best.onnx` from [east-syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/east-syriac-htr-calamari/tree/v2), pinned revision (`41` cls) |
+| `greek-bibocr-v2` | `greek-v2` | Transcribe | BibOCR v2 (ONNX Runtime) | 0 px | `best.onnx` from [greek-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/greek-htr-calamari/tree/v2), pinned revision (`246` cls) |
+| `syriac-ppocr-v1` | `syriac-v2` | Transcribe | PP-OCR recognition (ONNX Runtime) | 0 px | `model.onnx` from [syriac-htr-ppocr_rec](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec), pinned revision (`1623` cls) |
 
-Coptic is registered at a measured crop padding of 12 px: CER 0.0177 at 12 against 0.1890
+Retired Calamari V1 models (`greek-calamari-v1`, `armenian-calamari-v1`, `coptic-calamari-v1`,
+and `syriac-calamari-v2`) are documented with their full archive pins in
+[archived-v1-models.md](archived-v1-models.md).
+
+Historical Coptic padding note (V1, retained for provenance): Coptic is registered at a measured crop padding of 12 px: CER 0.0177 at 12 against 0.1890
 at 0 on 2823 platform Coptic project lines through `best.pt` at batch size 1, minimum flat
 across 10 to 12 (measured 2026-09-18; full curve below). The first pin (`bdaa22d3`) was
 unservable: its `best.onnx` carried no `temperature` metadata key so the adapter refused
@@ -161,7 +210,7 @@ Syriac crops used whenever they were not Greek's 0.
 | 16 | 0.0219 | 2434 |
 | 20 | 0.0407 | 2039 |
 
-Seven runtime models are registered. An eighth needs a compatible adapter, immutable Hub revision, SHA-256
+Eight runtime models are registered. A ninth needs a compatible adapter, immutable Hub revision, SHA-256
 digest, registry entry, platform catalog metadata, tests, and a declared host
 eligibility.
 

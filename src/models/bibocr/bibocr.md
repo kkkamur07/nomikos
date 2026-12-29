@@ -256,25 +256,102 @@ The returned mapping has:
 - `logits`: blank-first CTC logits, shape `(batch, output_time, classes)`; and
 - `out_len`: valid output time steps after CNN/pooling downscaling.
 
+## `textorder.py`: display-order CTC and RTL/LTR handling
+
+Transcriptions are stored in **logical reading order**: for right-to-left
+Syriac, index `0` in the string is the rightmost glyph on the page. Because
+`BibocrLineDataset` feeds line images left-to-right and `nn.CTCLoss` aligns
+targets monotonically from left to right along image columns, training an RTL
+script on logical-order strings forces CTC to align characters backwards
+against the image.
+
+`textorder.py` defines `TextOrder = Literal["display", "logical"]`, the shared
+metadata key `TEXT_ORDER_KEY = "text_order"`, and three helpers:
+
+- `to_display_order(text)`: calls `python-bidi`'s `get_display(text, base_dir=None)`
+  to lay out text left-to-right as it appears on the image while keeping
+  combining marks behind their base character (UAX #9 Rule L3).
+- `to_logical_order(text)`: calls `get_display(text, base_dir=None)` to invert
+  display-order CTC predictions back to logical order.
+- `require_text_order(value)`: validates `"display"` or `"logical"` and raises
+  `ValueError` on any other value.
+
+### LTR safety and `base_dir=None` caveats
+
+`text_order="display"` is the default for all scripts in
+`BibocrTrainingSettings` and tracked Hydra data configs. Empirically verified
+with `python-bidi` 0.7.0 (`base_dir=None`):
+
+- **Pure LTR scripts are untouched:** 0 code points altered across Greek
+  (`U+0370–U+03FF`, `U+1F00–U+1FFF`), Coptic (`U+2C80–U+2CFF`,
+  `U+102E0–U+102FF`), Armenian (`U+0530–U+058F`, `U+FB13–U+FB17`), and
+  Combining Diacritical / Half Marks (`U+0300–U+036F`, `U+FE20–U+FE2F`), and 0
+  lines altered across 1,726 real Armenian and 204 real Greek corpus lines.
+- **Pure RTL Syriac round-trips cleanly:** 1,870/1,870 real Syriac corpus lines
+  (`alquosh`, `chapter4`, `hf-release`) transform and invert with zero
+  failures.
+- **Mixed-line caveat (`base_dir=None`):** Because `base_dir=None` infers
+  paragraph direction from the first strong directional character, a mixed RTL
+  line ending with strong LTR characters (for example a Syriac line with a
+  trailing Latin folio reference such as `f.12r` or a Greek gloss) places the
+  LTR run first in display order; the inverse `to_logical_order()` call then
+  detects an LTR base direction and does not round-trip the RTL word order.
+  Lines starting with an orphan combining mark, explicit `LRM`/`RLM` marks, or
+  hyphenated digit ranges (`12-34 ܕܹܝܢ`) also do not strictly round-trip.
+  Always compute metrics against the original logical references, never against
+  a round-tripped copy.
+
+### Mirrored-bracket OOV fix and fine-tune/resume guards
+
+- **Bidi-mirrored characters:** Under UAX #9 Rule L4, an unmatched paired
+  bracket on an RTL line (such as an editorial lacuna `[` without `]` on the
+  same line, or `(`, `<`, `«`, `⟨`) mirrors to its opposite bracket in display
+  order (`'ܕܹܝܢ [ܝ̣ܕܲܥܬ̣ܵܐ'` → `'ܐܬ̣ܵܥܕܲܝ̣] ܢܝܕܹ'`). Both
+  `CharacterCodec.from_texts(..., text_order="display")` and fine-tune charset
+  expansion in `trainer.py::_initial_model()` union characters from both the
+  logical `text` and `to_display_order(text)` / `codec.to_target_order(text)`
+  so strict CTC target encoding (`strict=True`) never fails with an OOV error.
+- **Fine-tune and resume guards (`trainer.py::_initial_model()`):**
+  - On `mode="finetune"`, a mismatch between `metadata.text_order` and
+    `settings.text_order` logs a `LOGGER.warning` and proceeds with the
+    configured `settings.text_order`.
+  - On `resume` (Trainer `checkpoint-N` directory), `_initial_model()` checks
+    `metadata["line_height"] == settings.line_height` (raising `ValueError` on
+    mismatch) and logs a `LOGGER.warning` if `settings.text_order` disagrees
+    with the checkpoint, keeping the checkpoint's saved `text_order` so
+    mid-run CTC targets stay consistent.
+
+See [ADR 0016](../../../docs/adr/0016-display-order-ctc-and-bidi-serving.md)
+for the end-to-end training and serving contract.
+
 ## `codec.py`: deterministic CTC vocabulary and decoding
 
-`CharacterCodec` owns the character-to-class mapping.
+`CharacterCodec` owns the character-to-class mapping and carries
+`text_order: TextOrder = "logical"` (the order of the model's CTC targets).
 
-`from_texts()` collects every distinct Unicode character in the supplied
-transcriptions, sorts them deterministically, and prepends the empty string
-as the CTC blank. Sorting makes a newly trained model's mapping reproducible
-for identical training text.
+`from_texts(texts, *, text_order="logical")` collects every distinct Unicode
+character in the supplied transcriptions (and, when `text_order == "display"`,
+in `to_display_order(text)` as well so bidi-mirrored brackets are included),
+sorts them deterministically, and prepends the empty string as the CTC blank.
+Sorting makes a newly trained model's mapping reproducible for identical
+training text.
 
-`__post_init__()` enforces three essential properties:
+`__post_init__()` enforces four essential properties:
 
 - there is a blank token at index `0`;
-- the vocabulary contains at least one non-blank character; and
-- no token occurs twice.
+- the vocabulary contains at least one non-blank character;
+- no token occurs twice; and
+- `text_order` is `"display"` or `"logical"`.
 
-`encode()` converts a transcription into a one-dimensional `torch.long`
-tensor of class IDs. A character absent from the codec is a hard error rather
-than an unknown-token substitution. This is important for fine-tuning: the
-existing classifier cannot represent unseen characters.
+`to_target_order()` and `from_target_order()` convert logical strings to and
+from the codec's CTC target order (identity when `text_order == "logical"`,
+`to_display_order` / `to_logical_order` when `text_order == "display"`).
+
+`encode()` converts a target-order string into a one-dimensional `torch.long`
+tensor of class IDs. With `strict=True` (training), a character absent from the
+codec raises `ValueError`; with `strict=False` (evaluation), unseen characters
+are skipped in loss targets while still counted as errors by string-level
+CER/WER.
 
 `decode_ctc()` implements greedy CTC collapse. Given the argmax token ID at
 each time step, it removes blank tokens and adjacent repetitions. For example:
@@ -288,8 +365,11 @@ For repeated text characters, CTC requires a blank (or another token) between
 them; the path `α, α` decodes to one `α`, while `α, 0, α` decodes to `αα`.
 
 `decode_logits()` takes a batched logit tensor, computes the greedy argmax,
-truncates each row to its valid `out_len`, moves it to CPU, and delegates to
-`decode_ctc()`. It does not implement beam search or language-model scoring.
+truncates each row to its valid `out_len`, moves it to CPU, delegates to
+`decode_ctc()`, and converts each decoded string back to logical order via
+`from_target_order()`. `format_frame_distributions()` does the same for `PRED`
+while keeping frame rows aligned to the image columns. It does not implement
+beam search or language-model scoring.
 
 ## `data.py`: labelled-line discovery, loading, and CTC collation
 
@@ -347,8 +427,8 @@ training-time metric logging.
 
 `BibocrTrainingSettings` is the runtime configuration for a run. It
 contains epoch and batching settings, optimizer hyperparameters, target line
-height, device selection, temperature, optional checkpoint, mode, and names
-of training/validation splits.
+height, device selection, temperature, optional checkpoint, mode, names
+of training/validation splits, and `text_order: TextOrder = "display"`.
 
 ### `train_bibocr`
 
@@ -356,17 +436,23 @@ of training/validation splits.
 training entry point.
 
 For `mode="train"`, it gathers the training transcription texts, builds a
-fresh deterministic codec from them, and creates the default architecture
-with the corresponding class count.
+fresh deterministic codec from them (with `text_order=settings.text_order`),
+and creates the architecture with the corresponding class count. When
+`settings.checkpoint` points to a Trainer `checkpoint-N` directory,
+`_initial_model()` validates `line_height`, preserves the checkpoint's saved
+`text_order` (warning if `settings.text_order` differs), and resumes the full
+training state.
 
 For `mode="finetune"`, it requires `settings.checkpoint` and loads both the
-model and persisted charset. Fine-tuning is rejected if:
+model and persisted charset. Fine-tuning:
 
-- the requested line height differs from the checkpoint's height; or
-- the new training texts contain any character absent from the saved codec.
-
-These checks prevent loading weights into an incompatible input geometry or
-classifier vocabulary.
+- rejects a `line_height` that differs from the checkpoint's height;
+- logs a `LOGGER.warning` if `metadata.text_order != settings.text_order` and
+  uses the configured `settings.text_order`; and
+- automatically expands the classifier (`_expand_checkpoint_charset()`) while
+  preserving known-character and blank logits whenever the new training texts
+  (or their `codec.to_target_order()` display forms, including bidi-mirrored
+  brackets) contain characters absent from the saved codec.
 
 The function uses Hugging Face's base `Trainer` with a CTC-specific adapter.
 It materializes lazy layers before Trainer creates its optimizer, then uses
@@ -422,32 +508,68 @@ The denominators use `max(total, 1)`, so evaluating an empty reference set
 does not cause division by zero. That keeps metrics numeric, although a
 nonempty validation set is normally expected.
 
+## Hydra configuration (`config/bibocr/`)
+
+Training entry point `src/train/bibocr.py` composes its runtime configuration
+from `config/bibocr/configs.yaml` via Hydra:
+
+- `config/bibocr/configs.yaml`: top-level default group list (`data:
+  finetuning/coptic`, `model: default`, `augmentation: default`, `training:
+  pretraining`, `logging: default`, `logging@wandb: wand`, `output: default`,
+  `evaluation: default`).
+- `config/bibocr/data/finetuning/{armenian,coptic,east_syriac,greek,west_syriac}.yaml`
+  and `config/bibocr/data/pretraining/{armenian,combined,coptic,east_syriac,greek,west_syriac}.yaml`:
+  tracked per-script data templates using relative `data/processed/...` paths
+  and setting `text_order: display`.
+- `config/bibocr/output/default.yaml`: tracked default output root
+  (`output.root: var/runs/bibocr`), overridable via Hydra
+  (`output.root=/path/to/runs`).
+
+### `text_order` fallback and `.gitignore` anchoring
+
+- `src/train/bibocr.py::_training_settings()` reads
+  `str(cfg.data.get("text_order", "display"))` so minimal or legacy struct data
+  configs that omit `text_order` default cleanly to `"display"` instead of
+  raising `ConfigAttributeError`.
+- Repository `.gitignore` anchors `/data/` and `/output/` at the repository
+  root (rather than unanchored `data/` and `output/`) so runtime datasets and
+  training outputs stay ignored while `config/bibocr/data/` and
+  `config/bibocr/output/` remain tracked in git. Hydra composition of
+  `configs.yaml` and all 11 data templates is regression-tested in
+  `tests/bibocr/test_configs.py`.
+
 ## `checkpoint.py`: safe, portable checkpoint persistence
 
-This module defines the project checkpoint format `bibocr-pytorch-v1`.
+This module defines the project checkpoint format `bibocr-pytorch-v1` (and
+continues to load legacy `calamari-pytorch-v1` checkpoints).
 
 ### Saved content
 
 `save_bibocr_checkpoint()` persists a plain dictionary containing:
 
-- format identifier;
+- format identifier (`"bibocr-pytorch-v1"`);
 - class count;
 - fixed line height;
 - ordered blank-first charset;
 - explicit `blank_index: 0`;
 - temperature;
+- `lstm_layers` count;
+- `text_order` (`"display"` or `"logical"`, validated via `require_text_order()`);
 - the model `state_dict`.
 
-It rejects a charset that does not reserve the first entry for the blank.
-The checkpoint stores tensors and simple metadata, not a pickled model object,
-which makes it portable and reduces the risk from executable deserialization.
+It rejects a charset that does not reserve the first entry for the blank or an
+invalid `text_order`. The checkpoint stores tensors and simple metadata, not a
+pickled model object, which makes it portable and reduces the risk from
+executable deserialization.
 
 ### Loading and validation
 
 `load_bibocr_checkpoint()` calls `torch.load(..., weights_only=True)` on
-CPU, checks the format identifier, validates all metadata and state-dictionary
-value types, then recreates the default model architecture from the saved
-class count and temperature.
+CPU, checks the format identifier, validates all metadata (defaulting an absent
+`text_order` key to `"logical"` for backward compatibility with checkpoints
+saved before `cd6b0082`, and rejecting unknown values) and state-dictionary
+value types, then recreates the model architecture from the saved class count,
+temperature, `lstm_layers`, and convolution widths.
 
 Because the model contains lazy modules, it runs a small dummy image through
 the model using the saved line height before calling `load_state_dict`.
@@ -455,16 +577,18 @@ Loading is strict: unexpected, missing, or shape-incompatible parameters
 produce `BibocrCheckpointError`.
 
 `BibocrCheckpointMetadata` is the validated metadata returned with the
-ready-to-evaluate model. It preserves the information callers need to rebuild
-the codec and input dataset correctly.
+ready-to-evaluate model, including `text_order`. It preserves the information
+callers need to rebuild `CharacterCodec(metadata.charset, metadata.text_order)`
+and the input dataset correctly.
 
 ## `evaluate.py`: evaluate a saved checkpoint
 
 `evaluate_checkpoint()` is a convenience wrapper for offline evaluation. It:
 
 1. safely loads a checkpoint and its metadata;
-2. rebuilds its codec from the saved charset;
-3. loads the requested split at the checkpoint's required line height;
+2. rebuilds its codec from the saved charset and `metadata.text_order`;
+3. loads the requested split at the checkpoint's required line height (with
+   `strict_encoding=False`, matching `src/evaluate/bibocr_steps.py`);
 4. constructs a non-shuffled CTC data loader;
 5. resolves `auto` to CUDA when available; and
 6. calls `trainer.evaluate_model()` with CTC loss enabled.
@@ -491,10 +615,21 @@ expects NHWC grayscale images and an `image_lengths` tensor.
 
 After export, the file is reopened with ONNX, its metadata is replaced, and
 `onnx.checker.check_model()` validates the result before it is saved again.
-The metadata describes the `bibocr-onnx-v1` format, architecture, layout,
-class count, line height, JSON-encoded Unicode charset, and blank index. This
-lets a runtime decode output IDs without having to inspect the original
-PyTorch checkpoint.
+The `bibocr-onnx-v1` metadata records:
+
+- `format` (`"bibocr-onnx-v1"`), `architecture` (`"bibocr"`);
+- `input_layout` (`"NHWC"`), `input_polarity` (`"ink_bright"`), `paper_value` (`"0"`);
+- `classes`, `line_height`, JSON-encoded Unicode `charset`, and `blank_index` (`"0"`); and
+- `text_order` (`"display"` or `"logical"`).
+
+The inference-package exporter (`nomikos_inference/export/bibocr/export.py`)
+emits the same contract plus `arch`, `temperature`, and `lstm_layers`. At
+serving time, `nomikos_inference/architectures/bibocr/adapter.py` reads
+`text_order` (defaulting missing keys to `"logical"` for older v2 artifacts)
+and, when `text_order == "display"`, converts greedy CTC predictions back to
+logical order using pure-Python UAX #9 Rule L3 bidi
+(`nomikos_inference/architectures/shared/bidi.py`), permuting
+`character_confidences` 1:1.
 
 ## Practical integration rules
 
@@ -506,7 +641,13 @@ When adding a caller or changing this package, preserve these contracts:
 3. Keep the blank class at index `0` everywhere: codec, CTC loss,
    checkpoints, and exported metadata.
 4. Materialize lazy modules before making an optimizer or loading weights.
-5. Treat a checkpoint's charset and line height as immutable for fine-tuning
-   and evaluation.
-6. Use the checkpoint's metadata to configure inference, rather than assuming
-   a particular alphabet or line height.
+5. Treat a checkpoint's line height as immutable for fine-tuning, resume, and
+   evaluation; when fine-tuning adds unseen characters (including bidi-mirrored
+   characters under `text_order="display"`), expand the classifier via
+   `_expand_checkpoint_charset()`.
+6. Use the checkpoint or ONNX metadata — including `text_order` — to configure
+   evaluation and inference rather than assuming an alphabet, line height, or
+   reading direction. Default missing `text_order` keys to `"logical"` for
+   pre-2026-12-29 artifacts, and apply UAX #9 Rule L3 when inverting `"display"`
+   predictions back to logical order so vocalized RTL combining marks stay on
+   their base letters.
