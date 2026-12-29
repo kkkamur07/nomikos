@@ -57,3 +57,6 @@ Apply the files in date order; each one expects the state the previous one left:
    `"archived": true` in `default_params` (without deleting them, preserving
    historical job provenance), while keeping `seg-v1`, `seg-v2`, and all V2
    transcription models active. Idempotent.
+5. `2026-12-29_east_syriac_bibocr_v2.sql`: inserts the East Syriac BibOCR v2
+   row (`syriac-east-v2`) pointing at `east_syriac-bibocr-v2`, leaving all
+   existing active V2 and archived V1 rows intact. Idempotent.

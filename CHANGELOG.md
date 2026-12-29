@@ -4,7 +4,7 @@ All notable changes to Nomikos are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.5.3] - 2026-12-29
 
 ### Added
 - **East Syriac BibOCR v2 (`east_syriac-bibocr-v2` / `syriac-east-v2`)**: Registered the 2026-12-29 single-stage display-order East Syriac recognizer (`1c3f52fc`, 41 classes, test CER `0.1100`, WER `0.3528`, exact `0.2449`, `line_crop_padding: 12`, `text_order="display"`) in `nomikos_inference/registry.yaml` and `scripts/platform/seed_dev_inference.py`.
