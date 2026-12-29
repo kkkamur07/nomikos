@@ -141,7 +141,14 @@ def test_resolve_offline_names_the_fetch_command() -> None:
     # Registry id aliases resolve to the same model and display name.
     assert local_models.canonical_id("greek-v2") == "greek-bibocr-v2"
     assert local_models.canonical_id("syriac-west-v2") == "west_syriac-bibocr-v2"
-    assert local_models.canonical_id("syriac-east-v2") == "east_syriac-bibocr-v2"
+    assert (
+        local_models.canonical_id("syriac-west-v2-experimental")
+        == "west_syriac-bibocr-v2-experimental"
+    )
+    assert (
+        local_models.canonical_id("syriac-east-v2-experimental")
+        == "east_syriac-bibocr-v2-experimental"
+    )
     assert local_models.canonical_id("greek-bibocr-v2") == "greek-bibocr-v2"
 
 
@@ -203,7 +210,8 @@ def test_fetch_list_reports_nothing_downloaded(capsys: pytest.CaptureFixture[str
         "armenian-v2",
         "coptic-v2",
         "syriac-west-v2",
-        "syriac-east-v2",
+        "syriac-west-v2-experimental",
+        "syriac-east-v2-experimental",
     } == {row[0] for row in rows}
 
 

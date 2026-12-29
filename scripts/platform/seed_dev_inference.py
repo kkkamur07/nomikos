@@ -118,7 +118,8 @@ TRANSCRIBE_MODELS = _pairs(
     (
         ("syriac-ppocr-v1", "syriac-v2"),
         ("west_syriac-bibocr-v2", "syriac-west-v2"),
-        ("east_syriac-bibocr-v2", "syriac-east-v2"),
+        ("west_syriac-bibocr-v2-experimental", "syriac-west-v2-experimental"),
+        ("east_syriac-bibocr-v2-experimental", "syriac-east-v2-experimental"),
         ("greek-bibocr-v2", "greek-v2"),
         ("coptic-bibocr-v2", "coptic-v2"),
         ("armenian-bibocr-v2", "armenian-v2"),

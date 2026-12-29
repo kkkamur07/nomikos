@@ -191,7 +191,8 @@ def test_the_shipped_registry_models_are_lite_and_may_run_on_either_host() -> No
     [
         "syriac-ppocr-v1",
         "west_syriac-bibocr-v2",
-        "east_syriac-bibocr-v2",
+        "west_syriac-bibocr-v2-experimental",
+        "east_syriac-bibocr-v2-experimental",
         "greek-bibocr-v2",
         "coptic-bibocr-v2",
         "armenian-bibocr-v2",

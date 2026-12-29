@@ -24,7 +24,8 @@ ARCHIVED_V1_TRANSCRIBE_MODEL_IDS = (
 ACTIVE_TRANSCRIBE_MODEL_IDS = (
     "syriac-ppocr-v1",
     "west_syriac-bibocr-v2",
-    "east_syriac-bibocr-v2",
+    "west_syriac-bibocr-v2-experimental",
+    "east_syriac-bibocr-v2-experimental",
     "greek-bibocr-v2",
     "coptic-bibocr-v2",
     "armenian-bibocr-v2",
@@ -32,7 +33,8 @@ ACTIVE_TRANSCRIBE_MODEL_IDS = (
 
 BIBOCR_TRANSCRIBE_MODEL_IDS = (
     "west_syriac-bibocr-v2",
-    "east_syriac-bibocr-v2",
+    "west_syriac-bibocr-v2-experimental",
+    "east_syriac-bibocr-v2-experimental",
     "greek-bibocr-v2",
     "coptic-bibocr-v2",
     "armenian-bibocr-v2",
@@ -61,14 +63,25 @@ def test_registry_yaml_excludes_archived_v1_calamari_entries(registry_model_id: 
     assert registry_model_id not in registry.models
 
 
-def test_every_active_transcribe_entry_names_its_own_hub_repo():
-    """Distinct Hub repos keep models from silently loading another script's codec."""
+def test_every_active_transcribe_entry_pins_a_distinct_artifact():
+    """Distinct (repo, revision, digest) pins keep models from colliding silently.
+
+    ``west_syriac-bibocr-v2`` (original shipped v2) and
+    ``west_syriac-bibocr-v2-experimental`` (2026-12-29 display-order release)
+    intentionally share ``syriac-htr-calamari`` at distinct pinned commits and
+    SHA-256 digests.
+    """
     registry = load_registry()
-    sources = {
-        registry.models[registry_model_id].versions["stable"].weights_source
+    pins = {
+        (
+            version.weights_source,
+            version.hub_revision,
+            version.artifact_sha256,
+        )
         for registry_model_id in ACTIVE_TRANSCRIBE_MODEL_IDS
+        for version in (registry.models[registry_model_id].versions["stable"],)
     }
-    assert len(sources) == len(ACTIVE_TRANSCRIBE_MODEL_IDS)
+    assert len(pins) == len(ACTIVE_TRANSCRIBE_MODEL_IDS)
 
 
 def test_registry_yaml_validates_both_segment_entries():

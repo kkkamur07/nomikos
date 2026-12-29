@@ -4,6 +4,13 @@ All notable changes to Nomikos are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- **Experimental 2026-12-29 display-order Syriac models alongside original `syriac-west-v2`**: Restored `west_syriac-bibocr-v2` (`syriac-west-v2`) to its original shipped v2 pin (`5bb30bae`, 65 classes, test CER `0.0899`), exposed the 2026-12-29 display-order Syriac BibOCR v2 models as `west_syriac-bibocr-v2-experimental` (`syriac-west-v2-experimental`, `ad47b7ea`) and `east_syriac-bibocr-v2-experimental` (`syriac-east-v2-experimental`, `1c3f52fc`) for 9 active models total, and added idempotent catalog migration `scripts/platform/catalog/2026-12-29_syriac_experimental_models.sql`.
+
+---
+
 ## [0.5.3] - 2026-12-29
 
 ### Added

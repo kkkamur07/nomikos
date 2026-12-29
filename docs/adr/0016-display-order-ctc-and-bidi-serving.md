@@ -97,8 +97,8 @@ cross-boundary contract between training, ONNX export, and serving:
 - `nomikos_inference/architectures/bibocr/adapter.py::_checked_bibocr_session` reads
   `metadata.get("text_order", "logical")` and returns `(session, charset, line_height, text_order)`.
   - **Backward compatibility:** Existing pre-2026-12-29 `bibocr-onnx-v1` artifacts (`greek-bibocr-v2`,
-    `coptic-bibocr-v2`, `armenian-bibocr-v2`) omit `text_order` and default to `"logical"` (no
-    reordering).
+    `coptic-bibocr-v2`, `armenian-bibocr-v2`, and the original shipped `west_syriac-bibocr-v2`
+    at `5bb30bae`) omit `text_order` and default to `"logical"` (no reordering).
   - **Fail closed:** Any value other than `"display"` or `"logical"` raises
     `BibocrUnavailableError`.
 
@@ -140,8 +140,8 @@ all real corpus lines held in the repository:
 ### UAX #9 Rule L3 parity and live ONNX verification
 
 Evaluated on East Syriac `alqosh-65/0000.xml` (20 vocalized lines with PAGE XML ground truth,
-`polygon-white` crop padding 12) using the 2026-12-29 `east_syriac-bibocr-v2` ONNX artifact
-(`1c3f52fc`, `text_order="display"`):
+`polygon-white` crop padding 12) using the experimental 2026-12-29
+`east_syriac-bibocr-v2-experimental` ONNX artifact (`1c3f52fc`, `text_order="display"`):
 
 | Serving decode path | Parity vs `python-bidi` | Aggregate CER | Notes |
 | --- | ---: | ---: | --- |
@@ -149,15 +149,20 @@ Evaluated on East Syriac `alqosh-65/0000.xml` (20 vocalized lines with PAGE XML 
 | `ppocr_rec.bidi.get_display_map` (no Rule L3) | 0/20 | 0.5078 | Diacritics detach onto preceding letter (GT round-trip 0/20 exact, CER 0.4765) |
 | `shared/bidi.py` `reorder_display_to_logical` (Rule L3) | **20/20** | **0.1373–0.1392** | Beats `syriac-ppocr-v1` (0.3235) on the same 20 lines; 1:1 `character_confidences` on 20/20 lines |
 
-Additional live checks against the 2026-12-29 Hugging Face `best.onnx` artifacts:
+Additional live checks against the experimental 2026-12-29 Hugging Face `best.onnx` artifacts
+(exposed in `nomikos_inference/registry.yaml` as `syriac-west-v2-experimental` and
+`syriac-east-v2-experimental` alongside the original shipped `west_syriac-bibocr-v2` /
+`syriac-west-v2` at `5bb30bae`):
 
-- **West Syriac (`west_syriac-bibocr-v2`, `ad47b7ea`, 43 classes):** 10/10 exact match against both
-  PyTorch `best.pt` and `python-bidi` on SMMJ 36 lines, with 1:1 `character_confidences` alignment.
-  Held-out test split (280 lines, 4,184 chars, single-stage from scratch): CER `0.0712` (down from
-  `0.0899`), WER `0.2915`, exact `0.3893`.
-- **East Syriac (`east_syriac-bibocr-v2`, `1c3f52fc`, 41 classes):** 20/20 exact match against
-  PyTorch `best.pt` and `python-bidi`. Held-out test split (49 lines, 2,528 chars, single-stage
-  from scratch): CER `0.1100`, WER `0.3528`, exact `0.2449`.
+- **West Syriac experimental (`west_syriac-bibocr-v2-experimental` / `syriac-west-v2-experimental`,
+  `ad47b7ea`, 43 classes):** 10/10 exact match against both PyTorch `best.pt` and `python-bidi`
+  on SMMJ 36 lines, with 1:1 `character_confidences` alignment. Held-out test split (280 lines,
+  4,184 chars, single-stage from scratch): CER `0.0712` (vs `0.0899` on original `syriac-west-v2`
+  at `5bb30bae`), WER `0.2915`, exact `0.3893`.
+- **East Syriac experimental (`east_syriac-bibocr-v2-experimental` / `syriac-east-v2-experimental`,
+  `1c3f52fc`, 41 classes):** 20/20 exact match against PyTorch `best.pt` and `python-bidi`.
+  Held-out test split (49 lines, 2,528 chars, single-stage from scratch): CER `0.1100`, WER
+  `0.3528`, exact `0.2449`.
 - **LTR non-regression (`greek-bibocr-v2`, `3832db8b`, missing `text_order` → `"logical"`):**
   CER `0.1320` on `bnf-grec-1360/0000.xml` (10 lines, padding 0), unchanged.
 
@@ -175,9 +180,9 @@ Additional live checks against the 2026-12-29 Hugging Face `best.onnx` artifacts
   `python-bidi` out of the shipped inference wheel requires maintaining parity between
   `src/models/bibocr/textorder.py` and `nomikos_inference/architectures/shared/bidi.py`. Parity is
   enforced directly by unit tests rather than shared code.
-- **Legacy ONNX artifacts lack `text_order`:** The 2026-12-10 Greek, Coptic, and Armenian
-  `bibocr-onnx-v1` graphs carry no `text_order` key and rely on the `"logical"` fallback until
-  re-exported.
+- **Legacy ONNX artifacts lack `text_order`:** The 2026-12-10 Greek, Coptic, Armenian, and
+  original shipped West Syriac (`5bb30bae`) `bibocr-onnx-v1` graphs carry no `text_order` key and
+  rely on the `"logical"` fallback until re-exported.
 
 ## How to keep it true
 
