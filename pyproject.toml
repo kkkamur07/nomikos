@@ -168,6 +168,8 @@ train = [
     "pillow>=12.3.0",
     # W&B length/CER bar charts (src/logging/wandb.py).
     "plotly>=6.0.0",
+    # Display-order CTC targets for right-to-left scripts (src/models/bibocr/textorder.py).
+    "python-bidi>=0.5.0",
     "torch>=2.10.0",
     "torchvision>=0.25.0",
     "transformers>=5.11.0",

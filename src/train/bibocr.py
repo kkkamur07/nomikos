@@ -62,6 +62,7 @@ def main(cfg: DictConfig) -> None:
         learning_rate=float(cfg.training.learning_rate),
         weight_decay=float(cfg.training.weight_decay),
         line_height=int(cfg.model.line_height),
+        text_order=str(cfg.data.text_order),
         device=str(cfg.training.device),
         temperature=float(cfg.model.temperature),
         lstm_layers=int(cfg.model.lstm_layers),

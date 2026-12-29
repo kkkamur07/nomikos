@@ -8,6 +8,8 @@ from typing import Iterable, Sequence
 import torch
 from torch import Tensor
 
+from .textorder import TextOrder, require_text_order, to_display_order, to_logical_order
+
 
 @dataclass(frozen=True)
 class CtcFrame:
@@ -27,13 +29,20 @@ def _display_character(character: str) -> str:
 
 @dataclass(frozen=True)
 class CharacterCodec:
-    """A blank-first, character-level CTC vocabulary."""
+    """A blank-first, character-level CTC vocabulary.
+
+    ``text_order`` is the order of the model's CTC targets. ``encode`` and
+    ``decode_ctc`` map ids one to one and never reorder.
+    """
 
     charset: tuple[str, ...]
+    text_order: TextOrder = "logical"
 
     @classmethod
-    def from_texts(cls, texts: Iterable[str]) -> CharacterCodec:
-        return cls(("", *sorted({character for text in texts for character in text})))
+    def from_texts(
+        cls, texts: Iterable[str], *, text_order: TextOrder = "logical"
+    ) -> CharacterCodec:
+        return cls(("", *sorted({character for text in texts for character in text})), text_order)
 
     def __post_init__(self) -> None:
         if (
@@ -42,10 +51,19 @@ class CharacterCodec:
             or len(set(self.charset)) != len(self.charset)
         ):
             raise ValueError("A codec must have a unique blank entry at index zero.")
+        require_text_order(self.text_order)
 
     @property
     def classes(self) -> int:
         return len(self.charset)
+
+    def to_target_order(self, text: str) -> str:
+        """Put logical text into the order the CTC targets use."""
+        return to_display_order(text) if self.text_order == "display" else text
+
+    def from_target_order(self, text: str) -> str:
+        """Put decoded model output back into logical order."""
+        return to_logical_order(text) if self.text_order == "display" else text
 
     def encode(self, text: str, *, strict: bool = True) -> Tensor:
         """Encode ``text`` as CTC target ids.
@@ -76,9 +94,10 @@ class CharacterCodec:
         return "".join(output)
 
     def decode_logits(self, logits: Tensor, lengths: Tensor) -> list[str]:
+        """Greedy-decode a batch into logical-order strings."""
         predictions = logits.argmax(dim=-1).detach().cpu()
         return [
-            self.decode_ctc(row[: int(length)].tolist())
+            self.from_target_order(self.decode_ctc(row[: int(length)].tolist()))
             for row, length in zip(predictions, lengths.detach().cpu(), strict=True)
         ]
 
@@ -129,9 +148,13 @@ class CharacterCodec:
         reference: str | None = None,
         top_k: int = 3,
     ) -> str:
-        """Pretty-print greedy CTC path with the top softmax rivals at each run."""
+        """Pretty-print greedy CTC path with the top softmax rivals at each run.
+
+        GT and PRED are logical text; the frame rows follow the image columns.
+        """
         frames = self.frame_distributions(logits, length, top_k=top_k)
         decoded = self.decode_ctc(logits[:length].argmax(dim=-1).detach().cpu().tolist())
+        decoded = self.from_target_order(decoded)
         lines = []
         if reference is not None:
             lines.append(f"GT:   {reference}")

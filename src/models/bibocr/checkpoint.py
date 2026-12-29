@@ -12,6 +12,7 @@ from torch import Tensor
 
 from .config import default_model_config
 from .model import BibocrTorchModel
+from .textorder import TEXT_ORDER_KEY, TextOrder, require_text_order
 
 from .arch import DEFAULT_ARCH as _DEFAULT_ARCH, MODELS as _ARCH_MODELS
 
@@ -31,6 +32,7 @@ class BibocrCheckpointMetadata:
     blank_index: int = 0
     temperature: float = -1.0
     lstm_layers: int = 1
+    text_order: TextOrder = "logical"
 
 
 def save_bibocr_checkpoint(
@@ -40,6 +42,7 @@ def save_bibocr_checkpoint(
     charset: Sequence[str],
     line_height: int,
     temperature: float = -1.0,
+    text_order: TextOrder = "logical",
 ) -> None:
     """Save a portable model checkpoint without executable Python objects."""
     if not charset or charset[0] != "":
@@ -54,6 +57,7 @@ def save_bibocr_checkpoint(
             "blank_index": 0,
             "temperature": temperature,
             "lstm_layers": sum(layer.kind == "bilstm" for layer in model.config.layers),
+            TEXT_ORDER_KEY: require_text_order(text_order),
             "state_dict": model.state_dict(),
         },
         checkpoint_path,
@@ -141,6 +145,10 @@ def _metadata_from_checkpoint(checkpoint: Mapping[str, object]) -> BibocrCheckpo
         or lstm_layers < 1
     ):
         raise BibocrCheckpointError("Invalid Bibocr checkpoint metadata.")
+    try:
+        text_order = require_text_order(checkpoint.get(TEXT_ORDER_KEY, "logical"))
+    except ValueError as error:
+        raise BibocrCheckpointError("Invalid Bibocr checkpoint metadata.") from error
     return BibocrCheckpointMetadata(
         classes=classes,
         line_height=line_height,
@@ -148,6 +156,7 @@ def _metadata_from_checkpoint(checkpoint: Mapping[str, object]) -> BibocrCheckpo
         blank_index=0,
         temperature=float(temperature),
         lstm_layers=lstm_layers,
+        text_order=text_order,
     )
 
 

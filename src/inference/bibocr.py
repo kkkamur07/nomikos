@@ -21,7 +21,7 @@ class BibocrPredictor:
         self._model, metadata = load_bibocr_checkpoint(
             Path(checkpoints[0]).expanduser().resolve()
         )
-        self._codec = CharacterCodec(metadata.charset)
+        self._codec = CharacterCodec(metadata.charset, metadata.text_order)
         self._line_height = metadata.line_height
 
     def predict_files(self, images: Sequence[str | Path], *, output_dir: str | Path) -> None:

@@ -55,6 +55,7 @@ class _OnnxWrapper(nn.Module):
 
 
 def _metadata(metadata: BibocrCheckpointMetadata) -> dict[str, str]:
+    # TODO: export metadata.text_order; serving must reorder "display" output to logical.
     return {
         "format": "bibocr-onnx-v1",
         "architecture": "bibocr",

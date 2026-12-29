@@ -37,6 +37,7 @@ from .data import (
     repeat_syriac_2024_train,
 )
 from .model import BibocrTorchModel
+from .textorder import TEXT_ORDER_KEY, TextOrder
 
 from .arch import DEFAULT_ARCH as _DEFAULT_ARCH, MODELS as _ARCH_MODELS
 
@@ -87,6 +88,8 @@ class BibocrTrainingSettings:
     early_stopping_patience: int | None = None
     early_stopping_min_delta: float = 0.0
     seed: int = 1111
+    # Order of the CTC targets; "display" is the left-to-right reading of the image.
+    text_order: TextOrder = "display"
 
 
 class ExponentialMovingAverage:
@@ -500,6 +503,7 @@ def train_bibocr(
         charset=codec.charset,
         line_height=settings.line_height,
         temperature=ema.model.config.temperature,
+        text_order=codec.text_order,
     )
     ema.model.to(ema_device)
     best_metrics = _best_metrics(trainer.state.log_history)
@@ -538,7 +542,9 @@ def _initial_model(
     resume_checkpoint = _trainer_checkpoint(settings)
     if resume_checkpoint is not None:
         metadata = _read_metadata(resume_checkpoint / _METADATA_FILENAME)
-        codec = CharacterCodec(tuple(metadata["charset"]))
+        codec = CharacterCodec(
+            tuple(metadata["charset"]), metadata.get(TEXT_ORDER_KEY, "logical")
+        )
         return (
             MODEL_CLASS(
                 default_model_config(
@@ -563,7 +569,7 @@ def _initial_model(
                 "Fine-tuning line height must match the checkpoint: "
                 f"{metadata.line_height}, received {settings.line_height}."
             )
-        codec = CharacterCodec(metadata.charset)
+        codec = CharacterCodec(metadata.charset, settings.text_order)
         unsupported = sorted(
             {character for sample in samples for character in sample.text} - set(codec.charset)
         )
@@ -575,7 +581,9 @@ def _initial_model(
                 line_height=settings.line_height,
             )
         return model, codec
-    codec = CharacterCodec.from_texts(sample.text for sample in samples)
+    codec = CharacterCodec.from_texts(
+        (sample.text for sample in samples), text_order=settings.text_order
+    )
     return (
         MODEL_CLASS(
             default_model_config(
@@ -660,7 +668,7 @@ def _expand_checkpoint_charset(
             float(model.logits.bias[:known_characters].mean())
         )
 
-    return expanded_model, CharacterCodec(expanded_charset)
+    return expanded_model, CharacterCodec(expanded_charset, codec.text_order)
 
 
 def _trainer_checkpoint(settings: BibocrTrainingSettings) -> Path | None:
@@ -718,6 +726,7 @@ def _write_metadata(
                 "line_height": line_height,
                 "temperature": temperature,
                 "lstm_layers": lstm_layers,
+                TEXT_ORDER_KEY: codec.text_order,
             }
         ),
         encoding="utf-8",

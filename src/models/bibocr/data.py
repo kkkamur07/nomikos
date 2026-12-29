@@ -66,6 +66,8 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
         return {
             "image": self._decoded_image(index, sample.image_path),
             "targets": self._encoded_target(index, sample.text),
+            # Logical-order ids: Trainer metrics rebuild the reference from these.
+            "labels": self.codec.encode(sample.text, strict=False),
             "text": sample.text,
             "language": sample.language,
         }
@@ -82,7 +84,9 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
         cached = self._encoded_targets.get(index)
         if cached is not None:
             return cached
-        encoded = self.codec.encode(text, strict=self.strict_encoding)
+        encoded = self.codec.encode(
+            self.codec.to_target_order(text), strict=self.strict_encoding
+        )
         self._encoded_targets[index] = encoded
         return encoded
 
@@ -214,22 +218,24 @@ def collate_ctc(samples: list[dict[str, object]]) -> dict[str, object]:
     """Pad variable-width images and concatenate CTC label targets."""
     images = [sample["image"] for sample in samples]
     targets = [sample["targets"] for sample in samples]
+    references = [sample["labels"] for sample in samples]
     if not all(isinstance(image, Tensor) for image in images) or not all(
-        isinstance(target, Tensor) for target in targets
+        isinstance(target, Tensor) for target in [*targets, *references]
     ):
         raise TypeError("Invalid Bibocr batch.")
     typed_images = [image for image in images if isinstance(image, Tensor)]
     typed_targets = [target for target in targets if isinstance(target, Tensor)]
+    typed_references = [target for target in references if isinstance(target, Tensor)]
     widths = torch.tensor([image.shape[0] for image in typed_images], dtype=torch.long)
     height = typed_images[0].shape[1]
     batch = torch.zeros((len(typed_images), int(widths.max()), height, 1), dtype=torch.float32)
     labels = torch.zeros(
-        (len(typed_targets), max(target.numel() for target in typed_targets)),
+        (len(typed_references), max(target.numel() for target in typed_references)),
         dtype=torch.long,
     )
     for index, image in enumerate(typed_images):
         batch[index, : image.shape[0]] = image
-    for index, target in enumerate(typed_targets):
+    for index, target in enumerate(typed_references):
         labels[index, : target.numel()] = target
     return {
         "image": batch,
@@ -239,7 +245,8 @@ def collate_ctc(samples: list[dict[str, object]]) -> dict[str, object]:
             [target.numel() for target in typed_targets], dtype=torch.long
         ),
         # Padded labels are used solely by Hugging Face Trainer's evaluation
-        # loop; CTC loss continues to consume the concatenated targets above.
+        # loop, in logical order; CTC loss continues to consume the concatenated
+        # targets above.
         "labels": labels,
         "texts": [str(sample["text"]) for sample in samples],
         "languages": [str(sample["language"]) for sample in samples],

@@ -25,7 +25,7 @@ def evaluate_checkpoint(
 ) -> dict[str, float]:
     """Evaluate a saved checkpoint against one dataset split."""
     model, metadata = load_bibocr_checkpoint(checkpoint)
-    codec = CharacterCodec(metadata.charset)
+    codec = CharacterCodec(metadata.charset, metadata.text_order)
     # Lenient target encoding: characters outside the training codec cannot be
     # predicted and are already scored as errors by the string-level metrics;
     # they must not crash the evaluation (e.g. 2 rare polytonic Greek letters
