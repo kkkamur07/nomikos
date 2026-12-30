@@ -51,6 +51,7 @@ def _training_settings(
         weight_decay=float(cfg.training.weight_decay),
         line_height=int(cfg.model.line_height),
         text_order=str(cfg.data.get("text_order", "display")),
+        center_normalization=bool(cfg.data.get("center_normalization", True)),
         device=str(cfg.training.device),
         temperature=float(cfg.model.temperature),
         lstm_layers=int(cfg.model.lstm_layers),

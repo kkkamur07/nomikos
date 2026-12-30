@@ -31,7 +31,12 @@ def evaluate_checkpoint(
     # they must not crash the evaluation (e.g. 2 rare polytonic Greek letters
     # that occur only in the pretraining test split).
     dataset = BibocrLineDataset(
-        data_root, split, codec, metadata.line_height, strict_encoding=False
+        data_root,
+        split,
+        codec,
+        metadata.line_height,
+        strict_encoding=False,
+        center_normalization=metadata.center_normalization,
     )
     loader = DataLoader(
         dataset,

@@ -8,6 +8,8 @@ number of operations per copy is fixed by its tier:
 * ``easy``: three light ops
 * ``mild``: two mild ops
 * ``hard``: one heavy op
+* ``all``: three ops drawn uniformly from the union of the easy, mild and hard
+  pools, redrawn for every copy at every access
 * ``random``: the copy draws one of easy / mild / hard uniformly at every
   access (so the tier re-rolls each epoch) and then behaves exactly like a
   copy of that tier: the tier's usual chained op count (easy 3, mild 2,
@@ -33,7 +35,13 @@ import random as _random
 from collections.abc import Mapping
 
 # Fixed number of operations applied to one copy of each tier, in plan order.
-OPERATIONS_PER_STRENGTH: dict[str, int] = {"none": 0, "easy": 3, "mild": 2, "hard": 1}
+OPERATIONS_PER_STRENGTH: dict[str, int] = {
+    "none": 0,
+    "easy": 3,
+    "mild": 2,
+    "hard": 1,
+    "all": 3,
+}
 
 # A "random" copy picks its tier from this pool on every access and then
 # applies that tier's usual chained op count (easy 3 / mild 2 / hard 1),
@@ -47,7 +55,7 @@ RANDOM_OPERATION_COUNT = -1
 TOTAL_COPIES = 5
 
 # Default split of the five copies: 2 easy, 2 mild, 1 hard.
-DEFAULT_COPIES: dict[str, int] = {"none": 0, "easy": 2, "mild": 2, "hard": 1}
+DEFAULT_COPIES: dict[str, int] = {"none": 0, "easy": 2, "mild": 2, "hard": 1, "all": 0}
 
 
 def build_variant_plan(

@@ -182,6 +182,12 @@ def _operations_for_strength(strength: str) -> tuple[Callable[[numpy.ndarray], n
             _equalize_histogram,
             _ruled_lines,
         )
+    if strength == "all":
+        return (
+            _operations_for_strength("easy")
+            + _operations_for_strength("mild")
+            + _operations_for_strength("hard")
+        )
     raise ValueError(f"Unknown Bibocr augmentation strength {strength!r}.")
 
 

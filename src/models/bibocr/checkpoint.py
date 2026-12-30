@@ -33,6 +33,7 @@ class BibocrCheckpointMetadata:
     temperature: float = -1.0
     lstm_layers: int = 1
     text_order: TextOrder = "logical"
+    center_normalization: bool = True
 
 
 def save_bibocr_checkpoint(
@@ -43,6 +44,7 @@ def save_bibocr_checkpoint(
     line_height: int,
     temperature: float = -1.0,
     text_order: TextOrder = "logical",
+    center_normalization: bool = True,
 ) -> None:
     """Save a portable model checkpoint without executable Python objects."""
     if not charset or charset[0] != "":
@@ -58,6 +60,7 @@ def save_bibocr_checkpoint(
             "temperature": temperature,
             "lstm_layers": sum(layer.kind == "bilstm" for layer in model.config.layers),
             TEXT_ORDER_KEY: require_text_order(text_order),
+            "center_normalization": bool(center_normalization),
             "state_dict": model.state_dict(),
         },
         checkpoint_path,
@@ -157,6 +160,7 @@ def _metadata_from_checkpoint(checkpoint: Mapping[str, object]) -> BibocrCheckpo
         temperature=float(temperature),
         lstm_layers=lstm_layers,
         text_order=text_order,
+        center_normalization=bool(checkpoint.get("center_normalization", True)),
     )
 
 

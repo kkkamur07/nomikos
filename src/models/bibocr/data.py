@@ -48,9 +48,11 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
         line_height: int,
         *,
         strict_encoding: bool = True,
+        center_normalization: bool = True,
     ) -> None:
         self.codec = codec
         self.line_height = line_height
+        self.center_normalization = center_normalization
         self.strict_encoding = strict_encoding
         self.samples = collect_samples(root, split)
         self._decoded_images: dict[int, Tensor] = {}
@@ -76,7 +78,7 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
         cached = self._decoded_images.get(index)
         if cached is not None:
             return cached
-        image = _load_line_image(image_path, self.line_height)
+        image = _load_line_image(image_path, self.line_height, self.center_normalization)
         self._decoded_images[index] = image
         return image
 
@@ -272,7 +274,10 @@ def load_line_image_ink_bright(path: Path, line_height: int) -> Tensor:
     return torch.from_numpy(pixels.T.copy()).unsqueeze(-1)
 
 
-def _load_line_image(path: Path, line_height: int) -> Tensor:
+def _load_line_image(path: Path, line_height: int, center_normalization: bool = True) -> Tensor:
     # Center normalization is the pipeline default; the winning recipe and all
-    # shipped ResNet checkpoints assume it.
-    return load_line_image_centernorm(path, line_height)
+    # shipped ResNet checkpoints assume it. The switch exists for ablations and
+    # is recorded in the checkpoint so evaluation loads lines the same way.
+    if center_normalization:
+        return load_line_image_centernorm(path, line_height)
+    return load_line_image_ink_bright(path, line_height)

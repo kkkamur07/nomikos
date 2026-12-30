@@ -72,6 +72,7 @@ class BibocrTrainingSettings:
     temperature: float
     lstm_layers: int
     dropout_rate: float = 0.3
+    center_normalization: bool = True
     conv0_filters: int = 40
     conv1_filters: int = 60
     checkpoint: Path | None = None
@@ -123,10 +124,20 @@ class _EMACallback(TrainerCallback):
 
     def __init__(self, ema: ExponentialMovingAverage) -> None:
         self.ema = ema
+        self._device: torch.device | None = None
+
+    def on_train_begin(self, args, state, control, model=None, **kwargs):
+        if model is not None:
+            self._device = next(model.parameters()).device
+            self.ema.model.to(self._device)
+        return control
 
     def on_step_end(self, args, state, control, model=None, **kwargs):
         if model is not None:
-            self.ema.model.to(next(model.parameters()).device)
+            device = next(model.parameters()).device
+            if self._device != device:
+                self._device = device
+                self.ema.model.to(device)
             self.ema.update(model)
         return control
 
@@ -211,7 +222,8 @@ class BibocrTrainer(Trainer):
             outputs["out_len"],
             _tensor(inputs["target_lengths"], "target_lengths"),
         )
-        if model.training:
+        logging_steps = max(1, int(self.args.logging_steps or 1))
+        if model.training and (self.state.global_step + 1) % logging_steps == 0:
             texts = [str(text) for text in inputs["texts"]]
             decoded = self.codec.decode_logits(logits, outputs["out_len"])
             self.latest_train_text_metrics = compute_text_metrics(texts, decoded)
@@ -392,7 +404,13 @@ def train_bibocr(
         raise ValueError(f"No Bibocr training samples found in {data_root}.")
     validation_samples = collect_samples(data_root, settings.validation_split)
     model, codec = _initial_model([*train_samples, *validation_samples], settings)
-    train_lines = BibocrLineDataset(data_root, settings.train_split, codec, settings.line_height)
+    train_lines = BibocrLineDataset(
+        data_root,
+        settings.train_split,
+        codec,
+        settings.line_height,
+        center_normalization=settings.center_normalization,
+    )
     if settings.mode == "train":
         train_lines = repeat_syriac_2024_train(train_lines)
     train_dataset = BibocrAugmentedDataset(
@@ -402,7 +420,11 @@ def train_bibocr(
         operations_per_copy=settings.operations_per_copy,
     )
     validation_dataset = BibocrLineDataset(
-        data_root, settings.validation_split, codec, settings.line_height
+        data_root,
+        settings.validation_split,
+        codec,
+        settings.line_height,
+        center_normalization=settings.center_normalization,
     )
     language_eval_datasets = {
         language: Subset(validation_dataset, indices)
@@ -506,6 +528,7 @@ def train_bibocr(
         line_height=settings.line_height,
         temperature=ema.model.config.temperature,
         text_order=codec.text_order,
+        center_normalization=settings.center_normalization,
     )
     ema.model.to(ema_device)
     best_metrics = _best_metrics(trainer.state.log_history)
