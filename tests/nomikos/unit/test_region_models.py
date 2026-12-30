@@ -586,3 +586,39 @@ async def test_document_batch_transcribe_collects_split_jobs_and_keeps_skipped_n
     assert result.queued == 2
     assert result.skipped == 0
     assert {job.model_id for job in result.jobs} == {syriac.id, greek.id}
+
+
+async def test_enqueue_transcribe_part_response_exposes_all_split_jobs() -> None:
+    from backend.jobs.api.schemas import enqueue_transcribe_part_response_from_orm
+
+    user, project, document, part = _make_context()
+    syriac = _model(InferenceTask.transcribe, "syriac-v2")
+    greek = _model(InferenceTask.transcribe, "greek-v2")
+    block_syriac = Block(
+        id=uuid.uuid4(), part_id=part.id, order=0, box={}, transcribe_model_id=syriac.id
+    )
+    block_greek = Block(
+        id=uuid.uuid4(), part_id=part.id, order=1, box={}, transcribe_model_id=greek.id
+    )
+    l1 = Line(id=uuid.uuid4(), part_id=part.id, block_id=block_syriac.id, order=0, baseline={})
+    l2 = Line(id=uuid.uuid4(), part_id=part.id, block_id=block_greek.id, order=1, baseline={})
+
+    docs = _DocumentRepo(document, part, blocks=[block_syriac, block_greek], lines=[l1, l2])
+    projects = _ProjectRepo(project)
+    access = DocumentAccess(documents=docs, projects=projects)
+    inference = _InferenceModels(models=[syriac, greek])
+    enqueue = DocumentJobEnqueueService(
+        documents=docs, projects=projects, access=access, inference_models=inference
+    )
+
+    jobs = await enqueue.enqueue_transcribe_part_jobs(
+        _Session(), user, project.id, document.id, part.id, execution=CLOUD_AVAILABLE
+    )
+    for job in jobs:
+        job.id = uuid.uuid4()
+    response = enqueue_transcribe_part_response_from_orm(jobs)
+
+    assert len(jobs) == 2
+    assert response.job_id == jobs[0].id
+    assert [entry.job_id for entry in response.jobs] == [job.id for job in jobs]
+    assert all(entry.execution_target == ExecutionTarget.cloud for entry in response.jobs)

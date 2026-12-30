@@ -398,4 +398,126 @@ describe("usePairingState OCR", () => {
       "transcription-1",
     );
   });
+
+  it("tracks and waits for every split job on a multi-model page before completing", async () => {
+    const job1Entry = {
+      job_id: "job-coptic",
+      execution_target: "cloud" as const,
+      preferred_execution_target: "cloud" as const,
+      execution_target_substituted: false,
+    };
+    const job2Entry = {
+      job_id: "job-syriac",
+      execution_target: "cloud" as const,
+      preferred_execution_target: "cloud" as const,
+      execution_target_substituted: false,
+    };
+    enqueueTranscribePart.mockResolvedValueOnce({
+      ...job1Entry,
+      jobs: [job1Entry, job2Entry],
+    });
+
+    let resolveSecond!: (job: unknown) => void;
+    const secondPromise = new Promise((resolve) => {
+      resolveSecond = resolve;
+    });
+
+    const { view, trackJobAndWait } = setup();
+    trackJobAndWait
+      .mockResolvedValueOnce({
+        id: "job-coptic",
+        status: "done",
+        result: {
+          transcription_id: "layer-coptic",
+          lines: [
+            { line_id: "line-1", text: "coptic 1", confidence: 0.9 },
+            { line_id: "line-2", text: "coptic 2", confidence: 0.9 },
+          ],
+        },
+      })
+      .mockReturnValueOnce(secondPromise);
+
+    let runPromise!: Promise<void>;
+    await act(async () => {
+      runPromise = view.result.current.runPageOcr();
+      await Promise.resolve();
+    });
+
+    // While the slower split job is still in flight, the run must not have
+    // completed or refreshed with only the fast job's 2 segments.
+    expect(view.result.current.ocrRunning).toBe(true);
+    expect(view.result.current.ocrMessage).toBeNull();
+    expect(trackJobAndWait).toHaveBeenCalledTimes(2);
+    expect(trackJobAndWait.mock.calls[0]?.[0]).toEqual(job1Entry);
+    expect(trackJobAndWait.mock.calls[0]?.[1]).toEqual({
+      label: "Full page (1/2)",
+      kind: "transcription-page",
+    });
+    expect(trackJobAndWait.mock.calls[1]?.[0]).toEqual(job2Entry);
+    expect(trackJobAndWait.mock.calls[1]?.[1]).toEqual({
+      label: "Full page (2/2)",
+      kind: "transcription-page",
+    });
+
+    await act(async () => {
+      resolveSecond({
+        id: "job-syriac",
+        status: "done",
+        result: {
+          transcription_id: "layer-syriac",
+          lines: [
+            { line_id: "line-3", text: "syriac 1", confidence: 0.95 },
+            { line_id: "line-4", text: "syriac 2", confidence: 0.95 },
+            { line_id: "line-5", text: "syriac 3", confidence: 0.95 },
+          ],
+        },
+      });
+      await runPromise;
+    });
+
+    expect(view.result.current.ocrRunning).toBe(false);
+    expect(listPartLines).toHaveBeenCalledTimes(1);
+    expect(view.result.current.ocrMessage?.text).toBe(
+      "OCR prediction completed for 5 Segment(s).",
+    );
+  });
+
+  it("refreshes completed split jobs even when a sibling split job fails", async () => {
+    const job1Entry = {
+      job_id: "job-ok",
+      execution_target: "cloud" as const,
+      preferred_execution_target: "cloud" as const,
+      execution_target_substituted: false,
+    };
+    const job2Entry = {
+      job_id: "job-fail",
+      execution_target: "cloud" as const,
+      preferred_execution_target: "cloud" as const,
+      execution_target_substituted: false,
+    };
+    enqueueTranscribePart.mockResolvedValueOnce({
+      ...job1Entry,
+      jobs: [job1Entry, job2Entry],
+    });
+
+    const { view, trackJobAndWait, setPairingError } = setup();
+    trackJobAndWait
+      .mockResolvedValueOnce({
+        id: "job-ok",
+        status: "done",
+        result: {
+          transcription_id: "layer-ok",
+          lines: [{ line_id: "line-1", text: "done line", confidence: 0.9 }],
+        },
+      })
+      .mockRejectedValueOnce(new Error("unknown registry model id"));
+
+    await act(async () => {
+      await view.result.current.runPageOcr();
+    });
+
+    expect(listPartLines).toHaveBeenCalledTimes(1);
+    expect(setPairingError).toHaveBeenCalledWith("unknown registry model id");
+    expect(view.result.current.ocrRunning).toBe(false);
+  });
 });

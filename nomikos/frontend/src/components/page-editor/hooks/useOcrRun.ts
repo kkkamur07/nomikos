@@ -1,12 +1,17 @@
 import { useState, type RefObject } from "react";
 import {
   api,
+  type EnqueueJobResponse,
+  type EnqueueTranscribePartResponse,
   type JobResponse,
   type LineResponse,
   type TranscribeJobResult,
   type TranscriptionLayerResponse,
 } from "../../../api/client";
-import { INFERENCE_JOB_WAIT_CEILING_MS } from "../jobProgress";
+import {
+  INFERENCE_JOB_WAIT_CEILING_MS,
+  type PageEditorJobKind,
+} from "../jobProgress";
 import { statusMessage, type StatusMessage } from "../statusMessage";
 import { groundTruthLayer } from "../../../utils/transcriptionLayerLabel";
 import {
@@ -68,22 +73,40 @@ function withTranscribeResult(
   });
 }
 
-function linesWithText(result: TranscribeJobResult): number {
-  return result.lines.filter((line) => line.text?.trim()).length;
+function enqueuedJobsOf(
+  enqueued: EnqueueTranscribePartResponse,
+): EnqueueJobResponse[] {
+  return enqueued.jobs && enqueued.jobs.length > 0 ? enqueued.jobs : [enqueued];
 }
 
-/** The sentence a finished run reports; a null result is an unread layer. */
+function linesWithTextAcross(results: TranscribeJobResult[]): number {
+  const lineIds = new Set<string>();
+  for (const result of results) {
+    for (const line of result.lines) {
+      if (line.text?.trim()) {
+        lineIds.add(line.line_id);
+      }
+    }
+  }
+  return lineIds.size;
+}
+
+/** The sentence a finished run reports; any null result is an unread layer. */
 function ocrCompletionMessage(
   scope: OcrScope,
-  result: TranscribeJobResult | null,
+  results: (TranscribeJobResult | null)[],
 ): string {
+  const hasUnread = results.some((result) => result === null);
+  const readable = results.filter(
+    (result): result is TranscribeJobResult => result !== null,
+  );
   if (scope === "segment") {
-    return result === null || linesWithText(result) > 0
+    return hasUnread || linesWithTextAcross(readable) > 0
       ? "OCR prediction completed for selected Segment."
       : "OCR finished with no text for this segment.";
   }
-  if (result === null) return "OCR prediction completed for the page.";
-  const withText = linesWithText(result);
+  if (hasUnread) return "OCR prediction completed for the page.";
+  const withText = linesWithTextAcross(readable);
   return withText > 0
     ? `OCR prediction completed for ${withText} Segment(s).`
     : "OCR finished with no text for the selected segments.";
@@ -190,34 +213,113 @@ export function useOcrRun(input: OcrRunInput) {
   }
 
   /**
-   * The page state a finished transcription leaves behind. A result this
+   * The page state finished transcription jobs leave behind. A result this
    * client cannot read still has its layer committed before the job reports
    * done, so the page reloads when the job's layer exists, exactly what a
    * manual refresh does.
    */
-  async function applyTranscribeJob(
-    job: JobResponse,
+  async function applyTranscribeJobs(
+    jobs: JobResponse[],
     segmentIdAtStart: string | null,
     switchToResultLayer = false,
-  ): Promise<TranscribeJobResult | null> {
-    const result = job.result as TranscribeJobResult | null;
-    if (result?.transcription_id) {
-      setLines((current) => withTranscribeResult(current, result));
-    } else {
-      const layers =
-        projectId && documentId
-          ? await api.listTranscriptions(projectId, documentId)
-          : [];
-      if (!layers.some((layer) => layer.created_by_job_id === job.id)) {
-        throw new Error("Transcribe job returned no result.");
+  ): Promise<(TranscribeJobResult | null)[]> {
+    const results: (TranscribeJobResult | null)[] = [];
+    let cachedLayers: TranscriptionLayerResponse[] | null = null;
+    let lastResultLayerId: string | null = null;
+
+    for (const job of jobs) {
+      const result = job.result as TranscribeJobResult | null;
+      if (result?.transcription_id) {
+        setLines((current) => withTranscribeResult(current, result));
+        lastResultLayerId = result.transcription_id;
+        results.push(result);
+      } else {
+        if (cachedLayers === null) {
+          cachedLayers =
+            projectId && documentId
+              ? await api.listTranscriptions(projectId, documentId)
+              : [];
+        }
+        if (!cachedLayers.some((layer) => layer.created_by_job_id === job.id)) {
+          throw new Error("Transcribe job returned no result.");
+        }
+        results.push(null);
       }
     }
+
     await refreshAfterOcr(
       segmentIdAtStart,
-      switchToResultLayer ? (result?.transcription_id ?? null) : null,
+      switchToResultLayer ? lastResultLayerId : null,
     );
     notePartContentChanged();
-    return result?.transcription_id ? result : null;
+    return results;
+  }
+
+  /**
+   * Wait on every job returned by `enqueueTranscribePart` (a page with
+   * per-region model overrides splits into one job per distinct model).
+   * Completed sibling jobs are still applied and refreshed before surfacing
+   * any sibling failure so finished work is never hidden behind an error.
+   */
+  async function waitAndApplyEnqueuedJobs(
+    enqueued: EnqueueTranscribePartResponse,
+    meta: { label: string; kind: PageEditorJobKind },
+    scope: OcrScope,
+    segmentIdAtStart: string | null,
+    switchToResultLayer = false,
+  ) {
+    const entries = enqueuedJobsOf(enqueued);
+    const settled = await Promise.allSettled(
+      entries.map((entry, index) =>
+        input.trackJobAndWait(
+          entry,
+          {
+            label:
+              entries.length > 1
+                ? `${meta.label} (${index + 1}/${entries.length})`
+                : meta.label,
+            kind: meta.kind,
+          },
+          { timeoutMs: INFERENCE_JOB_WAIT_CEILING_MS },
+        ),
+      ),
+    );
+
+    const completed: JobResponse[] = [];
+    const failures: unknown[] = [];
+    let cancelledCount = 0;
+
+    for (const outcome of settled) {
+      if (outcome.status === "rejected") {
+        failures.push(outcome.reason);
+      } else if (outcome.value.status === "cancelled") {
+        cancelledCount += 1;
+      } else {
+        completed.push(outcome.value);
+      }
+    }
+
+    let results: (TranscribeJobResult | null)[] = [];
+    if (completed.length > 0) {
+      results = await applyTranscribeJobs(
+        completed,
+        segmentIdAtStart,
+        switchToResultLayer,
+      );
+    }
+
+    if (failures.length > 0) {
+      throw failures[0];
+    }
+
+    // `waitForJob` resolves on a cancel, and a cancel from the jobs panel or
+    // another tab is not an AbortError: it is a choice, not a failure.
+    if (completed.length === 0 && cancelledCount > 0) {
+      setOcrMessage(statusMessage("Job cancelled"));
+      return;
+    }
+
+    setOcrMessage(statusMessage(ocrCompletionMessage(scope, results)));
   }
 
   async function runOcr(scope: OcrScope) {
@@ -244,7 +346,7 @@ export function useOcrRun(input: OcrRunInput) {
             }
           : { model_id: input.selectedTranscribeModelId! },
       );
-      const job = await input.trackJobAndWait(
+      await waitAndApplyEnqueuedJobs(
         enqueued,
         scope === "segment"
           ? {
@@ -254,16 +356,9 @@ export function useOcrRun(input: OcrRunInput) {
               kind: "transcription-segment",
             }
           : { label: "Full page", kind: "transcription-page" },
-        { timeoutMs: INFERENCE_JOB_WAIT_CEILING_MS },
+        scope,
+        segmentIdAtStart,
       );
-      // `waitForJob` resolves on a cancel, and a cancel from the jobs panel or
-      // another tab is not an AbortError: it is a choice, not a failure.
-      if (job.status === "cancelled") {
-        setOcrMessage(statusMessage("Job cancelled"));
-        return;
-      }
-      const result = await applyTranscribeJob(job, segmentIdAtStart);
-      setOcrMessage(statusMessage(ocrCompletionMessage(scope, result)));
     } catch (err) {
       reportJobFailure(
         err,
@@ -306,17 +401,13 @@ export function useOcrRun(input: OcrRunInput) {
         partId,
         { model_id: modelId, line_ids: lineIds },
       );
-      const job = await input.trackJobAndWait(
+      await waitAndApplyEnqueuedJobs(
         enqueued,
         { label: regionLabel, kind: "transcription-page" },
-        { timeoutMs: INFERENCE_JOB_WAIT_CEILING_MS },
+        "page",
+        segmentIdAtStart,
+        true,
       );
-      if (job.status === "cancelled") {
-        setOcrMessage(statusMessage("Job cancelled"));
-        return;
-      }
-      const result = await applyTranscribeJob(job, segmentIdAtStart, true);
-      setOcrMessage(statusMessage(ocrCompletionMessage("page", result)));
     } catch (err) {
       reportJobFailure(err, "Region OCR failed.", {
         setSubmissionRefusal: input.setSubmissionRefusal,

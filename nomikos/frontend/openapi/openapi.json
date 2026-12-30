@@ -1694,6 +1694,41 @@
         "title": "EnqueueTestJobResponse",
         "type": "object"
       },
+      "EnqueueTranscribePartResponse": {
+        "description": "A 202 from part transcription, carrying every job enqueued for the page.\n\nWhen every target line resolves to one model, ``jobs`` has length 1 and\nmatches the top-level fields. When regions declare per-region\n``transcribe_model_id`` overrides, ``jobs`` lists one job per distinct\neffective model while the top-level fields retain the primary job for\nbackward compatibility.",
+        "properties": {
+          "execution_target": {
+            "$ref": "#/components/schemas/ExecutionTarget"
+          },
+          "execution_target_substituted": {
+            "title": "Execution Target Substituted",
+            "type": "boolean"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/EnqueueJobResponse"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "preferred_execution_target": {
+            "$ref": "#/components/schemas/ExecutionTarget"
+          }
+        },
+        "required": [
+          "job_id",
+          "execution_target",
+          "preferred_execution_target",
+          "execution_target_substituted"
+        ],
+        "title": "EnqueueTranscribePartResponse",
+        "type": "object"
+      },
       "ExecutionPreferenceRequest": {
         "properties": {
           "prefer_local_inference": {
@@ -17697,7 +17732,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EnqueueJobResponse"
+                  "$ref": "#/components/schemas/EnqueueTranscribePartResponse"
                 }
               }
             },

@@ -85,6 +85,8 @@ export type ExecutionTarget = components["schemas"]["ExecutionTarget"];
 export type ExecutionPreferenceResponse =
   components["schemas"]["ExecutionPreferenceResponse"];
 export type EnqueueJobResponse = components["schemas"]["EnqueueJobResponse"];
+export type EnqueueTranscribePartResponse =
+  components["schemas"]["EnqueueTranscribePartResponse"];
 /** Every tuning field is server-defaulted, so any subset is a valid body. */
 export type SegmentPartRequest = Partial<
   components["schemas"]["SegmentPartRequest"]

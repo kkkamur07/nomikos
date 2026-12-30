@@ -2890,6 +2890,29 @@ export interface components {
        */
       job_id: string;
     };
+    /**
+     * EnqueueTranscribePartResponse
+     * @description A 202 from part transcription, carrying every job enqueued for the page.
+     *
+     *     When every target line resolves to one model, ``jobs`` has length 1 and
+     *     matches the top-level fields. When regions declare per-region
+     *     ``transcribe_model_id`` overrides, ``jobs`` lists one job per distinct
+     *     effective model while the top-level fields retain the primary job for
+     *     backward compatibility.
+     */
+    EnqueueTranscribePartResponse: {
+      execution_target: components["schemas"]["ExecutionTarget"];
+      /** Execution Target Substituted */
+      execution_target_substituted: boolean;
+      /**
+       * Job Id
+       * Format: uuid
+       */
+      job_id: string;
+      /** Jobs */
+      jobs?: components["schemas"]["EnqueueJobResponse"][];
+      preferred_execution_target: components["schemas"]["ExecutionTarget"];
+    };
     /** ExecutionPreferenceRequest */
     ExecutionPreferenceRequest: {
       /** Prefer Local Inference */
@@ -13215,7 +13238,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["EnqueueJobResponse"];
+          "application/json": components["schemas"]["EnqueueTranscribePartResponse"];
         };
       };
       /** @description Not authenticated */

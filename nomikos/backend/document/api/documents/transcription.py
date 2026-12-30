@@ -26,7 +26,10 @@ from backend.document.application.document_catalog import DocumentCatalog
 from backend.document.application.document_job_enqueue import DocumentJobEnqueueService
 from backend.document.application.transcription_service import TranscriptionService
 from backend.document.infrastructure.orm_models import PageTranscriptionLine
-from backend.jobs.api.schemas import EnqueueJobResponse, enqueue_job_response_from_orm
+from backend.jobs.api.schemas import (
+    EnqueueTranscribePartResponse,
+    enqueue_transcribe_part_response_from_orm,
+)
 from backend.ml.application.capacity_service import InferenceCapacityService
 from backend.users.api.dependencies import get_current_user
 from backend.users.infrastructure.orm_models import User
@@ -118,7 +121,7 @@ async def pair_page_text_line(
 
 @router.post(
     "/{document_id}/parts/{part_id}/transcribe",
-    response_model=EnqueueJobResponse,
+    response_model=EnqueueTranscribePartResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def transcribe_part(
@@ -128,9 +131,9 @@ async def transcribe_part(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     body: TranscribePartRequest | None = None,
-) -> EnqueueJobResponse:
+) -> EnqueueTranscribePartResponse:
     body = body or TranscribePartRequest()
-    job = await _enqueue.enqueue_transcribe_part(
+    jobs = await _enqueue.enqueue_transcribe_part_jobs(
         db,
         current_user,
         project_id,
@@ -140,7 +143,7 @@ async def transcribe_part(
         model_id=body.model_id,
         line_ids=body.line_ids,
     )
-    return enqueue_job_response_from_orm(job)
+    return enqueue_transcribe_part_response_from_orm(jobs)
 
 
 @router.post(

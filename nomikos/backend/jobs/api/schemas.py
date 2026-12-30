@@ -1,5 +1,6 @@
 """Job API DTOs."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -46,6 +47,36 @@ def enqueue_job_response_from_orm(job: Job) -> EnqueueJobResponse:
         execution_target=job.execution_target,
         preferred_execution_target=job.preferred_execution_target,
         execution_target_substituted=job.execution_target_substituted,
+    )
+
+
+class EnqueueTranscribePartResponse(EnqueueJobResponse):
+    """A 202 from part transcription, carrying every job enqueued for the page.
+
+    When every target line resolves to one model, ``jobs`` has length 1 and
+    matches the top-level fields. When regions declare per-region
+    ``transcribe_model_id`` overrides, ``jobs`` lists one job per distinct
+    effective model while the top-level fields retain the primary job for
+    backward compatibility.
+    """
+
+    jobs: list[EnqueueJobResponse] = Field(default_factory=list)
+
+
+def enqueue_transcribe_part_response_from_orm(
+    jobs: Sequence[Job],
+) -> EnqueueTranscribePartResponse:
+    """Build the 202 response for one or more part-transcription jobs."""
+    if not jobs:
+        raise ValueError("at least one job is required")
+    entries = [enqueue_job_response_from_orm(job) for job in jobs]
+    primary = entries[0]
+    return EnqueueTranscribePartResponse(
+        job_id=primary.job_id,
+        execution_target=primary.execution_target,
+        preferred_execution_target=primary.preferred_execution_target,
+        execution_target_substituted=primary.execution_target_substituted,
+        jobs=entries,
     )
 
 

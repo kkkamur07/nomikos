@@ -11,6 +11,7 @@ import type {
   CopyToGroundTruthRequest,
   CopyToGroundTruthResponse,
   EnqueueJobResponse,
+  EnqueueTranscribePartResponse,
   InferenceModelResponse,
   InferenceTask,
   LineCreateRequest,
@@ -364,7 +365,7 @@ export const partsApi = {
     partId: string,
     body?: TranscribePartRequest,
   ) =>
-    apiRequest<EnqueueJobResponse>(
+    apiRequest<EnqueueTranscribePartResponse>(
       `${partPath(projectId, documentId, partId)}/transcribe`,
       { method: "POST", body: body ?? {} },
     ),
