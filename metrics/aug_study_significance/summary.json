@@ -1,0 +1,156 @@
+{
+  "resamples": 10000,
+  "seed": 20261229,
+  "datasets": {
+    "coptic": {
+      "n_lines": 238,
+      "ref_chars": 2812,
+      "errors_tiered": 211,
+      "errors_flat": 210,
+      "cer_tiered": 7.503556187766714,
+      "cer_flat": 7.467994310099574,
+      "diff_flat_minus_tiered": -0.03556187766714083,
+      "bootstrap_mean_diff": -0.038089311927234186,
+      "ci95": [
+        -0.8150392558971807,
+        0.746268656716418
+      ],
+      "bootstrap_fraction_tiered_better": 0.4473,
+      "bootstrap_p_one_sided": 0.5527,
+      "permutation_p_two_sided": 1.0,
+      "lines_tiered_better": 41,
+      "lines_flat_better": 41,
+      "lines_tied": 156,
+      "stored_cer_tiered": 7.503556187766714,
+      "stored_cer_flat": 7.467994310099574,
+      "matches_expected": [
+        true,
+        true
+      ],
+      "matches_stored_exactly": [
+        true,
+        true
+      ]
+    },
+    "armenian": {
+      "n_lines": 97,
+      "ref_chars": 1530,
+      "errors_tiered": 115,
+      "errors_flat": 131,
+      "cer_tiered": 7.516339869281046,
+      "cer_flat": 8.562091503267974,
+      "diff_flat_minus_tiered": 1.0457516339869282,
+      "bootstrap_mean_diff": 1.051396488979584,
+      "ci95": [
+        0.128783000643915,
+        2.0169642317671497
+      ],
+      "bootstrap_fraction_tiered_better": 0.9848,
+      "bootstrap_p_one_sided": 0.0152,
+      "permutation_p_two_sided": 0.0453954604539546,
+      "lines_tiered_better": 23,
+      "lines_flat_better": 12,
+      "lines_tied": 62,
+      "stored_cer_tiered": 7.516339869281046,
+      "stored_cer_flat": 8.562091503267974,
+      "matches_expected": [
+        true,
+        true
+      ],
+      "matches_stored_exactly": [
+        true,
+        true
+      ]
+    },
+    "greek": {
+      "n_lines": 842,
+      "ref_chars": 62495,
+      "errors_tiered": 1679,
+      "errors_flat": 1965,
+      "cer_tiered": 2.6866149291943358,
+      "cer_flat": 3.14425154012321,
+      "diff_flat_minus_tiered": 0.4576366109288743,
+      "bootstrap_mean_diff": 0.45766378312351763,
+      "ci95": [
+        0.34170634704421127,
+        0.5749418254481901
+      ],
+      "bootstrap_fraction_tiered_better": 1.0,
+      "bootstrap_p_one_sided": 0.0,
+      "permutation_p_two_sided": 9.999000099990002e-05,
+      "lines_tiered_better": 341,
+      "lines_flat_better": 174,
+      "lines_tied": 327,
+      "stored_cer_tiered": 2.6866149291943353,
+      "stored_cer_flat": 3.14425154012321,
+      "matches_expected": [
+        true,
+        true
+      ],
+      "matches_stored_exactly": [
+        true,
+        true
+      ]
+    },
+    "east_syriac": {
+      "n_lines": 49,
+      "ref_chars": 2528,
+      "errors_tiered": 278,
+      "errors_flat": 301,
+      "cer_tiered": 10.996835443037975,
+      "cer_flat": 11.906645569620252,
+      "diff_flat_minus_tiered": 0.9098101265822784,
+      "bootstrap_mean_diff": 0.912403722435507,
+      "ci95": [
+        -0.07834382239052695,
+        1.9748503997319145
+      ],
+      "bootstrap_fraction_tiered_better": 0.9599,
+      "bootstrap_p_one_sided": 0.0401,
+      "permutation_p_two_sided": 0.0994900509949005,
+      "lines_tiered_better": 18,
+      "lines_flat_better": 10,
+      "lines_tied": 21,
+      "stored_cer_tiered": 10.996835443037975,
+      "stored_cer_flat": 11.906645569620252,
+      "matches_expected": [
+        true,
+        true
+      ],
+      "matches_stored_exactly": [
+        true,
+        true
+      ]
+    },
+    "west_syriac": {
+      "n_lines": 280,
+      "ref_chars": 4184,
+      "errors_tiered": 298,
+      "errors_flat": 326,
+      "cer_tiered": 7.1223709369024855,
+      "cer_flat": 7.791586998087954,
+      "diff_flat_minus_tiered": 0.6692160611854685,
+      "bootstrap_mean_diff": 0.6693224909909758,
+      "ci95": [
+        0.0,
+        1.3439005532461865
+      ],
+      "bootstrap_fraction_tiered_better": 0.9732,
+      "bootstrap_p_one_sided": 0.0268,
+      "permutation_p_two_sided": 0.05469453054694531,
+      "lines_tiered_better": 58,
+      "lines_flat_better": 48,
+      "lines_tied": 174,
+      "stored_cer_tiered": 7.122370936902486,
+      "stored_cer_flat": 7.791586998087954,
+      "matches_expected": [
+        true,
+        true
+      ],
+      "matches_stored_exactly": [
+        true,
+        true
+      ]
+    }
+  }
+}
