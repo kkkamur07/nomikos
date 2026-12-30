@@ -1,6 +1,6 @@
-# BibOCR Canonical Results Summary (`metrics/`)
+# BibOCR Canonical Results Summary (`experiments/`)
 
-Master index of verified test-set metrics corresponding to the BibOCR paper tables and figures. Machine-readable test metrics for all workstation and cloud runs are archived in [`live_results_snapshot.json`](live_results_snapshot.json) and the per-study folders under `metrics/`.
+Master index of verified test-set metrics corresponding to the BibOCR paper tables and figures. Machine-readable test metrics for all workstation and cloud runs are archived in [`results_snapshot.json`](results_snapshot.json) and the per-study folders under [`experiments/`](README.md).
 
 ---
 
@@ -67,9 +67,11 @@ Master index of verified test-set metrics corresponding to the BibOCR paper tabl
 
 ---
 
-## Directory Map (`metrics/`)
+## Directory Map (`experiments/`)
 
-- `1_baseline/`, `2_paper/`, `3_centernorm/`, `4_augmentation/`, `5_resnet/`, `6_other_arms/` — historical Coptic & multi-script study test-metric JSONs.
-- `aug_study_significance/` — per-line error TSVs and 10,000-resample paired bootstrap summary (`summary.json`, `summary.md`).
-- `live_results_snapshot.json` — consolidated machine-readable snapshot of `benchmarks/`, `arch_bs16/`, `arch_bs16_display_interim/`, `aug_study/`, and `arch_ladder_east_syriac/`.
-- Dataset provenance & rights: [`docs/datasets/REGISTRY.md`](../docs/datasets/REGISTRY.md).
+- `table3_architecture_ablation/` — Coptic encoder & center-normalization ablations (`plain_40_60/`, `calamari_64_128/`, `center_normalization/`, `resnet_variants/`, `extra_variants/`).
+- `table4_augmentation_study/` — Tiered vs. flat random augmentation runs (`bibocr_slim/`, `paired_bootstrap/`, `legacy_calamari_3seed/`).
+- `table5_6_framework_benchmarks/` — Shipped BibOCR slim/base runs and open HTR framework baselines (`bibocr_shipped_slim_base/`, `bibocr_syriac_display_order/`, `open_frameworks/`).
+- `east_syriac_component_ladder/` — Step-by-step East Syriac ablation (no aug/CN → +aug → +CN).
+- `results_snapshot.json` — Consolidated machine-readable JSON snapshot of all verified runs.
+- Dataset provenance, Hugging Face links & holding-library rights: [`docs/datasets/REGISTRY.md`](../docs/datasets/REGISTRY.md).

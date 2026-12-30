@@ -171,6 +171,8 @@ See [`docs/security/`](docs/security/), [`docs/architecture.md`](docs/architectu
 - [How we did it: methodology slides (PDF)](docs/talks/how-did-we-do-it.pdf), the final project talk on data, models, training and evaluation for Armenian, Byzantine Greek, Coptic and Syriac
 - [Run Nomikos on your own computer](docs/guides/run-on-your-computer.md), for researchers: offline transcription and pairing
 - [Use and host Nomikos](docs/guides/using-and-hosting.md)
+- [Experiment results & paper benchmarks](experiments/README.md) (`SUMMARY.md`, ablations, significance tests, and open-framework baselines)
+- [Dataset registry & holding-library rights matrix](docs/datasets/REGISTRY.md)
 - [Models and datasets](docs/inference/models-and-datasets.md)
 - [Technical architecture](docs/architecture.md)
 - [Architecture decision records](docs/adr/)
