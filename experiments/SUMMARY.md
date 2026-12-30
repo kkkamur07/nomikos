@@ -29,22 +29,22 @@ Master index of verified test-set metrics corresponding to the BibOCR paper tabl
 | Kraken PP-OCRv6 small (scratch)¶ | 13.5M | 3.1M | 9.32 / 37.0 | 9.61 / 23.7 | 4.42 / 12.2 | 20.45 / 4.1 | 7.53 / 37.9 | 10.27 |
 | PyLaia | 4.8M | 4.8M | 87.87 / 0.0 *(new)* | 12.35§ / 22.7 | 78.44§ / 0.0 | 76.50 / 0.0 *(new)* | 7.39 / 37.9 *(new)* | 52.51§ |
 | Kraken VGSL default§ | 4.0M | 4.0M | 85.60 / 0.0 | 85.42 / 0.0 | 78.72 / 0.0 | 79.17 / 0.0 | 94.10 / 0.0 | 84.60 |
-| PaddleOCR SVTR-Small *(in progress)* | — | — | *queued* | *running* | *queued* | 13.88 / 14.3 *(new)* | *running* | — |
+| PaddleOCR SVTR-Small *(in progress)* | — | — | *running* | *running* | *queued* | 13.88 / 14.3 *(new)* | 5.83 / 45.0 *(new)* | — |
 
 ---
 
-## Table 4 — Augmentation Plan Study (BibOCR Slim, From Scratch, 3-Seed Mean ± Std)
+## Table 4 — Augmentation Plan Study (BibOCR Slim, From Scratch, 45/45 Complete, 3-Seed Mean ± Std)
 
-| Plan | Armenian (3/3) | Byz. Greek (3/3 Tiered) | Coptic (3/3) | East Syriac (3/3) | West Syriac (3/3) |
-|---|---:|---:|---:|---:|---:|
-| **Tiered 2/2/1 (11 ops)** | **7.56 ± 0.04** | **2.67 ± 0.03** | **7.18 ± 0.30** | **11.10 ± 0.29** | **7.19 ± 0.21** |
-| Flat random (3 ops/copy, 15 ops) | 8.56 ± 0.33 | 3.14 *(s1)* | 7.49 ± 0.18 | 12.03 ± 0.21 | 7.74 ± 0.06 |
-| Flat random (2 ops/copy, 10 ops) | 8.71 ± 0.32 | *running* | 7.44 ± 0.27 | 12.43 ± 0.54 | 7.80 ± 0.51 |
-| Relative reduction vs. 3-op (3-seed mean, %) | 11.7 | 14.6 *(s1)* | 4.1 | 7.7 | 7.0 |
-| Relative reduction vs. 2-op (3-seed mean, %) | 13.2 | *pending* | 3.5 | 10.7 | 7.8 |
-| Two-sided paired permutation *p* (s1, 10k) | 0.045 | <0.001 | 1.00 | 0.10 | 0.055 |
+| Plan | Armenian (3/3) | Byz. Greek (3/3) | Coptic (3/3) | East Syriac (3/3) | West Syriac (3/3) | 5-Script Mean |
+|---|---:|---:|---:|---:|---:|---:|
+| **Tiered 2/2/1 (11 ops)** | **7.56 ± 0.04** | **2.67 ± 0.03** | **7.18 ± 0.30** | **11.10 ± 0.29** | **7.19 ± 0.21** | **7.14** |
+| Flat random (3 ops/copy, 15 ops) | 8.56 ± 0.33 | 3.08 ± 0.06 | 7.49 ± 0.18 | 12.03 ± 0.21 | 7.74 ± 0.06 | 7.78 |
+| Flat random (2 ops/copy, 10 ops) | 8.71 ± 0.32 | 2.87 ± 0.03 | 7.44 ± 0.27 | 12.43 ± 0.54 | 7.80 ± 0.51 | 7.85 |
+| Relative reduction vs. 3-op (3-seed mean, %) | 11.7 | 13.4 | 4.1 | 7.7 | 7.0 | 8.2 |
+| Relative reduction vs. 2-op (3-seed mean, %) | 13.2 | 7.1 | 3.5 | 10.7 | 7.8 | 9.1 |
+| Two-sided paired permutation *p* (s1, 10k) | 0.045 | <0.001 | 1.00 | 0.10 | 0.055 | — |
 
-*40/45 Table 4 BibOCR slim JSONs harvested under `experiments/table4_augmentation_study/bibocr_slim/` (sample std `ddof=1`). All 5 scripts now have complete 3/3 Tiered 2/2/1 seeds (Byzantine Greek Tiered: `2.67 ± 0.03%`, ACC `24.2 ± 0.4%`). Remaining 5 Byzantine Greek flat-random jobs are at 81–83% (~49–67m ETA) on `bibocr-paper-exp`.*
+*All 45/45 Table 4 BibOCR slim JSONs harvested under `experiments/table4_augmentation_study/bibocr_slim/` (sample std `ddof=1`). Tiered 2/2/1 outperforms both Flat 3-op (15 ops) and Flat 2-op (10 ops) on **all 5/5 scripts** (10/10 comparisons).*
 
 ---
 
