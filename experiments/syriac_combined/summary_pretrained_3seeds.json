@@ -1,0 +1,110 @@
+{
+  "init_checkpoint": "arch_bs16_display/interim_snapshots/slim_ep22_ckpt135630/best.pt",
+  "init_checkpoint_sha256": "94aed8ea8759c0edfcd851588f8e7c6a4ddc20cfd2f1ebef08f4ded0c2c3d0c6",
+  "model": "bibocr_slim",
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "splits": {
+    "combined": {
+      "cer_pct_mean": 7.4493,
+      "cer_pct_std_ddof1": 0.0906,
+      "exact_match_pct_mean": 49.5441,
+      "exact_match_pct_std_ddof1": 0.8042,
+      "lines": 329,
+      "per_seed": {
+        "seed1": {
+          "cer": 0.07508939213349225,
+          "exact_match": 0.48936170212765956,
+          "lines": 329,
+          "loss": 0.39878664414087933,
+          "wer": 0.2625
+        },
+        "seed2": {
+          "cer": 0.07345053635280095,
+          "exact_match": 0.5045592705167173,
+          "lines": 329,
+          "loss": 0.39941007111753735,
+          "wer": 0.25583333333333336
+        },
+        "seed3": {
+          "cer": 0.0749404052443385,
+          "exact_match": 0.49240121580547114,
+          "lines": 329,
+          "loss": 0.3706047336260478,
+          "wer": 0.26416666666666666
+        }
+      },
+      "wer_pct_mean": 26.0833,
+      "wer_pct_std_ddof1": 0.441
+    },
+    "east_syriac": {
+      "cer_pct_mean": 11.7089,
+      "cer_pct_std_ddof1": 0.2769,
+      "exact_match_pct_mean": 25.1701,
+      "exact_match_pct_std_ddof1": 1.1783,
+      "lines": 49,
+      "per_seed": {
+        "seed1": {
+          "cer": 0.11590189873417721,
+          "exact_match": 0.24489795918367346,
+          "lines": 49,
+          "loss": 0.8038115426898003,
+          "wer": 0.35766423357664234
+        },
+        "seed2": {
+          "cer": 0.11511075949367089,
+          "exact_match": 0.2653061224489796,
+          "lines": 49,
+          "loss": 0.7951330877840519,
+          "wer": 0.34549878345498786
+        },
+        "seed3": {
+          "cer": 0.12025316455696203,
+          "exact_match": 0.24489795918367346,
+          "lines": 49,
+          "loss": 0.7787002474069595,
+          "wer": 0.36739659367396593
+        }
+      },
+      "wer_pct_mean": 35.6853,
+      "wer_pct_std_ddof1": 1.0971
+    },
+    "west_syriac": {
+      "cer_pct_mean": 4.8757,
+      "cer_pct_std_ddof1": 0.1493,
+      "exact_match_pct_mean": 53.8095,
+      "exact_match_pct_std_ddof1": 0.7435,
+      "lines": 280,
+      "per_seed": {
+        "seed1": {
+          "cer": 0.050430210325047804,
+          "exact_match": 0.5321428571428571,
+          "lines": 280,
+          "loss": 0.34378326187531155,
+          "wer": 0.21292775665399238
+        },
+        "seed2": {
+          "cer": 0.0482791586998088,
+          "exact_match": 0.5464285714285714,
+          "lines": 280,
+          "loss": 0.34438830448521507,
+          "wer": 0.20912547528517111
+        },
+        "seed3": {
+          "cer": 0.047562141491395794,
+          "exact_match": 0.5357142857142857,
+          "lines": 280,
+          "loss": 0.3130600369638867,
+          "wer": 0.21039290240811154
+        }
+      },
+      "wer_pct_mean": 21.0815,
+      "wer_pct_std_ddof1": 0.1936
+    }
+  },
+  "text_order": "display",
+  "training": "finetuning_from_west_syriac_pretrained_ep22_tiered_aug"
+}

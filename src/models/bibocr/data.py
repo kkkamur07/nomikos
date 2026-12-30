@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 import numpy
@@ -49,16 +51,24 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
         *,
         strict_encoding: bool = True,
         center_normalization: bool = True,
+        cache_images_in_ram: bool = False,
     ) -> None:
         self.codec = codec
         self.line_height = line_height
         self.center_normalization = center_normalization
         self.strict_encoding = strict_encoding
+        self.cache_images_in_ram = cache_images_in_ram
         self.samples = collect_samples(root, split)
         self._decoded_images: dict[int, Tensor] = {}
         self._encoded_targets: dict[int, Tensor] = {}
+        self._encoded_labels: dict[int, Tensor] = {}
+        self._packed_pixels: Tensor | None = None
+        self._packed_offsets: Tensor | None = None
+        self._packed_widths: Tensor | None = None
         if not self.samples:
             raise ValueError(f"No labeled Bibocr samples found for split {split!r} in {root}.")
+        if self.cache_images_in_ram:
+            self._preload_ram_cache()
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -69,12 +79,61 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
             "image": self._decoded_image(index, sample.image_path),
             "targets": self._encoded_target(index, sample.text),
             # Logical-order ids: Trainer metrics rebuild the reference from these.
-            "labels": self.codec.encode(sample.text, strict=False),
+            "labels": self._encoded_label(index, sample.text),
             "text": sample.text,
             "language": sample.language,
         }
 
+    def _preload_ram_cache(self) -> None:
+        """Decode and center-normalize all source lines once into shared RAM.
+
+        Packing all uint8 lines into one contiguous shared-memory tensor uses
+        only three shared-memory descriptors regardless of dataset size, avoids
+        per-worker copy-on-write duplication across DataLoader workers, and
+        keeps downstream augmentations freshly randomized on every access.
+        """
+        def _load_one(sample: LineSample) -> Tensor:
+            return _load_line_image(
+                sample.image_path, self.line_height, self.center_normalization
+            )
+
+        if len(self.samples) > 32:
+            workers = min(8, os.cpu_count() or 1)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                images = list(pool.map(_load_one, self.samples))
+        else:
+            images = [_load_one(sample) for sample in self.samples]
+
+        widths: list[int] = []
+        offsets: list[int] = [0]
+        for image in images:
+            if image.dtype != torch.uint8 or image.ndim != 3 or image.shape[1:] != (self.line_height, 1):
+                raise ValueError(
+                    f"Expected uint8 (width, {self.line_height}, 1) line tensor, got "
+                    f"{image.dtype} {tuple(image.shape)}."
+                )
+            widths.append(int(image.shape[0]))
+            offsets.append(offsets[-1] + int(image.numel()))
+
+        packed_pixels = torch.empty(offsets[-1], dtype=torch.uint8)
+        for index, image in enumerate(images):
+            packed_pixels[offsets[index] : offsets[index + 1]] = image.reshape(-1)
+
+        self._packed_pixels = packed_pixels.share_memory_()
+        self._packed_offsets = torch.tensor(offsets, dtype=torch.long).share_memory_()
+        self._packed_widths = torch.tensor(widths, dtype=torch.long).share_memory_()
+
+        for index, sample in enumerate(self.samples):
+            self._encoded_target(index, sample.text)
+            self._encoded_label(index, sample.text)
+
     def _decoded_image(self, index: int, image_path: Path) -> Tensor:
+        if self._packed_pixels is not None:
+            assert self._packed_offsets is not None and self._packed_widths is not None
+            start = int(self._packed_offsets[index])
+            end = int(self._packed_offsets[index + 1])
+            width = int(self._packed_widths[index])
+            return self._packed_pixels[start:end].view(width, self.line_height, 1)
         cached = self._decoded_images.get(index)
         if cached is not None:
             return cached
@@ -90,6 +149,15 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
             self.codec.to_target_order(text), strict=self.strict_encoding
         )
         self._encoded_targets[index] = encoded
+        return encoded
+
+    def _encoded_label(self, index: int, text: str) -> Tensor:
+        cached = self._encoded_labels.get(index)
+        if cached is not None:
+            return cached
+        encoded = self.codec.encode(text, strict=False)
+        if self.cache_images_in_ram:
+            self._encoded_labels[index] = encoded
         return encoded
 
 

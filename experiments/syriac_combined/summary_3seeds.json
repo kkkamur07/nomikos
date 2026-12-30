@@ -1,0 +1,108 @@
+{
+  "model": "bibocr_slim",
+  "seeds": [
+    1,
+    2,
+    3
+  ],
+  "splits": {
+    "combined": {
+      "cer_pct_mean": 8.4277,
+      "cer_pct_std_ddof1": 0.0958,
+      "exact_match_pct_mean": 39.7163,
+      "exact_match_pct_std_ddof1": 0.7649,
+      "lines": 329,
+      "per_seed": {
+        "seed1": {
+          "cer": 0.08358164481525626,
+          "exact_match": 0.3981762917933131,
+          "lines": 329,
+          "loss": 0.44636563460032147,
+          "wer": 0.30666666666666664
+        },
+        "seed2": {
+          "cer": 0.08536948748510131,
+          "exact_match": 0.3890577507598784,
+          "lines": 329,
+          "loss": 0.4256916372548966,
+          "wer": 0.31333333333333335
+        },
+        "seed3": {
+          "cer": 0.08387961859356377,
+          "exact_match": 0.40425531914893614,
+          "lines": 329,
+          "loss": 0.44916904753162745,
+          "wer": 0.305
+        }
+      },
+      "wer_pct_mean": 30.8333,
+      "wer_pct_std_ddof1": 0.441
+    },
+    "east_syriac": {
+      "cer_pct_mean": 11.4847,
+      "cer_pct_std_ddof1": 0.1951,
+      "exact_match_pct_mean": 21.0884,
+      "exact_match_pct_std_ddof1": 2.3565,
+      "lines": 49,
+      "per_seed": {
+        "seed1": {
+          "cer": 0.11392405063291139,
+          "exact_match": 0.22448979591836735,
+          "lines": 49,
+          "loss": 0.7453922107815742,
+          "wer": 0.35036496350364965
+        },
+        "seed2": {
+          "cer": 0.11708860759493671,
+          "exact_match": 0.22448979591836735,
+          "lines": 49,
+          "loss": 0.7359367236495018,
+          "wer": 0.3746958637469586
+        },
+        "seed3": {
+          "cer": 0.11352848101265822,
+          "exact_match": 0.1836734693877551,
+          "lines": 49,
+          "loss": 0.7665392905473709,
+          "wer": 0.36009732360097324
+        }
+      },
+      "wer_pct_mean": 36.1719,
+      "wer_pct_std_ddof1": 1.2246
+    },
+    "west_syriac": {
+      "cer_pct_mean": 6.5806,
+      "cer_pct_std_ddof1": 0.0498,
+      "exact_match_pct_mean": 42.9762,
+      "exact_match_pct_std_ddof1": 1.2542,
+      "lines": 280,
+      "per_seed": {
+        "seed1": {
+          "cer": 0.06524856596558318,
+          "exact_match": 0.42857142857142855,
+          "lines": 280,
+          "loss": 0.41203368372387356,
+          "wer": 0.28390367553865653
+        },
+        "seed2": {
+          "cer": 0.06620458891013384,
+          "exact_match": 0.41785714285714287,
+          "lines": 280,
+          "loss": 0.3896456766459677,
+          "wer": 0.2813688212927757
+        },
+        "seed3": {
+          "cer": 0.06596558317399617,
+          "exact_match": 0.44285714285714284,
+          "lines": 280,
+          "loss": 0.41153304030497867,
+          "wer": 0.27629911280101394
+        }
+      },
+      "wer_pct_mean": 28.0524,
+      "wer_pct_std_ddof1": 0.3872
+    }
+  },
+  "text_order": "display",
+  "training": "finetuning_from_scratch_tiered_aug"
+}

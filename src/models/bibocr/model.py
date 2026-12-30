@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 from torch import Tensor, nn
 
@@ -33,6 +35,33 @@ class BibocrTorchModel(nn.Module):
                 raise ValueError(f"Unsupported Bibocr layer kind: {layer_config.kind}")
             self.layers.append(layer)
         self.logits = nn.LazyLinear(config.classes)
+        self._encoder_layer_count = next(
+            (i for i, layer in enumerate(self.layers) if isinstance(layer, LazyBiLSTM)),
+            len(self.layers),
+        )
+        self._compiled_encoder: Callable[[Tensor], Tensor] | None = None
+
+    def _encoder_forward(self, value: Tensor) -> Tensor:
+        for index in range(self._encoder_layer_count):
+            value = self.layers[index](value)
+        return value
+
+    def compile_encoder(self) -> None:
+        """Compile only the CNN encoder with dynamic width and zero state-dict changes.
+
+        Skips ``LazyBiLSTM`` (whose ``nn.LSTM`` / ``pack_padded_sequence`` causes
+        Dynamo graph breaks ``gb0014``/``gb7000``) and enables Inductor
+        ``force_layout_optimization`` so ``convolution_backward_lowering`` takes
+        its channels-last path instead of calling ``guard_int_seq`` on symbolic
+        widths (which otherwise specializes every unique batch width and triggers
+        a full recompile per step).
+        """
+        if self._encoder_layer_count == 0 or self._compiled_encoder is not None:
+            return
+        if hasattr(torch, "_inductor") and hasattr(torch._inductor, "config"):
+            torch._inductor.config.layout_optimization = True
+            torch._inductor.config.force_layout_optimization = True
+        self._compiled_encoder = torch.compile(self._encoder_forward, dynamic=True)
 
     def forward(self, image: Tensor, image_lengths: Tensor | None = None) -> dict[str, Tensor]:
         if image.ndim != 4:
@@ -45,7 +74,15 @@ class BibocrTorchModel(nn.Module):
         output_lengths = self.config.downscaled_sequence_lengths(image_lengths)
 
         value = value.permute(0, 3, 1, 2)
-        for layer in self.layers:
+        if self._compiled_encoder is not None and self.training and self._encoder_layer_count > 0:
+            if value.shape[2] >= 2:
+                torch._dynamo.mark_dynamic(value, 2)
+            value = self._compiled_encoder(value)
+            start_index = self._encoder_layer_count
+        else:
+            start_index = 0
+        for index in range(start_index, len(self.layers)):
+            layer = self.layers[index]
             if isinstance(layer, LazyBiLSTM):
                 if value.ndim == 4:
                     value = cnn_to_sequence(value)

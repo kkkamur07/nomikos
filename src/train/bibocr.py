@@ -72,6 +72,9 @@ def _training_settings(
         early_stopping_patience=int(patience) if patience is not None else None,
         early_stopping_min_delta=float(cfg.training.get("early_stopping_min_delta", 0.0)),
         seed=int(cfg.training.seed),
+        amp_bf16=bool(cfg.training.get("amp_bf16", False)),
+        torch_compile=bool(cfg.training.get("torch_compile", False)),
+        cache_images_in_ram=bool(cfg.training.get("cache_images_in_ram", False)),
     )
 
 

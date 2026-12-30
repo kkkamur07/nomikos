@@ -66,6 +66,20 @@ class LazyBiLSTM(nn.Module):
                 batch_first=True,
                 bidirectional=True,
             ).to(device=value.device, dtype=value.dtype)
+        # cuDNN does not support bfloat16 for packed nn.LSTM; running LSTM inside
+        # bf16 autocast silently falls back to an unfused sequential loop (~4x slower).
+        # Exit autocast to fp32 (TF32 on Ampere+) only under CUDA bfloat16 autocast.
+        if (
+            value.is_cuda
+            and torch.is_autocast_enabled("cuda")
+            and torch.get_autocast_dtype("cuda") == torch.bfloat16
+        ):
+            with torch.amp.autocast("cuda", enabled=False):
+                return self._run_lstm(value.float(), sequence_lengths)
+        return self._run_lstm(value, sequence_lengths)
+
+    def _run_lstm(self, value: Tensor, sequence_lengths: Tensor | None) -> Tensor:
+        assert self.lstm is not None
         if sequence_lengths is None:
             return self.lstm(value)[0]
         if sequence_lengths.ndim != 1 or sequence_lengths.shape[0] != value.shape[0]:

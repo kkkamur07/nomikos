@@ -1,0 +1,10 @@
+{
+  "n_lines": 280,
+  "ref_chars": 4184,
+  "edits": 309,
+  "substitutions": 131,
+  "deletions": 119,
+  "insertions": 59,
+  "cer": 0.0738527724665392,
+  "exact_match": 0.37857142857142856
+}

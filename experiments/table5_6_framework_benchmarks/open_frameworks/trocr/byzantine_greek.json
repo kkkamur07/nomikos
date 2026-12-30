@@ -1,0 +1,44 @@
+{
+  "system": "trocr",
+  "base_checkpoint": "microsoft/trocr-base-handwritten",
+  "dataset": "greek_vat_gr_2228",
+  "epochs_run": 30,
+  "best_epoch": 30,
+  "best_val_cer": 0.02763550402431474,
+  "max_length": 147,
+  "train_wall_time_s": 8899.0,
+  "beam4": {
+    "metrics": {
+      "raw": {
+        "cer": 0.02931434514761181,
+        "wer": 0.14394234514998053,
+        "exact_match": 0.21377672209026127,
+        "lines": 842
+      },
+      "nfc": {
+        "cer": 0.02931434514761181,
+        "wer": 0.14394234514998053,
+        "exact_match": 0.21377672209026127,
+        "lines": 842
+      }
+    },
+    "decode_wall_time_s": 163.9
+  },
+  "greedy": {
+    "metrics": {
+      "raw": {
+        "cer": 0.029458356668533484,
+        "wer": 0.14365017530190885,
+        "exact_match": 0.2161520190023753,
+        "lines": 842
+      },
+      "nfc": {
+        "cer": 0.029458356668533484,
+        "wer": 0.14365017530190885,
+        "exact_match": 0.2161520190023753,
+        "lines": 842
+      }
+    },
+    "decode_wall_time_s": 113.7
+  }
+}

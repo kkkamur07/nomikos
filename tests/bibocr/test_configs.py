@@ -99,3 +99,26 @@ def test_training_settings_respects_logical_text_order_override() -> None:
 
     settings = _training_settings(cfg, checkpoint=None)
     assert settings.text_order == "logical"
+
+
+def test_training_settings_speedups_default_false_and_respect_overrides() -> None:
+    with initialize_config_dir(version_base=None, config_dir=str(BIBOCR_CONFIG_DIR)):
+        default_cfg = compose(config_name="configs")
+        enabled_cfg = compose(
+            config_name="configs",
+            overrides=[
+                "training.amp_bf16=true",
+                "training.torch_compile=true",
+                "training.cache_images_in_ram=true",
+            ],
+        )
+
+    default_settings = _training_settings(default_cfg, checkpoint=None)
+    assert default_settings.amp_bf16 is False
+    assert default_settings.torch_compile is False
+    assert default_settings.cache_images_in_ram is False
+
+    enabled_settings = _training_settings(enabled_cfg, checkpoint=None)
+    assert enabled_settings.amp_bf16 is True
+    assert enabled_settings.torch_compile is True
+    assert enabled_settings.cache_images_in_ram is True

@@ -93,6 +93,19 @@ class BibocrTrainingSettings:
     seed: int = 1111
     # Order of the CTC targets; "display" is the left-to-right reading of the image.
     text_order: TextOrder = "display"
+    # Opt-in runtime speedups (all off by default for zero behavior change).
+    amp_bf16: bool = False
+    torch_compile: bool = False
+    cache_images_in_ram: bool = False
+
+
+def _unwrap_bibocr_model(model: nn.Module) -> BibocrTorchModel:
+    """Return the underlying BibocrTorchModel even if wrapped by torch.compile."""
+    while hasattr(model, "_orig_mod"):
+        model = model._orig_mod
+    if not isinstance(model, BibocrTorchModel):
+        raise TypeError("BibocrTrainer requires a BibocrTorchModel.")
+    return model
 
 
 class ExponentialMovingAverage:
@@ -108,15 +121,20 @@ class ExponentialMovingAverage:
         self.model.eval()
 
     @torch.no_grad()
-    def update(self, model: BibocrTorchModel) -> None:
-        source = model.state_dict()
+    def update(self, model: nn.Module) -> None:
+        source = _unwrap_bibocr_model(model).state_dict()
         target = self.model.state_dict()
+        float_targets: list[Tensor] = []
+        float_sources: list[Tensor] = []
         for name, target_value in target.items():
             source_value = source[name].detach()
             if torch.is_floating_point(target_value):
-                target_value.lerp_(source_value, 1.0 - self.decay)
+                float_targets.append(target_value)
+                float_sources.append(source_value)
             else:
                 target_value.copy_(source_value)
+        if float_targets:
+            torch._foreach_lerp_(float_targets, float_sources, 1.0 - self.decay)
 
 
 class _EMACallback(TrainerCallback):
@@ -185,19 +203,26 @@ class BibocrTrainer(Trainer):
         line_height: int,
         temperature: float,
         language_eval_datasets: dict[str, Dataset[dict[str, object]]],
+        amp_bf16: bool = False,
+        torch_compile: bool = False,
         **kwargs: Any,
     ) -> None:
         model = kwargs.get("model")
-        if not isinstance(model, BibocrTorchModel):
+        if not isinstance(model, nn.Module):
             raise TypeError("BibocrTrainer requires a BibocrTorchModel.")
-        self.lstm_layers = sum(layer.kind == "bilstm" for layer in model.config.layers)
-        model.config = _TrainerCompatibleConfig(model.config)
+        raw_model = _unwrap_bibocr_model(model)
+        self.lstm_layers = sum(layer.kind == "bilstm" for layer in raw_model.config.layers)
+        raw_model.config = _TrainerCompatibleConfig(raw_model.config)
         super().__init__(*args, **kwargs)
         self.codec = codec
         self.ema = ema
         self.line_height = line_height
         self.temperature = temperature
         self.language_eval_datasets = language_eval_datasets
+        self.amp_bf16 = amp_bf16
+        self.torch_compile = torch_compile
+        if torch_compile:
+            _unwrap_bibocr_model(self.model).compile_encoder()
         self.loss_function = nn.CTCLoss(blank=0, zero_infinity=True)
         self.latest_train_text_metrics: dict[str, float] | None = None
         self.latest_train_loss: float | None = None
@@ -205,17 +230,24 @@ class BibocrTrainer(Trainer):
 
     def compute_loss(
         self,
-        model: BibocrTorchModel,
+        model: nn.Module,
         inputs: dict[str, object],
         return_outputs: bool = False,
         num_items_in_batch: Tensor | int | None = None,
     ) -> Tensor | tuple[Tensor, dict[str, Tensor]]:
         del num_items_in_batch
-        outputs = model(
-            _tensor(inputs["image"], "image"),
-            image_lengths=_tensor(inputs["image_lengths"], "image_lengths"),
-        )
-        logits = outputs["logits"]
+        image = _tensor(inputs["image"], "image")
+        image_lengths = _tensor(inputs["image_lengths"], "image_lengths")
+        if self.amp_bf16:
+            with torch.amp.autocast(
+                "cuda", dtype=torch.bfloat16, enabled=image.device.type == "cuda"
+            ):
+                outputs = model(image, image_lengths=image_lengths)
+            logits = outputs["logits"].float()
+            outputs = {**outputs, "logits": logits}
+        else:
+            outputs = model(image, image_lengths=image_lengths)
+            logits = outputs["logits"]
         loss = self.loss_function(
             logits.log_softmax(-1).transpose(0, 1),
             _tensor(inputs["targets"], "targets"),
@@ -282,7 +314,7 @@ class BibocrTrainer(Trainer):
         A single-language val set is already covered by ``eval_*``, so the
         extra ``eval_<language>_*`` pass is skipped.
         """
-        model = self.accelerator.unwrap_model(self.model)
+        model = _unwrap_bibocr_model(self.accelerator.unwrap_model(self.model))
         raw_state = {name: value.detach().clone() for name, value in model.state_dict().items()}
         model.load_state_dict(self.ema.model.state_dict())
         try:
@@ -301,7 +333,7 @@ class BibocrTrainer(Trainer):
         dataset = self.eval_dataset
         if dataset is None or len(dataset) == 0:
             return
-        model = self.accelerator.unwrap_model(self.model)
+        model = _unwrap_bibocr_model(self.accelerator.unwrap_model(self.model))
         device = next(model.parameters()).device
         report = ctc_step_report(model, dataset, self.codec, device, n_lines=n_lines, top_k=top_k)
         if not report:
@@ -410,6 +442,7 @@ def train_bibocr(
         codec,
         settings.line_height,
         center_normalization=settings.center_normalization,
+        cache_images_in_ram=settings.cache_images_in_ram,
     )
     if settings.mode == "train":
         train_lines = repeat_syriac_2024_train(train_lines)
@@ -425,6 +458,7 @@ def train_bibocr(
         codec,
         settings.line_height,
         center_normalization=settings.center_normalization,
+        cache_images_in_ram=settings.cache_images_in_ram,
     )
     language_eval_datasets = {
         language: Subset(validation_dataset, indices)
@@ -438,6 +472,20 @@ def train_bibocr(
     _materialize_model(model, collate_ctc([train_dataset[0]]), torch.device("cpu"))
     ema = ExponentialMovingAverage(model, settings.ema_decay)
     output_dir.mkdir(parents=True, exist_ok=True)
+    resolved_device = _resolve_device(settings.device)
+    use_amp_bf16 = settings.amp_bf16
+    if use_amp_bf16 and resolved_device.type == "cuda" and not torch.cuda.is_bf16_supported():
+        LOGGER.warning("CUDA device does not support bfloat16; disabling amp_bf16.")
+        use_amp_bf16 = False
+    if use_amp_bf16 and resolved_device.type == "cuda":
+        # Allow TF32 Tensor Cores for the fp32 cuDNN BiLSTM path under amp_bf16.
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+    training_args_kwargs: dict[str, Any] = {}
+    if use_amp_bf16 and resolved_device.type == "cuda":
+        training_args_kwargs["optim"] = "adamw_torch_fused"
+
     training_args = TrainingArguments(
         output_dir=str(output_dir),
         num_train_epochs=settings.epochs,
@@ -459,13 +507,14 @@ def train_bibocr(
         dataloader_num_workers=settings.workers,
         dataloader_persistent_workers=settings.workers > 0,
         dataloader_prefetch_factor=8 if settings.workers > 0 else None,
-        dataloader_pin_memory=_resolve_device(settings.device).type == "cuda",
+        dataloader_pin_memory=resolved_device.type == "cuda",
         remove_unused_columns=False,
         label_names=["labels"],
         report_to=[],
         seed=settings.seed,
-        use_cpu=_resolve_device(settings.device).type == "cpu",
-        fp16=_resolve_device(settings.device).type == "cuda",
+        use_cpu=resolved_device.type == "cpu",
+        fp16=(resolved_device.type == "cuda") and not use_amp_bf16,
+        **training_args_kwargs,
     )
     # Per-epoch evaluation above produces the eval_cer our EarlyStoppingCallback reads.
     callbacks: list[TrainerCallback] = [_EMACallback(ema), _ReportCallback(report)]
@@ -488,6 +537,8 @@ def train_bibocr(
         line_height=settings.line_height,
         temperature=settings.temperature,
         language_eval_datasets=language_eval_datasets,
+        amp_bf16=use_amp_bf16,
+        torch_compile=settings.torch_compile,
         callbacks=callbacks,
     )
     resume_checkpoint = _trainer_checkpoint(settings)

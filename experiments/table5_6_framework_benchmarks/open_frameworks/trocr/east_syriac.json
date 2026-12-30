@@ -1,0 +1,49 @@
+{
+  "system": "trocr",
+  "base_checkpoint": "microsoft/trocr-base-handwritten",
+  "dataset": "east_syriac",
+  "splits": {
+    "train": 550,
+    "val": 48,
+    "test": 49
+  },
+  "epochs_run": 30,
+  "best_epoch": 29,
+  "best_val_cer": 0.20810234541577824,
+  "max_length": 141,
+  "train_wall_time_s": 660.5,
+  "beam4": {
+    "metrics": {
+      "raw": {
+        "cer": 0.221123417721519,
+        "wer": 0.4744525547445255,
+        "exact_match": 0.061224489795918366,
+        "lines": 49
+      },
+      "nfc": {
+        "cer": 0.221123417721519,
+        "wer": 0.4744525547445255,
+        "exact_match": 0.061224489795918366,
+        "lines": 49
+      }
+    },
+    "decode_wall_time_s": 14.0
+  },
+  "greedy": {
+    "metrics": {
+      "raw": {
+        "cer": 0.23140822784810128,
+        "wer": 0.48905109489051096,
+        "exact_match": 0.04081632653061224,
+        "lines": 49
+      },
+      "nfc": {
+        "cer": 0.23140822784810128,
+        "wer": 0.48905109489051096,
+        "exact_match": 0.04081632653061224,
+        "lines": 49
+      }
+    },
+    "decode_wall_time_s": 10.1
+  }
+}
