@@ -70,8 +70,8 @@ Master index of verified test-set metrics corresponding to the BibOCR paper tabl
 ## Directory Map (`experiments/`)
 
 - `table3_architecture_ablation/` — Coptic encoder & center-normalization ablations (`plain_40_60/`, `calamari_64_128/`, `center_normalization/`, `resnet_variants/`, `extra_variants/`).
-- `table4_augmentation_study/` — Tiered vs. flat random augmentation runs (`bibocr_slim/`, `paired_bootstrap/`, `legacy_calamari_3seed/`).
-- `table5_6_framework_benchmarks/` — Shipped BibOCR slim/base runs and open HTR framework baselines (`bibocr_shipped_slim_base/`, `bibocr_syriac_display_order/`, `open_frameworks/`).
-- `east_syriac_component_ladder/` — Step-by-step East Syriac ablation (no aug/CN → +aug → +CN).
+- `table4_augmentation_study/` — Tiered vs. flat random augmentation runs (`bibocr_slim/`, `paired_bootstrap/`, `exploratory_syriac_ablation/`, `legacy_calamari_3seed/`).
+- `table5_6_framework_benchmarks/` — Shipped BibOCR slim/base runs (`bibocr_shipped/`), legacy pre-display Syriac archive (`bibocr_legacy_logical_syriac/`), and open HTR framework baselines (`open_frameworks/{calamari,kraken_ppocrv6,pylaia,paddleocr,trocr}/`).
+- `east_syriac_component_ladder/` — Numbered 3-step East Syriac ablation (`01_no_aug_no_centernorm.json` → `02_tiered_aug_no_centernorm.json` → `03_tiered_aug_with_centernorm.json`).
 - `results_snapshot.json` — Consolidated machine-readable JSON snapshot of all verified runs.
 - Dataset provenance, Hugging Face links & holding-library rights: [`docs/datasets/REGISTRY.md`](../docs/datasets/REGISTRY.md).
