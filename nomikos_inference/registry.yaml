@@ -5,8 +5,14 @@
 # docs/inference/archived-v1-models.md for their pinned Hub revisions, SHA-256
 # digests, crop padding, and evaluation metrics.
 #
+# Experimental 2026-12-29 single-stage display-order Syriac models
+# (west_syriac-bibocr-v2-experimental, east_syriac-bibocr-v2-experimental) were
+# deprecated and archived on 2026-12-29 in favor of the unified combined
+# East+West Syriac model syriac-bibocr-v3 (syriac-v3); see
+# docs/inference/archived-experimental-models.md for their pins and metrics.
+#
 # Segmentation V1 (blla-segment / seg-v1) and V2 (ppocr-segment / seg-v2)
-# remain active alongside all V2 transcription models.
+# remain active alongside all active transcription models.
 models:
   syriac-ppocr-v1:
     display_name: syriac-v2
@@ -53,24 +59,8 @@ models:
         hub_revision: 5bb30baea1f30dfc9f9c13b57d1ed705e11cb518
         artifact_sha256: f6c2b3c172b7ebb088aba0fb597dc3e918798f30cbe69268203425aff723a6e0
 
-  west_syriac-bibocr-v2-experimental:
-    display_name: syriac-west-v2-experimental
-    task: transcribe
-    architecture: bibocr
-    device: cpu
-    host_eligibility: local
-    line_crop: polygon-white
-    line_crop_padding: 12
-    versions:
-      stable:
-        weights_source: hf://nomikos-project/syriac-htr-calamari@stable
-        # Experimental 2026-12-29 display-order single-stage West Syriac BibOCR v2 (test CER 0.0712, WER 0.2915, exact 0.3893 over 43 classes; text_order="display").
-        # Verified PyTorch <-> ONNX exact greedy match and L3 bidi parity with python-bidi.
-        hub_revision: ad47b7eafcc0b44117e7016c141cc288563cebe1
-        artifact_sha256: 51f4d1f776fa8e4a33bbd52d848931c60d8c5c2ca9eadd46b461cdd6f71176ab
-
-  east_syriac-bibocr-v2-experimental:
-    display_name: syriac-east-v2-experimental
+  syriac-bibocr-v3:
+    display_name: syriac-v3
     task: transcribe
     architecture: bibocr
     device: cpu
@@ -80,12 +70,17 @@ models:
     versions:
       stable:
         # `@stable` is the registry tag required by resolve_hf_weights_source;
-        # `hub_revision` pins the immutable commit on HF branch `v2`.
-        weights_source: hf://nomikos-project/east-syriac-htr-calamari@stable
-        # Experimental 2026-12-29 display-order single-stage East Syriac BibOCR v2 (test CER 0.1100, WER 0.3528, exact 0.2449 over 41 classes; text_order="display").
-        # Verified PyTorch <-> ONNX exact greedy match and L3 bidi parity with python-bidi.
-        hub_revision: 1c3f52fc2949ddfd8db08e22c4da6bf91e6e7cf2
-        artifact_sha256: 0df6016350ef87e9b57c12a34522f75f4641f390329a1d64b3a3fb28c22aa882
+        # `hub_revision` pins the immutable commit on HF branch `v3`.
+        weights_source: hf://nomikos-project/syriac-htr-calamari@stable
+        # HF branch v3: pretrained combined East+West Syriac BibOCR (seed=1, init from
+        # shipped West Syriac pretrain checkpoint 94aed8ea, best epoch 40/60; 66 classes;
+        # text_order="display"). Test CER 0.0778 combined (329 lines, WER 0.2642, exact
+        # 0.4863), 0.0500 West Syriac (280 lines, WER 0.2129, exact 0.5286), 0.1238 East
+        # Syriac (49 lines, WER 0.3625, exact 0.2449). Verified PyTorch <-> ONNX parity
+        # across widths 1..1200 (max_abs_logit_diff 1.81e-05) and 69/69 exact matches on
+        # vocalized East Syriac manuscript pages with Rule L3 bidi parity.
+        hub_revision: bae3c36a54ae0558d282bcc9839aa0ddcfe57f28
+        artifact_sha256: a2f7af8afba8fbf6fd35676a10f09b6ae83e7ff785b1fd7ac7f47ebb92f995a3
 
   greek-bibocr-v2:
     display_name: greek-v2

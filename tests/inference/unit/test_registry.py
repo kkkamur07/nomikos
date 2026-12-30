@@ -21,11 +21,15 @@ ARCHIVED_V1_TRANSCRIBE_MODEL_IDS = (
     "coptic-calamari-v1",
 )
 
+ARCHIVED_EXPERIMENTAL_TRANSCRIBE_MODEL_IDS = (
+    "west_syriac-bibocr-v2-experimental",
+    "east_syriac-bibocr-v2-experimental",
+)
+
 ACTIVE_TRANSCRIBE_MODEL_IDS = (
     "syriac-ppocr-v1",
     "west_syriac-bibocr-v2",
-    "west_syriac-bibocr-v2-experimental",
-    "east_syriac-bibocr-v2-experimental",
+    "syriac-bibocr-v3",
     "greek-bibocr-v2",
     "coptic-bibocr-v2",
     "armenian-bibocr-v2",
@@ -33,8 +37,7 @@ ACTIVE_TRANSCRIBE_MODEL_IDS = (
 
 BIBOCR_TRANSCRIBE_MODEL_IDS = (
     "west_syriac-bibocr-v2",
-    "west_syriac-bibocr-v2-experimental",
-    "east_syriac-bibocr-v2-experimental",
+    "syriac-bibocr-v3",
     "greek-bibocr-v2",
     "coptic-bibocr-v2",
     "armenian-bibocr-v2",
@@ -63,11 +66,17 @@ def test_registry_yaml_excludes_archived_v1_calamari_entries(registry_model_id: 
     assert registry_model_id not in registry.models
 
 
+@pytest.mark.parametrize("registry_model_id", ARCHIVED_EXPERIMENTAL_TRANSCRIBE_MODEL_IDS)
+def test_registry_yaml_excludes_archived_experimental_entries(registry_model_id: str):
+    registry = load_registry()
+    assert registry_model_id not in registry.models
+
+
 def test_every_active_transcribe_entry_pins_a_distinct_artifact():
     """Distinct (repo, revision, digest) pins keep models from colliding silently.
 
-    ``west_syriac-bibocr-v2`` (original shipped v2) and
-    ``west_syriac-bibocr-v2-experimental`` (2026-12-29 display-order release)
+    ``west_syriac-bibocr-v2`` (original shipped v2, branch ``v2``) and
+    ``syriac-bibocr-v3`` (unified combined East+West Syriac, branch ``v3``)
     intentionally share ``syriac-htr-calamari`` at distinct pinned commits and
     SHA-256 digests.
     """

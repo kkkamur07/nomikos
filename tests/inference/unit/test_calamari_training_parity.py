@@ -460,8 +460,7 @@ def test_the_shipped_registry_states_a_crop_for_every_transcribe_model() -> None
     assert stated == {
         "syriac-ppocr-v1": (LineCrop.polygon_white, 0),
         "west_syriac-bibocr-v2": (LineCrop.polygon_white, 12),
-        "west_syriac-bibocr-v2-experimental": (LineCrop.polygon_white, 12),
-        "east_syriac-bibocr-v2-experimental": (LineCrop.polygon_white, 12),
+        "syriac-bibocr-v3": (LineCrop.polygon_white, 12),
         "greek-bibocr-v2": (LineCrop.polygon_white, 0),
         "coptic-bibocr-v2": (LineCrop.polygon_white, 12),
         "armenian-bibocr-v2": (LineCrop.polygon_white, 12),

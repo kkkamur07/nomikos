@@ -154,6 +154,11 @@ def test_bibocr_decoder_matches_training_codec(labels: list[int]) -> None:
 _DISPLAY_ORDER_PARITY_CASES = [
     # Vocalized East Syriac (Alqosh 65 line 0)
     "ܠܡܵܪܝ ܝܼܫܘܿܥܒܿܘܿܟܼܬܿ ܡܸܛܪܵܦܘܿܠܹܝܛܿܐ ܕܪܝܼܘܲܕܪܫܹܝܪ܀",
+    # syriac-bibocr-v3 verified East & West Syriac outputs (Alqosh 65 & SMMJ 36)
+    "ܝܗ̇܁ ܡܕܒ̇ܪܢܘ̣ܬ̣ܵܐ ܕܲܩܢܘ̇ܵܡܸܗ ܕܐ̄ܵܢܫ܀ ܚܕܐ ܡ̇ܢ",
+    "ܕܝܢ܃ ܝ̣ܕܲܥܬܵܐ ܕܟܠܗܝܢ ܐܲܠܗܬ̣ܵܐ ܘܐ̄ܢܵܫܵܝܬ̣ܵܐ܃ ܕܬܲܠܗܸ",
+    "ܡܬܕܟܪ ܡܫܬܡܥܢܘܬܐ",
+    "ܘܒܪܬܝܬܐ ܩܒܠܬܘܢܝܗܝ܁",
     # Vocalized West Syriac with mixed punctuation and diacritics
     "ܕܹܝܢ܃ ܝ̣ܕܲܥܬ̣ܵܐ",
     # Multi-mark clusters (2 and 3 combining marks on one base)

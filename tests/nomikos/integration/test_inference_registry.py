@@ -16,8 +16,7 @@ def test_inference_registry_returns_yaml(client: TestClient):
     assert {
         "syriac-ppocr-v1",
         "west_syriac-bibocr-v2",
-        "west_syriac-bibocr-v2-experimental",
-        "east_syriac-bibocr-v2-experimental",
+        "syriac-bibocr-v3",
         "greek-bibocr-v2",
         "coptic-bibocr-v2",
         "armenian-bibocr-v2",
@@ -29,6 +28,8 @@ def test_inference_registry_returns_yaml(client: TestClient):
         "armenian-calamari-v1",
         "syriac-calamari-v2",
         "coptic-calamari-v1",
+        "west_syriac-bibocr-v2-experimental",
+        "east_syriac-bibocr-v2-experimental",
     }.isdisjoint(document["models"])
     assert "etag" in response.headers
 

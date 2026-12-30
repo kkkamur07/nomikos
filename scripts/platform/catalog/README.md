@@ -66,3 +66,12 @@ Apply the files in date order; each one expects the state the previous one left:
    `syriac-east-v2-experimental` and `syriac-west-v2-experimental`
    (`west_syriac-bibocr-v2-experimental`), leaving `syriac-west-v2` and all
    other active V2 and archived V1 rows intact. Idempotent.
+7. `2026-12-29_syriac_v3_and_archive_experimental.sql`: upserts the unified
+   combined East+West Syriac BibOCR v3 row (`syriac-v3` ->
+   `registry://syriac-bibocr-v3?tag=stable`), repoints any existing bindings on
+   `syriac-west-v2-experimental`, `syriac-east-v2-experimental`, or legacy
+   `syriac-east-v2` to `syriac-v3`, and marks those experimental rows
+   `"archived": true` in `default_params` without deleting them (preserving
+   historical job provenance), while keeping `seg-v1`, `seg-v2`, `syriac-v2`,
+   `syriac-west-v2`, `syriac-v3`, `greek-v2`, `coptic-v2`, and `armenian-v2`
+   active. Idempotent.

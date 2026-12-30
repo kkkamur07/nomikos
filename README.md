@@ -62,14 +62,13 @@ Through the pinned runtime registry, Nomikos pages can use:
 | `armenian-bibocr-v2` | `armenian-v2` | Line HTR, Armenian (`hy`) | BibOCR v2 (ResNet + 2-BiLSTM) | [armenian-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/armenian-htr-calamari/tree/v2) |
 | `coptic-bibocr-v2` | `coptic-v2` | Line HTR, Coptic (`cop`) | BibOCR v2 (ResNet + 2-BiLSTM) | [coptic-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/coptic-htr-calamari/tree/v2) |
 | `west_syriac-bibocr-v2` | `syriac-west-v2` | Line HTR, West Syriac (`syr`) | BibOCR v2 (ResNet + 2-BiLSTM) | [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2) (`5bb30bae`) |
-| `west_syriac-bibocr-v2-experimental` | `syriac-west-v2-experimental` | Line HTR, West Syriac (`syr`, experimental display-order) | BibOCR v2 (ResNet + 2-BiLSTM) | [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2) (`ad47b7ea`) |
-| `east_syriac-bibocr-v2-experimental` | `syriac-east-v2-experimental` | Line HTR, East Syriac (`syr`, experimental display-order) | BibOCR v2 (ResNet + 2-BiLSTM) | [east-syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/east-syriac-htr-calamari/tree/v2) (`1c3f52fc`) |
+| `syriac-bibocr-v3` | `syriac-v3` | Line HTR, Combined East+West Syriac (`syr`, display-order) | BibOCR v3 (ResNet + 2-BiLSTM) | [syriac-htr-calamari (`v3`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v3) (`bae3c36a`) |
 | `greek-bibocr-v2` | `greek-v2` | Line HTR, Byzantine Greek (`grc`) | BibOCR v2 (ResNet + 2-BiLSTM) | [greek-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/greek-htr-calamari/tree/v2) |
 | `syriac-ppocr-v1` | `syriac-v2` | Line HTR, Syriac (`syr`) | PP-OCRv6 recognition (third-party) | [syriac-htr-ppocr_rec](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec) |
 
-In the platform pickers the segmenters appear as `seg-v1` (`blla-segment`) and `seg-v2` (`ppocr-segment`); each picker starts on the project's default model, else `seg-v1`, and there is no Default entry. Legacy Calamari v1 checkpoints (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) were archived in [docs/inference/archived-v1-models.md](docs/inference/archived-v1-models.md) for provenance and local reproduction.
+In the platform pickers the segmenters appear as `seg-v1` (`blla-segment`) and `seg-v2` (`ppocr-segment`); each picker starts on the project's default model, else `seg-v1`, and there is no Default entry. Legacy Calamari v1 checkpoints (`greek-v1`, `armenian-v1`, `coptic-v1`, `syriac-calamari-v2`) are archived in [docs/inference/archived-v1-models.md](docs/inference/archived-v1-models.md), and deprecated 2026-12-29 experimental single-stage Syriac checkpoints (`syriac-west-v2-experimental`, `syriac-east-v2-experimental`) are archived in [docs/inference/archived-experimental-models.md](docs/inference/archived-experimental-models.md) for provenance and local reproduction.
 
-All six BibOCR v2 HTR checkpoints share one architecture: a slim ResNet encoder (widths 40/60/80, 2.68M parameters) followed by two 200-unit bidirectional LSTM layers at line height 48 with center-normalization and CTC decoding; each trains its own script-specific codec, and the experimental 2026-12-29 Syriac models train in display order with pure-Python UAX #9 Rule L3 bidi reordering at serving time ([ADR 0016](docs/adr/0016-display-order-ctc-and-bidi-serving.md)).
+All five active BibOCR HTR checkpoints share one architecture: a slim ResNet encoder (widths 40/60/80, 2.68M parameters) followed by two 200-unit bidirectional LSTM layers at line height 48 with center-normalization and CTC decoding; each trains its own script-specific codec, and `syriac-bibocr-v3` (`syriac-v3`) trains in display order with pure-Python UAX #9 Rule L3 bidi reordering at serving time ([ADR 0016](docs/adr/0016-display-order-ctc-and-bidi-serving.md)).
 
 A model is runtime-supported only after its weights are published, pinned, verified, and added to [nomikos_inference/registry.yaml](nomikos_inference/registry.yaml). Public weights live on [Hugging Face](https://huggingface.co/nomikos-project) and are cached under `~/.nomikos/hf/cache` on first inference. See [models and datasets](docs/inference/models-and-datasets.md) and the [publishing workflow](scripts/hf/README.md) for the pinning, verification, and release steps.
 
@@ -87,15 +86,14 @@ Point it at a different platform with `NOMIKOS_API_URL` or `--api-url`.
 
 Test character error rate (CER) of each transcription model. Lower is better. Values come from the Hugging Face model cards and pinned registry evaluations, except `syriac-ppocr-v1`, whose approximate figure is reported by its upstream authors and is not directly comparable.
 
-### BibOCR v2 (latest)
+### BibOCR (latest)
 
 | Model | Display name | Script | Classes | Test CER | Test WER | Exact |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
+| `syriac-bibocr-v3` | `syriac-v3` | Combined East+West Syriac (pretrained, display-order; West 0.0500 / East 0.1238) | 66 | 0.0778 | 0.2642 | 0.4863 |
 | `armenian-bibocr-v2` | `armenian-v2` | Armenian | 95 | 0.0654 | 0.3707 | 0.3918 |
 | `coptic-bibocr-v2` | `coptic-v2` | Coptic | 39 | 0.0661 | 0.4916 | 0.5084 |
 | `west_syriac-bibocr-v2` | `syriac-west-v2` | West Syriac (original shipped v2, `5bb30bae`) | 65 | 0.0899 | 0.3593 | 0.2907 |
-| `west_syriac-bibocr-v2-experimental` | `syriac-west-v2-experimental` | West Syriac (experimental 2026-12-29, display-order) | 43 | 0.0712 | 0.2915 | 0.3893 |
-| `east_syriac-bibocr-v2-experimental` | `syriac-east-v2-experimental` | East Syriac (experimental 2026-12-29, display-order) | 41 | 0.1100 | 0.3528 | 0.2449 |
 | `greek-bibocr-v2` | `greek-v2` | Byzantine Greek | 246 | 0.1578 | 0.5434 | 0.0435 |
 | `syriac-ppocr-v1` (third-party) | `syriac-v2` | Syriac | 1623 | about 0.07 | - | - |
 

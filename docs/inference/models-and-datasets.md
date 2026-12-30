@@ -24,14 +24,13 @@ In the platform pickers the segmenters appear as seg-v1 (blla-segment) and
 seg-v2 (ppocr-segment); each picker starts on the project's default model,
 else seg-v1, and there is no Default entry.
 
-### BibOCR v2 HTR
+### BibOCR HTR (v2 & v3)
 
+`syriac-bibocr-v3` (`syriac-v3`, pretrained combined East+West Syriac, `bae3c36a`),
 `west_syriac-bibocr-v2` (`syriac-west-v2`, original shipped `5bb30bae`),
-`west_syriac-bibocr-v2-experimental` (`syriac-west-v2-experimental`),
-`east_syriac-bibocr-v2-experimental` (`syriac-east-v2-experimental`),
 `greek-bibocr-v2` (`greek-v2`), `coptic-bibocr-v2` (`coptic-v2`), and
-`armenian-bibocr-v2` (`armenian-v2`) are the six active BibOCR v2 line recognizers
-on ONNX Runtime. All six share one architecture, trained per script:
+`armenian-bibocr-v2` (`armenian-v2`) are the five active BibOCR line recognizers
+on ONNX Runtime. All five share one architecture, trained per script:
 
 ```text
 center-normalized ink-bright line (W × 48 × 1, paper=0, ink=255)
@@ -51,13 +50,15 @@ Every `best.onnx` graph is self-describing under `bibocr-onnx-v1` `metadata_prop
 and East Syriac.
 
 **Display-order CTC and pure-Python Rule L3 bidi serving:** Because CTC aligns targets
-monotonically left to right along image columns, the experimental 2026-12-29 Syriac v2
-models (`west_syriac-bibocr-v2-experimental` / `syriac-west-v2-experimental`, 43 classes,
-test CER `0.0712`; `east_syriac-bibocr-v2-experimental` / `syriac-east-v2-experimental`,
-41 classes, test CER `0.1100`) are trained with `text_order="display"` and embed
-`text_order: "display"` in ONNX metadata, while the original shipped West Syriac v2
-model (`west_syriac-bibocr-v2` / `syriac-west-v2`, `5bb30bae`, 65 classes, test CER
-`0.0899`) remains active alongside them. At serving time,
+monotonically left to right along image columns, `syriac-bibocr-v3` (`syriac-v3`,
+`bae3c36a`, 66 classes, pretrained combined East+West Syriac: combined test CER `0.0778`,
+West Syriac `0.0500`, East Syriac `0.1238`) is trained with `text_order="display"` and
+embeds `text_order: "display"` in ONNX metadata, superseding the deprecated 2026-12-29
+experimental single-stage Syriac models (`west_syriac-bibocr-v2-experimental` and
+`east_syriac-bibocr-v2-experimental`, now archived in
+[archived-experimental-models.md](archived-experimental-models.md)). The original shipped
+West Syriac v2 model (`west_syriac-bibocr-v2` / `syriac-west-v2`, `5bb30bae`, 65 classes,
+test CER `0.0899`) remains active alongside it. At serving time,
 `nomikos_inference/architectures/bibocr/adapter.py` reads `text_order` (defaulting
 missing keys to `"logical"` for backward compatibility with the 2026-12-10 Greek,
 Coptic, Armenian, and original West Syriac artifacts, and rejecting unknown values) and
@@ -68,8 +69,10 @@ keeps combining vowel and diacritic marks attached to their base letters on voca
 Syriac, permutes `character_confidences` 1:1 with the text, matches `python-bidi` 100%,
 and adds zero new wheel dependencies. See
 [ADR 0016](../adr/0016-display-order-ctc-and-bidi-serving.md) for measurements and
-training/export invariants, and [archived-v1-models.md](archived-v1-models.md) for the
-retired Calamari v1 predecessors.
+training/export invariants, [archived-v1-models.md](archived-v1-models.md) for the
+retired Calamari v1 predecessors, and
+[archived-experimental-models.md](archived-experimental-models.md) for the retired
+experimental Syriac models.
 
 ### Calamari HTR (archived V1)
 
@@ -175,14 +178,16 @@ the product.
 | `armenian-bibocr-v2` | `armenian-v2` | Transcribe | BibOCR v2 (ONNX Runtime) | 12 px | `best.onnx` from [armenian-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/armenian-htr-calamari/tree/v2), pinned revision (`95` cls) |
 | `coptic-bibocr-v2` | `coptic-v2` | Transcribe | BibOCR v2 (ONNX Runtime) | 12 px | `best.onnx` from [coptic-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/coptic-htr-calamari/tree/v2), pinned revision (`39` cls) |
 | `west_syriac-bibocr-v2` | `syriac-west-v2` | Transcribe | BibOCR v2 (ONNX Runtime, original shipped v2) | 12 px | `best.onnx` from [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2), pinned revision `5bb30bae` (`65` cls) |
-| `west_syriac-bibocr-v2-experimental` | `syriac-west-v2-experimental` | Transcribe | BibOCR v2 (ONNX Runtime, experimental `text_order="display"`) | 12 px | `best.onnx` from [syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v2), pinned revision `ad47b7ea` (`43` cls) |
-| `east_syriac-bibocr-v2-experimental` | `syriac-east-v2-experimental` | Transcribe | BibOCR v2 (ONNX Runtime, experimental `text_order="display"`) | 12 px | `best.onnx` from [east-syriac-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/east-syriac-htr-calamari/tree/v2), pinned revision `1c3f52fc` (`41` cls) |
+| `syriac-bibocr-v3` | `syriac-v3` | Transcribe | BibOCR v3 (ONNX Runtime, combined East+West Syriac, `text_order="display"`) | 12 px | `best.onnx` from [syriac-htr-calamari (`v3`)](https://huggingface.co/nomikos-project/syriac-htr-calamari/tree/v3), pinned revision `bae3c36a` (`66` cls) |
 | `greek-bibocr-v2` | `greek-v2` | Transcribe | BibOCR v2 (ONNX Runtime) | 0 px | `best.onnx` from [greek-htr-calamari (`v2`)](https://huggingface.co/nomikos-project/greek-htr-calamari/tree/v2), pinned revision (`246` cls) |
 | `syriac-ppocr-v1` | `syriac-v2` | Transcribe | PP-OCR recognition (ONNX Runtime) | 0 px | `model.onnx` from [syriac-htr-ppocr_rec](https://huggingface.co/nomikos-project/syriac-htr-ppocr_rec), pinned revision (`1623` cls) |
 
 Retired Calamari V1 models (`greek-calamari-v1`, `armenian-calamari-v1`, `coptic-calamari-v1`,
 and `syriac-calamari-v2`) are documented with their full archive pins in
-[archived-v1-models.md](archived-v1-models.md).
+[archived-v1-models.md](archived-v1-models.md). Deprecated 2026-12-29 experimental
+single-stage Syriac models (`west_syriac-bibocr-v2-experimental` and
+`east_syriac-bibocr-v2-experimental`) are archived in
+[archived-experimental-models.md](archived-experimental-models.md).
 
 Historical Coptic padding note (V1, retained for provenance): Coptic is registered at a measured crop padding of 12 px: CER 0.0177 at 12 against 0.1890
 at 0 on 2823 platform Coptic project lines through `best.pt` at batch size 1, minimum flat
@@ -216,7 +221,7 @@ Syriac crops used whenever they were not Greek's 0.
 | 16 | 0.0219 | 2434 |
 | 20 | 0.0407 | 2039 |
 
-Nine runtime models are registered. A tenth needs a compatible adapter, immutable Hub revision, SHA-256
+Eight runtime models are registered. A ninth needs a compatible adapter, immutable Hub revision, SHA-256
 digest, registry entry, platform catalog metadata, tests, and a declared host
 eligibility.
 

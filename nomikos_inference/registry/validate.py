@@ -24,6 +24,15 @@ ARCHIVED_V1_TRANSCRIBE_IDS = frozenset(
     }
 )
 
+ARCHIVED_EXPERIMENTAL_TRANSCRIBE_IDS = frozenset(
+    {
+        "west_syriac-bibocr-v2-experimental",
+        "east_syriac-bibocr-v2-experimental",
+    }
+)
+
+ARCHIVED_TRANSCRIBE_IDS = ARCHIVED_V1_TRANSCRIBE_IDS | ARCHIVED_EXPERIMENTAL_TRANSCRIBE_IDS
+
 REQUIRED_SEGMENT_MODELS: dict[str, str] = {
     "blla-segment": "seg-v1",
     "ppocr-segment": "seg-v2",
@@ -46,11 +55,17 @@ def validate_registry_sync(
 
     models = registry.models
 
-    # 1. Archived V1 transcription models must not be in the active registry.
+    # 1. Archived transcription models (V1 Calamari + deprecated experimental)
+    # must not be in the active registry.
     for archived_id in sorted(ARCHIVED_V1_TRANSCRIBE_IDS):
         if archived_id in models:
             errors.append(
                 f"Archived V1 transcription model {archived_id!r} must not appear in {registry_path}"
+            )
+    for archived_id in sorted(ARCHIVED_EXPERIMENTAL_TRANSCRIBE_IDS):
+        if archived_id in models:
+            errors.append(
+                f"Archived experimental transcription model {archived_id!r} must not appear in {registry_path}"
             )
 
     # 2. Required segmentation models (including seg-v1) must stay active.

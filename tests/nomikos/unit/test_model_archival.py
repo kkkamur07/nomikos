@@ -138,3 +138,31 @@ def test_seed_deactivate_archived_models_marks_without_deleting(
     assert v1_greek.default_params == {"device": "cpu", "archived": True}
     assert already_archived.default_params == {"device": "cpu", "archived": True}
     assert session.committed is True
+
+
+def test_seed_deactivate_archived_models_marks_experimental_syriac_models(
+    seed_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exp_west = InferenceModel(
+        name="syriac-west-v2-experimental",
+        provider="bibocr",
+        task=InferenceTask.transcribe,
+        artifact_ref="registry://west_syriac-bibocr-v2-experimental?tag=stable",
+        default_params={"device": "cpu"},
+    )
+    exp_east = InferenceModel(
+        name="syriac-east-v2-experimental",
+        provider="bibocr",
+        task=InferenceTask.transcribe,
+        artifact_ref="registry://east_syriac-bibocr-v2-experimental?tag=stable",
+        default_params={"device": "cpu"},
+    )
+    session = _RecordingSession([exp_west, exp_east])
+    monkeypatch.setattr(seed_module, "system_session", lambda: session)
+
+    deactivated = asyncio.run(seed_module._deactivate_archived_models())
+
+    assert deactivated == ["syriac-west-v2-experimental", "syriac-east-v2-experimental"]
+    assert exp_west.default_params == {"device": "cpu", "archived": True}
+    assert exp_east.default_params == {"device": "cpu", "archived": True}
+    assert session.committed is True

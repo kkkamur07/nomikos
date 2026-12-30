@@ -237,3 +237,37 @@ def test_validate_registry_sync_flags_archived_v1_model(tmp_path: Path) -> None:
     )
     errors = validate_registry_sync(bad_registry)
     assert any("greek-calamari-v1" in err for err in errors)
+
+
+@pytest.mark.parametrize(
+    ("archived_id", "display_name"),
+    [
+        ("west_syriac-bibocr-v2-experimental", "syriac-west-v2-experimental"),
+        ("east_syriac-bibocr-v2-experimental", "syriac-east-v2-experimental"),
+    ],
+)
+def test_validate_registry_sync_flags_archived_experimental_model(
+    tmp_path: Path, archived_id: str, display_name: str
+) -> None:
+    bad_registry = tmp_path / "registry.yaml"
+    bad_registry.write_text(
+        DEFAULT_REGISTRY_PATH.read_text(encoding="utf-8")
+        + f"""
+  {archived_id}:
+    display_name: {display_name}
+    task: transcribe
+    architecture: bibocr
+    device: cpu
+    host_eligibility: local
+    line_crop: polygon-white
+    line_crop_padding: 12
+    versions:
+      stable:
+        weights_source: hf://nomikos-project/syriac-htr-calamari@stable
+        hub_revision: {"a" * 40}
+        artifact_sha256: {"b" * 64}
+""",
+        encoding="utf-8",
+    )
+    errors = validate_registry_sync(bad_registry)
+    assert any(archived_id in err for err in errors)

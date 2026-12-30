@@ -149,20 +149,28 @@ Evaluated on East Syriac `alqosh-65/0000.xml` (20 vocalized lines with PAGE XML 
 | `ppocr_rec.bidi.get_display_map` (no Rule L3) | 0/20 | 0.5078 | Diacritics detach onto preceding letter (GT round-trip 0/20 exact, CER 0.4765) |
 | `shared/bidi.py` `reorder_display_to_logical` (Rule L3) | **20/20** | **0.1373–0.1392** | Beats `syriac-ppocr-v1` (0.3235) on the same 20 lines; 1:1 `character_confidences` on 20/20 lines |
 
-Additional live checks against the experimental 2026-12-29 Hugging Face `best.onnx` artifacts
-(exposed in `nomikos_inference/registry.yaml` as `syriac-west-v2-experimental` and
-`syriac-east-v2-experimental` alongside the original shipped `west_syriac-bibocr-v2` /
-`syriac-west-v2` at `5bb30bae`):
+Additional live checks against the display-order Hugging Face `best.onnx` artifacts:
 
-- **West Syriac experimental (`west_syriac-bibocr-v2-experimental` / `syriac-west-v2-experimental`,
-  `ad47b7ea`, 43 classes):** 10/10 exact match against both PyTorch `best.pt` and `python-bidi`
-  on SMMJ 36 lines, with 1:1 `character_confidences` alignment. Held-out test split (280 lines,
-  4,184 chars, single-stage from scratch): CER `0.0712` (vs `0.0899` on original `syriac-west-v2`
-  at `5bb30bae`), WER `0.2915`, exact `0.3893`.
-- **East Syriac experimental (`east_syriac-bibocr-v2-experimental` / `syriac-east-v2-experimental`,
-  `1c3f52fc`, 41 classes):** 20/20 exact match against PyTorch `best.pt` and `python-bidi`.
-  Held-out test split (49 lines, 2,528 chars, single-stage from scratch): CER `0.1100`, WER
-  `0.3528`, exact `0.2449`.
+- **Combined East+West Syriac v3 (`syriac-bibocr-v3` / `syriac-v3`, `bae3c36a`, 66 classes,
+  HF branch `v3`):** Pretrained from the shipped West Syriac pretrain checkpoint (`94aed8ea`,
+  best epoch 40/60) and fine-tuned on combined East+West Syriac (`seed=1`). Held-out test
+  splits: Combined (329 lines) CER `0.0778`, WER `0.2642`, exact `0.4863`; West Syriac
+  (280 lines) CER `0.0500`, WER `0.2129`, exact `0.5286`; East Syriac (49 lines) CER `0.1238`,
+  WER `0.3625`, exact `0.2449`. Verified PyTorch <-> ONNX parity across widths `1..1200`
+  (`max_abs_logit_diff = 1.81e-05`, 0 NaNs) and 69/69 exact Unicode matches through
+  `nomikos_inference` (`alqosh-65/0000`, `alqosh-65/0001`, `chapter4/page1`) with 1:1
+  `character_confidences` alignment. Supersedes the two experimental single-stage models below,
+  which were archived in [archived-experimental-models.md](../inference/archived-experimental-models.md).
+- **West Syriac experimental *(archived)* (`west_syriac-bibocr-v2-experimental` /
+  `syriac-west-v2-experimental`, `ad47b7ea`, 43 classes):** 10/10 exact match against both
+  PyTorch `best.pt` and `python-bidi` on SMMJ 36 lines, with 1:1 `character_confidences`
+  alignment. Held-out test split (280 lines, 4,184 chars, single-stage from scratch): CER
+  `0.0712` (vs `0.0899` on original `syriac-west-v2` at `5bb30bae`), WER `0.2915`, exact
+  `0.3893`.
+- **East Syriac experimental *(archived)* (`east_syriac-bibocr-v2-experimental` /
+  `syriac-east-v2-experimental`, `1c3f52fc`, 41 classes):** 20/20 exact match against PyTorch
+  `best.pt` and `python-bidi`. Held-out test split (49 lines, 2,528 chars, single-stage from
+  scratch): CER `0.1100`, WER `0.3528`, exact `0.2449`.
 - **LTR non-regression (`greek-bibocr-v2`, `3832db8b`, missing `text_order` → `"logical"`):**
   CER `0.1320` on `bnf-grec-1360/0000.xml` (10 lines, padding 0), unchanged.
 

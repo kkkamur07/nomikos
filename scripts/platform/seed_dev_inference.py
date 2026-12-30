@@ -118,21 +118,23 @@ TRANSCRIBE_MODELS = _pairs(
     (
         ("syriac-ppocr-v1", "syriac-v2"),
         ("west_syriac-bibocr-v2", "syriac-west-v2"),
-        ("west_syriac-bibocr-v2-experimental", "syriac-west-v2-experimental"),
-        ("east_syriac-bibocr-v2-experimental", "syriac-east-v2-experimental"),
+        ("syriac-bibocr-v3", "syriac-v3"),
         ("greek-bibocr-v2", "greek-v2"),
         ("coptic-bibocr-v2", "coptic-v2"),
         ("armenian-bibocr-v2", "armenian-v2"),
     ),
 )
 
-# Retired V1 Calamari transcription models. Deactivated (not deleted) on seed
-# so historical jobs keep their model_id provenance while pickers hide them.
+# Retired transcription models (V1 Calamari + deprecated 2026-12-29 experimental
+# single-stage Syriac models). Deactivated (not deleted) on seed so historical
+# jobs keep their model_id provenance while pickers hide them.
 ARCHIVED_TRANSCRIBE_MODELS: tuple[tuple[str, str], ...] = (
     ("greek-calamari-v1", "greek-v1"),
     ("armenian-calamari-v1", "armenian-v1"),
     ("coptic-calamari-v1", "coptic-v1"),
     ("syriac-calamari-v2", "syriac-calamari-v2"),
+    ("west_syriac-bibocr-v2-experimental", "syriac-west-v2-experimental"),
+    ("east_syriac-bibocr-v2-experimental", "syriac-east-v2-experimental"),
 )
 BINDING_PROJECT_SLUG = os.environ.get(
     "BINDING_PROJECT_SLUG",

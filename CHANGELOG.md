@@ -6,7 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Unified Syriac BibOCR v3 (`syriac-bibocr-v3` / `syriac-v3`)**: Published the pretrained combined East+West Syriac display-order model (`seed=1`, initialized from shipped West Syriac pretrain checkpoint `94aed8ea`, best epoch 40/60; 66 classes; `text_order="display"`) to branch `v3` of `nomikos-project/syriac-htr-calamari` (pinned revision `bae3c36a`, SHA-256 `a2f7af8a...`). Held-out test CER: `0.0778` combined (329 lines, WER `0.2642`, exact `0.4863`), `0.0500` West Syriac (280 lines, WER `0.2129`, exact `0.5286`), and `0.1238` East Syriac (49 lines, WER `0.3625`, exact `0.2449`). Verified PyTorch <-> ONNX parity across widths `1..1200` (`max_abs_logit_diff = 1.81e-05`) and 69/69 exact Unicode serving matches on vocalized Syriac pages.
+
 ### Changed
+- **Deprecated & archived experimental 2026-12-29 Syriac models**: Removed `west_syriac-bibocr-v2-experimental` (`syriac-west-v2-experimental`) and `east_syriac-bibocr-v2-experimental` (`syriac-east-v2-experimental`) from active `nomikos_inference/registry.yaml` (8 active models total, keeping `syriac-v2` and original shipped `syriac-west-v2` active alongside `syriac-v3`), enforced exclusion in `nomikos_inference.registry.validate`, documented their pins in `docs/inference/archived-experimental-models.md`, updated `scripts/platform/seed_dev_inference.py`, and added idempotent catalog migration `scripts/platform/catalog/2026-12-29_syriac_v3_and_archive_experimental.sql` (repointing bindings to `syriac-v3` and marking experimental rows `"archived": true` without deleting historical provenance).
 - **Experimental 2026-12-29 display-order Syriac models alongside original `syriac-west-v2`**: Restored `west_syriac-bibocr-v2` (`syriac-west-v2`) to its original shipped v2 pin (`5bb30bae`, 65 classes, test CER `0.0899`), exposed the 2026-12-29 display-order Syriac BibOCR v2 models as `west_syriac-bibocr-v2-experimental` (`syriac-west-v2-experimental`, `ad47b7ea`) and `east_syriac-bibocr-v2-experimental` (`syriac-east-v2-experimental`, `1c3f52fc`) for 9 active models total, and added idempotent catalog migration `scripts/platform/catalog/2026-12-29_syriac_experimental_models.sql`.
 
 ---
