@@ -9,6 +9,11 @@ import torch.nn.functional as functional
 from torch import Tensor, nn
 
 from .config import BibocrTorchLayerConfig, maxpool_strides, require_int, require_tuple
+from .persistent_bilstm import (
+    PersistentBiLSTMWorkspace,
+    can_use_persistent_bilstm,
+    persistent_bilstm_forward,
+)
 
 
 class SameConv2d(nn.Module):
@@ -57,6 +62,7 @@ class LazyBiLSTM(nn.Module):
         if (config.merge_mode or "concat") != "concat":
             raise ValueError(f"Unsupported BiLSTM merge mode: {config.merge_mode}")
         self.lstm: nn.LSTM | None = None
+        self._persistent_ws: dict[tuple[int, torch.dtype], PersistentBiLSTMWorkspace] = {}
 
     def flatten_direction_parameters(self) -> None:
         """Compact forward and reverse weights into separate contiguous cuDNN buffers.
@@ -84,6 +90,36 @@ class LazyBiLSTM(nn.Module):
             torch._cudnn_rnn_flatten_weight(
                 bwd, 4, lstm.input_size, 2, lstm.hidden_size, 0, 1, True, False
             )
+
+    def forward_persistent(
+        self,
+        value_tb: Tensor,
+        output_lengths: Tensor,
+    ) -> Tensor | None:
+        """Run our NVRTC persistent TensorCore BiLSTM if supported, else return ``None``."""
+        assert self.lstm is not None
+        lstm = self.lstm
+        if not can_use_persistent_bilstm(value_tb, lstm.hidden_size):
+            return None
+        key = (int(value_tb.device.index or 0), value_tb.dtype)
+        ws = self._persistent_ws.get(key)
+        if ws is None:
+            ws = PersistentBiLSTMWorkspace(value_tb.device, value_tb.dtype, lstm.hidden_size)
+            self._persistent_ws[key] = ws
+        return persistent_bilstm_forward(
+            value_tb,
+            output_lengths,
+            lstm.weight_ih_l0,
+            lstm.weight_hh_l0,
+            lstm.bias_ih_l0,
+            lstm.bias_hh_l0,
+            lstm.weight_ih_l0_reverse,
+            lstm.weight_hh_l0_reverse,
+            lstm.bias_ih_l0_reverse,
+            lstm.bias_hh_l0_reverse,
+            ws,
+            training=lstm.training,
+        )
 
     def forward_exact_unpacked(
         self,

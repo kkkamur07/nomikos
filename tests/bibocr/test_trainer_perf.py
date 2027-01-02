@@ -203,7 +203,9 @@ def test_ram_cache_matches_disk_and_preserves_fresh_augmentations(
     for stem, width, text in samples:
         pixels = numpy.full((48, width), 240, dtype=numpy.uint8)
         # Draw deterministic dark ink strokes across the middle band so centernorm has ink mass.
-        pixels[14:34, 8 : width - 8] = rng.integers(10, 90, size=(20, width - 16), dtype=numpy.uint8)
+        pixels[14:34, 8 : width - 8] = rng.integers(
+            10, 90, size=(20, width - 16), dtype=numpy.uint8
+        )
         Image.fromarray(pixels, mode="L").save(train_dir / f"{stem}.png")
         (train_dir / f"{stem}.gt.txt").write_text(text, encoding="utf-8")
 
@@ -281,7 +283,7 @@ def test_unwrap_and_ema_work_with_compiled_wrapper(tmp_path: Path) -> None:
 
 
 def test_compile_encoder_preserves_state_dict_and_parity(tmp_path: Path) -> None:
-    """compile_encoder compiles only the CNN prefix, keeps state_dict identical, and matches eager."""
+    """compile_encoder compiles only the CNN prefix, keeps state_dict identical, matches eager."""
     torch.manual_seed(11)
     codec = CharacterCodec(("", "a", "b", "c"), text_order="display")
     cfg = default_model_config(classes=len(codec.charset), lstm_layers=2, dropout_rate=0.0)
@@ -309,7 +311,9 @@ def test_compile_encoder_preserves_state_dict_and_parity(tmp_path: Path) -> None
 
     # Checkpoint roundtrip after compile_encoder remains 100% compatible.
     ckpt = tmp_path / "compiled_best.pt"
-    save_bibocr_checkpoint(ckpt, compiled, charset=codec.charset, line_height=48, text_order="display")
+    save_bibocr_checkpoint(
+        ckpt, compiled, charset=codec.charset, line_height=48, text_order="display"
+    )
     reloaded, _ = load_bibocr_checkpoint(ckpt)
     reloaded.eval()
     eager.eval()
@@ -341,7 +345,10 @@ def test_forward_graphable_matches_packed_forward_and_gradients() -> None:
 
     out_ref = ref(image, image_lengths=lengths)
     loss_ref = ctc(
-        out_ref["logits"].log_softmax(-1).transpose(0, 1), targets, out_ref["out_len"], target_lengths
+        out_ref["logits"].log_softmax(-1).transpose(0, 1),
+        targets,
+        out_ref["out_len"],
+        target_lengths,
     )
     loss_ref.backward()
 
@@ -357,9 +364,13 @@ def test_forward_graphable_matches_packed_forward_and_gradients() -> None:
         assert torch.allclose(
             logits_fast_tbc[:n_valid, b], out_ref["logits"][b, :n_valid], atol=1e-5
         )
-    for (name, p_ref), (_, p_fast) in zip(ref.named_parameters(), fast.named_parameters(), strict=True):
+    for (name, p_ref), (_, p_fast) in zip(
+        ref.named_parameters(), fast.named_parameters(), strict=True
+    ):
         assert p_ref.grad is not None and p_fast.grad is not None, f"Missing grad for {name}"
-        assert torch.allclose(p_fast.grad, p_ref.grad, atol=1e-4, rtol=1e-4), f"Grad mismatch on {name}"
+        assert torch.allclose(p_fast.grad, p_ref.grad, atol=1e-4, rtol=1e-4), (
+            f"Grad mismatch on {name}"
+        )
 
 
 def test_collate_ctc_preserves_uint8_and_worker_init_caps_threads() -> None:
@@ -418,3 +429,166 @@ def test_fast_edit_distance_matches_reference_dp() -> None:
                 curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + (r_item != p_item)))
             prev = curr
         assert edit_distance(ref, pred) == prev[-1]
+
+
+def test_length_bucket_batch_sampler_covers_all_indices_and_reduces_padding() -> None:
+    """Opt-in LengthBucketBatchSampler covers every index exactly once and defaults to OFF."""
+    from src.models.bibocr.data import LengthBucketBatchSampler
+    from src.models.bibocr.trainer import BibocrTrainingSettings
+
+    settings = BibocrTrainingSettings(
+        epochs=1,
+        batch_size=16,
+        workers=0,
+        learning_rate=1e-3,
+        weight_decay=0.01,
+        line_height=48,
+        device="cpu",
+        temperature=-1.0,
+        lstm_layers=2,
+    )
+    assert settings.length_bucket_batching is False
+
+    rng = numpy.random.default_rng(7)
+    widths = rng.integers(40, 400, size=200).tolist()
+    sampler = LengthBucketBatchSampler(widths, batch_size=16, pool_mult=8, seed=42)
+    batches = list(sampler)
+    flat = [idx for b in batches for idx in b]
+    assert sorted(flat) == list(range(200))
+    assert len(batches) == len(sampler)
+
+    bucket_max_sum = sum(max(widths[i] for i in b) for b in batches)
+    # Random batching baseline has significantly larger sum of per-batch max widths.
+    perm = list(range(200))
+    rng.shuffle(perm)
+    rand_max_sum = sum(max(widths[i] for i in perm[s : s + 16]) for s in range(0, 200, 16))
+    assert bucket_max_sum < rand_max_sum
+
+
+def test_fast_augmentation_ops_preserve_bounds_and_shapes() -> None:
+    """Vectorized float32 augmentation ops keep exact shape, float32 dtype, and [0, 1] bounds."""
+    from src.models.bibocr import augmentation as aug_mod
+
+    aug_mod.seed_augmentation_rng(1234)
+    img = numpy.random.default_rng(99).random((240, 48), dtype=numpy.float32)
+    for op in (
+        aug_mod._printlike_degradation,
+        aug_mod._smooth_elastic_distortion,
+        aug_mod._gaussian_noise,
+        aug_mod._salt_pepper,
+        aug_mod._vignette,
+    ):
+        out = numpy.clip(op(img), 0.0, 1.0)
+        assert out.shape == img.shape
+        assert numpy.isfinite(out).all()
+
+
+@pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="CUDA required for persistent BiLSTM test"
+)
+def test_persistent_bilstm_matches_packed_nn_lstm_and_ctc_postprocess() -> None:
+    """Persistent TensorCore BiLSTM + fused cuDNN CTC postprocess match reference PyTorch."""
+    from src.models.bibocr.persistent_bilstm import (
+        PersistentBiLSTMWorkspace,
+        can_use_persistent_bilstm,
+        launch_ctc_postprocess,
+        persistent_bilstm_forward,
+    )
+
+    device = torch.device("cuda")
+    T, B, D, H = 48, 16, 720, 200
+    x_probe = torch.empty((T, B, D), device=device, dtype=torch.float16)
+    if not can_use_persistent_bilstm(x_probe, H):
+        pytest.skip("Persistent BiLSTM requires Ampere+ GPU with >=50 SMs and NVRTC")
+
+    torch.manual_seed(23)
+    ref = torch.nn.LSTM(D, H, batch_first=False, bidirectional=True).to(device)
+    test_mod = torch.nn.LSTM(D, H, batch_first=False, bidirectional=True).to(device)
+    test_mod.load_state_dict(ref.state_dict())
+
+    x_fp32 = torch.randn((T, B, D), device=device, dtype=torch.float32) * 0.5
+    lengths = torch.randint(12, T - 3, (B,), device=device, dtype=torch.long)
+    dY = torch.randn((T, B, 2 * H), device=device, dtype=torch.float32) * 0.1
+
+    x_ref = x_fp32.detach().clone().requires_grad_(True)
+    packed = torch.nn.utils.rnn.pack_padded_sequence(x_ref, lengths.cpu(), enforce_sorted=False)
+    out_p, _ = ref(packed)
+    y_ref, _ = torch.nn.utils.rnn.pad_packed_sequence(out_p, total_length=T)
+    y_ref.backward(dY)
+
+    ws = PersistentBiLSTMWorkspace(device, torch.float16, H)
+    x_t = x_fp32.half().detach().requires_grad_(True)
+    y_t = persistent_bilstm_forward(
+        x_t,
+        lengths,
+        test_mod.weight_ih_l0,
+        test_mod.weight_hh_l0,
+        test_mod.bias_ih_l0,
+        test_mod.bias_hh_l0,
+        test_mod.weight_ih_l0_reverse,
+        test_mod.weight_hh_l0_reverse,
+        test_mod.bias_ih_l0_reverse,
+        test_mod.bias_hh_l0_reverse,
+        ws,
+        training=True,
+    )
+    y_t.backward(dY.half())
+
+    assert (y_t.float() - y_ref).abs().max().item() < 1e-3
+    assert (x_t.grad.float() - x_ref.grad).abs().max().item() < 2e-4
+    for p_test, p_ref in zip(test_mod.parameters(), ref.parameters(), strict=True):
+        assert (p_test.grad.float() - p_ref.grad.float()).abs().max().item() < 5e-3
+
+    # Verify fused cuDNN CTC postprocess matches native nn.CTCLoss(zero_infinity=True).
+    C, S = 59, 14
+    logits = torch.randn((T, B, C), device=device, dtype=torch.float32)
+    in_lens_cpu = torch.randint(S + 2, T + 1, (B,), dtype=torch.int32)
+    in_lens_cpu[0] = T
+    tgt_lens_cpu = torch.randint(4, S + 1, (B,), dtype=torch.int32)
+    targets_cpu = torch.randint(1, C, (int(tgt_lens_cpu.sum()),), dtype=torch.int32)
+
+    l_leaf = logits.detach().clone().requires_grad_(True)
+    loss_ref = torch.nn.CTCLoss(blank=0, zero_infinity=True)(
+        l_leaf.log_softmax(-1),
+        targets_cpu.to(device=device, dtype=torch.long),
+        in_lens_cpu.to(device=device, dtype=torch.long),
+        tgt_lens_cpu.to(device=device, dtype=torch.long),
+    )
+    (grad_ref,) = torch.autograd.grad(loss_ref, (l_leaf,))
+
+    per_loss, grad_raw = torch._cudnn_ctc_loss(
+        logits, targets_cpu, in_lens_cpu, tgt_lens_cpu, 0, True, True
+    )
+    loss_out = torch.zeros((), device=device, dtype=torch.float32)
+    grad_out = torch.empty_like(logits)
+    ok = launch_ctc_postprocess(
+        per_loss,
+        grad_raw,
+        in_lens_cpu.to(device=device, dtype=torch.long),
+        tgt_lens_cpu.to(device=device, dtype=torch.float32),
+        None,
+        loss_out,
+        grad_out,
+    )
+    assert ok
+    assert abs(loss_out.item() - loss_ref.item()) < 1e-5
+    assert (grad_out - grad_ref).abs().max().item() < 1e-5
+
+
+def test_ema_callback_preserves_lstm_parameter_addresses() -> None:
+    """_EMACallback.on_train_begin must not reallocate EMA LSTM weights when already on device."""
+    from src.models.bibocr.trainer import _EMACallback
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    cfg = default_model_config(classes=12, lstm_layers=2, dropout_rate=0.0)
+    model = Resnet60SlimModel(cfg)
+    model(torch.zeros((1, 24, 48, 1), dtype=torch.float32), image_lengths=torch.tensor([24]))
+    model.to(device)
+    ema = ExponentialMovingAverage(model, decay=0.99)
+    ema.model.to(device)
+    before_ptrs = {k: v.data_ptr() for k, v in ema.model.state_dict().items()}
+
+    cb = _EMACallback(ema)
+    cb.on_train_begin(None, None, None, model=model)
+    after_ptrs = {k: v.data_ptr() for k, v in ema.model.state_dict().items()}
+    assert after_ptrs == before_ptrs

@@ -24,6 +24,13 @@ from torch import Tensor
 
 _MORPH_ELLIPSE_3X3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 _DISK_MASKS: dict[int, numpy.ndarray] = {}
+_FAST_RNG: numpy.random.Generator = numpy.random.default_rng()
+
+
+def seed_augmentation_rng(seed: int) -> None:
+    """Re-seed the per-worker fast NumPy RNG (called from worker_init_fn)."""
+    global _FAST_RNG
+    _FAST_RNG = numpy.random.default_rng(seed)
 
 
 def _disk_mask(radius: int) -> numpy.ndarray:
@@ -360,7 +367,10 @@ def _stroke_holes(image: numpy.ndarray) -> numpy.ndarray:
         x1 = min(width, ix + radius + 1)
         y0 = max(0, iy - radius)
         y1 = min(height, iy + radius + 1)
-        sub_disk = disk[x0 - (ix - radius) : x1 - (ix - radius), y0 - (iy - radius) : y1 - (iy - radius)]
+        sub_disk = disk[
+            x0 - (ix - radius) : x1 - (ix - radius),
+            y0 - (iy - radius) : y1 - (iy - radius),
+        ]
         sub_rem = remaining_ink[x0:x1, y0:y1]
         newly_hit = sub_rem & sub_disk
         hit_count = int(newly_hit.sum())
@@ -486,12 +496,11 @@ def _illumination_gradient(image: numpy.ndarray) -> numpy.ndarray:
 def _vignette(image: numpy.ndarray) -> numpy.ndarray:
     """mild: darken the borders."""
     width, height = image.shape[:2]
-    ys, xs = numpy.ogrid[:width, :height]
-    radius = numpy.sqrt(
-        ((ys - width / 2) / (width / 2 + 1e-6)) ** 2
-        + ((xs - height / 2) / (height / 2 + 1e-6)) ** 2
-    )
-    field = 1.0 - random.uniform(0.25, 0.5) * numpy.clip(radius - 0.15, 0.0, 1.0) ** 2
+    ys = (numpy.arange(width, dtype=numpy.float32) - width * 0.5) / (width * 0.5 + 1e-6)
+    xs = (numpy.arange(height, dtype=numpy.float32) - height * 0.5) / (height * 0.5 + 1e-6)
+    radius = numpy.sqrt((ys * ys)[:, None] + (xs * xs)[None, :])
+    delta = numpy.clip(radius - 0.15, 0.0, 1.0)
+    field = 1.0 - numpy.float32(random.uniform(0.25, 0.5)) * (delta * delta)
     return _paper_field(image, field)
 
 
@@ -548,32 +557,34 @@ def _invert(image: numpy.ndarray) -> numpy.ndarray:
 
 def _gaussian_noise(image: numpy.ndarray) -> numpy.ndarray:
     """mild: additive grain, sigma 0.03–0.08 in ink space."""
-    return image + numpy.random.normal(0.0, random.uniform(0.03, 0.08), image.shape).astype(
-        numpy.float32
-    )
+    sigma = numpy.float32(random.uniform(0.03, 0.08))
+    return image + _FAST_RNG.standard_normal(image.shape, dtype=numpy.float32) * sigma
 
 
 def _salt_pepper(image: numpy.ndarray) -> numpy.ndarray:
     """mild: 0.4–1.5% black/white specks."""
     result = image.copy()
-    amount = random.uniform(0.004, 0.015)
-    salt = numpy.random.random(image.shape) < amount / 2
-    pepper = numpy.random.random(image.shape) < amount / 2
-    result[salt] = 1.0
-    result[pepper] = 0.0
+    half_amount = numpy.float32(random.uniform(0.004, 0.015) * 0.5)
+    u = _FAST_RNG.random(image.shape, dtype=numpy.float32)
+    result[u < half_amount] = 1.0
+    result[u > (1.0 - half_amount)] = 0.0
     return result
 
 
 def _bounded_gaussian_noise(shape: tuple[int, ...], sigma: float, maxdelta: float) -> numpy.ndarray:
     width, height = shape[:2]
-    deltas = numpy.random.rand(2, width, height).astype(numpy.float32)
+    deltas = _FAST_RNG.random((2, width, height), dtype=numpy.float32)
     for axis in range(2):
         deltas[axis] = cv2.GaussianBlur(
             deltas[axis], (0, 0), sigmaX=sigma, borderType=cv2.BORDER_REFLECT
         )
-    deltas -= deltas.min()
-    deltas /= deltas.max()
-    return (2.0 * deltas - 1.0) * maxdelta
+    lo = float(deltas.min())
+    hi = float(deltas.max()) - lo
+    deltas -= lo
+    if hi > 0.0:
+        deltas *= numpy.float32(2.0 * maxdelta / hi)
+    deltas -= numpy.float32(maxdelta)
+    return deltas
 
 
 def _distort_with_noise(image: numpy.ndarray, deltas: numpy.ndarray) -> numpy.ndarray:
@@ -604,26 +615,42 @@ def _random_blotches(image: numpy.ndarray, foreground: float, background: float)
 def _random_blobs(shape: tuple[int, int], density: float, size: int) -> numpy.ndarray:
     width, height = shape
     count = max(1, int(density * width * height))
-    mask = numpy.ones((width, height), numpy.uint8)
-    for _ in range(count):
-        mask[random.randint(0, width - 1), random.randint(0, height - 1)] = 0
-    distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
-    blob = (distance < size).astype(numpy.float32)
+    if count <= 16:
+        # Mathematically identical to (distanceTransform(L2) < size) around count seed points,
+        # without running a full-image distance transform for 1-3 seeds.
+        blob = numpy.zeros((width, height), dtype=numpy.float32)
+        radius = max(0, size - 1)
+        for _ in range(count):
+            cv2.circle(
+                blob,
+                (random.randint(0, height - 1), random.randint(0, width - 1)),
+                radius,
+                1.0,
+                thickness=-1,
+            )
+    else:
+        mask = numpy.ones((width, height), numpy.uint8)
+        for _ in range(count):
+            mask[random.randint(0, width - 1), random.randint(0, height - 1)] = 0
+        distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
+        blob = (distance < size).astype(numpy.float32)
     blob = cv2.GaussianBlur(blob, (0, 0), sigmaX=size / 4, borderType=cv2.BORDER_REFLECT)
-    blob -= blob.min()
+    bmin = float(blob.min())
+    blob -= bmin
     maximum = float(blob.max())
     if maximum:
-        blob /= maximum
+        blob *= numpy.float32(1.0 / maximum)
     noise = cv2.GaussianBlur(
-        numpy.random.rand(width, height).astype(numpy.float32),
+        _FAST_RNG.random((width, height), dtype=numpy.float32),
         (0, 0),
         sigmaX=size / 4,
         borderType=cv2.BORDER_REFLECT,
     )
-    noise -= noise.min()
+    nmin = float(noise.min())
+    noise -= nmin
     maximum = float(noise.max())
     if maximum:
-        noise /= maximum
+        noise *= numpy.float32(1.0 / maximum)
     return (blob * noise > 0.5).astype(numpy.float32)
 
 
@@ -631,25 +658,32 @@ def _make_multiscale_noise_uniform(
     shape: tuple[int, int], *, scale_range: tuple[float, float] = (1.0, 100.0)
 ) -> numpy.ndarray:
     minimum, maximum = numpy.log10(scale_range)
-    scales = numpy.random.uniform(size=4)
+    scales = _FAST_RNG.random(4, dtype=numpy.float64)
     scales = numpy.add.accumulate(scales)
     scales -= scales.min()
     scales /= scales.max()
     scales = 10 ** (scales * (maximum - minimum) + minimum)
-    weights = 2.0 * numpy.random.uniform(size=4)
-    result = _make_noise_at_scale(shape, scales[0]) * float(weights[0])
+    weights = 2.0 * _FAST_RNG.random(4, dtype=numpy.float64)
+    result = _make_noise_at_scale(shape, float(scales[0])) * numpy.float32(weights[0])
     for scale, weight in zip(scales, weights, strict=True):
-        result += _make_noise_at_scale(shape, scale) * float(weight)
-    result -= result.min()
-    result /= result.max()
+        result += _make_noise_at_scale(shape, float(scale)) * numpy.float32(weight)
+    rmin = float(result.min())
+    result -= rmin
+    rmax = float(result.max())
+    if rmax:
+        result *= numpy.float32(1.0 / rmax)
     return result
 
 
 def _make_noise_at_scale(shape: tuple[int, int], scale: float) -> numpy.ndarray:
     width, height = shape
-    source = numpy.random.rand(int(width / scale + 1), int(height / scale + 1)).astype(
-        numpy.float32
-    )
+    src_w = int(width / scale + 1)
+    src_h = int(height / scale + 1)
+    source = _FAST_RNG.random((src_w, src_h), dtype=numpy.float32)
+    # Resize directly to exact (height, width) when scale > 2 to avoid computing 3-4x wasted
+    # bicubic pixels past the cropped [:width, :height] boundary.
+    if scale > 2.0:
+        return cv2.resize(source, (height, width), interpolation=cv2.INTER_CUBIC)
     noise = cv2.resize(source, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     return noise[:width, :height]
 

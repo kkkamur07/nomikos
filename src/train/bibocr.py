@@ -76,6 +76,7 @@ def _training_settings(
         torch_compile=bool(cfg.training.get("torch_compile", False)),
         cache_images_in_ram=bool(cfg.training.get("cache_images_in_ram", False)),
         cuda_graphs=bool(cfg.training.get("cuda_graphs", True)),
+        length_bucket_batching=bool(cfg.training.get("length_bucket_batching", False)),
     )
 
 

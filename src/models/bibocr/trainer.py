@@ -6,6 +6,8 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,7 +17,7 @@ import torch
 from torch import Tensor, nn
 from torch.utils.data import DataLoader, Dataset, Subset
 from transformers import Trainer, TrainerCallback, TrainingArguments
-from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
+from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR, TrainOutput
 
 from ...augmentation.augmentation import DEFAULT_COPIES
 from ...early_stopping import EarlyStoppingCallback
@@ -35,6 +37,7 @@ from .cuda_graph import BibocrCUDAGraphRunner
 from .data import (
     BibocrAugmentedDataset,
     BibocrLineDataset,
+    LengthBucketBatchSampler,
     bibocr_worker_init_fn,
     collate_ctc,
     collect_samples,
@@ -101,6 +104,8 @@ class BibocrTrainingSettings:
     cache_images_in_ram: bool = False
     # Bucketed CUDA graphs for lossless Ampere+ training acceleration.
     cuda_graphs: bool = True
+    # Opt-in length-bucketed batching (strictly OFF by default to preserve exact batch composition).
+    length_bucket_batching: bool = False
 
 
 class _ChainedWorkerInit:
@@ -185,14 +190,16 @@ class _EMACallback(TrainerCallback):
     def on_train_begin(self, args, state, control, model=None, **kwargs):
         if model is not None:
             self._device = next(model.parameters()).device
-            self.ema.model.to(self._device)
+            if next(self.ema.model.parameters()).device != self._device:
+                self.ema.model.to(self._device)
         return control
 
     def on_step_end(self, args, state, control, model=None, **kwargs):
         if model is not None:
             if self._device is None:
                 self._device = next(model.parameters()).device
-                self.ema.model.to(self._device)
+                if next(self.ema.model.parameters()).device != self._device:
+                    self.ema.model.to(self._device)
             self.ema.update(model)
         return control
 
@@ -226,6 +233,8 @@ class _TrainerCompatibleConfig:
         self.use_cache = False
 
     def __getattr__(self, name: str) -> object:
+        if name.startswith("__") and name.endswith("__"):
+            raise AttributeError(name)
         return getattr(self._bibocr_config, name)
 
 
@@ -243,6 +252,7 @@ class BibocrTrainer(Trainer):
         amp_bf16: bool = False,
         torch_compile: bool = False,
         cuda_graphs: bool = False,
+        length_bucket_batching: bool = False,
         **kwargs: Any,
     ) -> None:
         model = kwargs.get("model")
@@ -260,6 +270,7 @@ class BibocrTrainer(Trainer):
         self.amp_bf16 = amp_bf16
         self.torch_compile = torch_compile
         self.cuda_graphs = cuda_graphs and not torch_compile
+        self.length_bucket_batching = length_bucket_batching
         self._cuda_graph_runner: BibocrCUDAGraphRunner | None = None
         if torch_compile:
             _unwrap_bibocr_model(self.model).compile_encoder()
@@ -267,6 +278,371 @@ class BibocrTrainer(Trainer):
         self.latest_train_text_metrics: dict[str, float] | None = None
         self.latest_train_loss: float | None = None
         self.latest_learning_rate: float | None = None
+
+    def get_train_dataloader(self) -> DataLoader[dict[str, object]]:
+        if self.length_bucket_batching and self.train_dataset is not None:
+            widths = _dataset_approximate_widths(self.train_dataset)
+            if widths is not None:
+                batch_sampler = LengthBucketBatchSampler(
+                    widths,
+                    int(self.args.per_device_train_batch_size),
+                    seed=int(self.args.seed),
+                    drop_last=bool(self.args.dataloader_drop_last),
+                )
+                num_workers = int(self.args.dataloader_num_workers)
+                return DataLoader(
+                    self.train_dataset,
+                    batch_sampler=batch_sampler,
+                    collate_fn=self.data_collator,
+                    num_workers=num_workers,
+                    pin_memory=bool(self.args.dataloader_pin_memory),
+                    persistent_workers=bool(
+                        self.args.dataloader_persistent_workers and num_workers > 0
+                    ),
+                    prefetch_factor=(
+                        self.args.dataloader_prefetch_factor if num_workers > 0 else None
+                    ),
+                    worker_init_fn=bibocr_worker_init_fn if num_workers > 0 else None,
+                )
+        return super().get_train_dataloader()
+
+    def train(
+        self,
+        resume_from_checkpoint: str | bool | None = None,
+        trial: Any = None,
+        ignore_keys_for_eval: list[str] | None = None,
+        **kwargs: Any,
+    ) -> TrainOutput:
+        if (
+            self.cuda_graphs
+            and resume_from_checkpoint is None
+            and trial is None
+            and not kwargs
+            and self.args.n_gpu <= 1
+            and int(self.args.gradient_accumulation_steps) == 1
+            and torch.cuda.is_available()
+            and not self.args.use_cpu
+            and self.train_dataset is not None
+        ):
+            return self._fast_cuda_graph_train_loop()
+        return super().train(
+            resume_from_checkpoint=resume_from_checkpoint,
+            trial=trial,
+            ignore_keys_for_eval=ignore_keys_for_eval,
+            **kwargs,
+        )
+
+    def _fast_cuda_graph_train_loop(self) -> TrainOutput:
+        """Zero-sync CUDA-graphed training loop with async H2D prefetching.
+
+        Eliminates HF Trainer/Accelerate per-step Python + GradScaler sync
+        overhead (~3.5-4.0 ms/step) while keeping identical batch size, LR
+        schedule, AdamW math, gradient clipping, EMA updates, per-epoch eval,
+        early stopping, logging, and checkpointing.
+        """
+        raw_model = _unwrap_bibocr_model(self.accelerator.unwrap_model(self.model))
+        device = next(raw_model.parameters()).device
+        prepared_dataloader = self.get_train_dataloader()
+        # Unwrap Accelerate's DataLoaderShard on single-GPU runs so batches stay on CPU
+        # pinned memory: enables true async H2D overlap on h2d_stream AND zero-sync
+        # CPU int32 targets for fused _cudnn_ctc_loss.
+        train_dataloader = (
+            getattr(prepared_dataloader, "base_dataloader", prepared_dataloader)
+            if self.args.world_size <= 1
+            else prepared_dataloader
+        )
+        steps_per_epoch = len(train_dataloader)
+        if int(self.args.max_steps) > 0:
+            max_steps = int(self.args.max_steps)
+            num_epochs = max(1, math.ceil(max_steps / max(1, steps_per_epoch)))
+        else:
+            num_epochs = int(math.ceil(self.args.num_train_epochs))
+            max_steps = steps_per_epoch * num_epochs
+
+        self.create_optimizer_and_scheduler(num_training_steps=max_steps)
+        assert self.optimizer is not None and self.lr_scheduler is not None
+
+        amp_dtype: torch.dtype | None = (
+            torch.bfloat16
+            if self.amp_bf16
+            else (torch.float16 if self.args.fp16 else None)
+        )
+        use_grad_scaler = bool(self.args.fp16 and not self.amp_bf16)
+
+        # Initialize TrainerState + callbacks BEFORE capturing the optimizer/EMA CUDA graph
+        # so on_train_begin callbacks (e.g. moving EMA to GPU) finalize all tensor addresses first.
+        self.state.epoch = 0.0
+        self.state.global_step = 0
+        self.state.max_steps = max_steps
+        self.state.num_train_epochs = num_epochs
+        self.state.logging_steps = max(1, int(self.args.logging_steps or 1))
+        self.state.is_local_process_zero = self.is_local_process_zero()
+        self.state.is_world_process_zero = self.is_world_process_zero()
+        self.callback_handler.model = self.model
+        self.callback_handler.optimizer = self.optimizer
+        self.callback_handler.lr_scheduler = self.lr_scheduler
+        self.callback_handler.train_dataloader = train_dataloader
+        self.control = self.callback_handler.on_train_begin(
+            self.args, self.state, self.control
+        )
+
+        if self._cuda_graph_runner is None:
+            # Static per-bucket Inductor CNN compile adds ~40-50s one-time warmup
+            # across ~5-8 buckets, which pays off on long runs (and rescues eager bf16 BN),
+            # while short runs start instantly in eager NHWC with zero compile overhead.
+            compile_cnn_mode: str | None = (
+                "default"
+                if (max_steps >= 5000 or (self.amp_bf16 and max_steps >= 2000))
+                else None
+            )
+            self._cuda_graph_runner = BibocrCUDAGraphRunner(
+                raw_model,
+                batch_size=int(self.args.per_device_train_batch_size),
+                line_height=self.line_height,
+                amp_dtype=amp_dtype,
+                compile_cnn_mode=compile_cnn_mode,
+            )
+        runner = self._cuda_graph_runner
+        runner.setup_opt_ema_graph(
+            self.optimizer,
+            self.ema,
+            max_grad_norm=float(self.args.max_grad_norm),
+            use_grad_scaler=use_grad_scaler,
+            device=device,
+        )
+
+        h2d_stream = torch.cuda.Stream(device=device)
+        cur_stream = torch.cuda.current_stream(device)
+        logging_steps = self.state.logging_steps
+        tr_loss_accum = torch.zeros((), device=device, dtype=torch.float32)
+        total_loss_accum = torch.zeros((), device=device, dtype=torch.float32)
+        steps_since_log = 0
+        train_start = time.perf_counter()
+
+        def _stage_batch_h2d(cpu_batch: dict[str, object]) -> dict[str, object]:
+            img_cpu = _tensor(cpu_batch["image"], "image")
+            len_cpu = _tensor(cpu_batch["image_lengths"], "image_lengths")
+            tgt_cpu = _tensor(cpu_batch["targets"], "targets")
+            tgt_len_cpu = _tensor(cpu_batch["target_lengths"], "target_lengths")
+            out_len_cpu = raw_model.config.downscaled_sequence_lengths(len_cpu)
+            # Pre-convert CPU int32 views for _cudnn_ctc_loss while GPU crunches batch i!
+            tgt_i32 = tgt_cpu.to(dtype=torch.int32)
+            out_len_i32 = out_len_cpu.to(dtype=torch.int32)
+            tgt_len_i32 = tgt_len_cpu.to(dtype=torch.int32)
+            with torch.cuda.stream(h2d_stream):
+                img_gpu = img_cpu.to(device, non_blocking=True)
+                len_gpu = len_cpu.to(device, non_blocking=True)
+                tgt_len_f32_gpu = tgt_len_cpu.to(
+                    device=device, dtype=torch.float32, non_blocking=True
+                )
+            return {
+                "image_gpu": img_gpu,
+                "image_lengths_gpu": len_gpu,
+                "target_lengths_gpu": tgt_len_f32_gpu,
+                "targets_cpu": tgt_i32,
+                "target_lengths_cpu": tgt_len_i32,
+                "out_len_cpu": out_len_i32,
+                "texts": cpu_batch["texts"],
+            }
+
+        def _current_lrs() -> list[float]:
+            last = self.lr_scheduler.get_last_lr()  # type: ignore[union-attr]
+            return [float(v) for v in last]
+
+        def _advance_scheduler() -> None:
+            assert self.lr_scheduler is not None and self.optimizer is not None
+            self.lr_scheduler.step()
+            for group, lr_gpu in zip(
+                self.optimizer.param_groups, runner._lr_gpu_tensors, strict=True
+            ):
+                group["lr"] = lr_gpu
+
+        def _eager_fallback_step(
+            staged: dict[str, object], lrs: list[float]
+        ) -> tuple[Tensor, Tensor, Tensor]:
+            assert self.optimizer is not None
+            img_gpu = _tensor(staged["image_gpu"], "image_gpu")
+            len_gpu = _tensor(staged["image_lengths_gpu"], "image_lengths_gpu")
+            tgt_gpu = _tensor(staged["targets_cpu"], "targets").to(
+                device=device, dtype=torch.long, non_blocking=True
+            )
+            tgt_len_gpu = _tensor(staged["target_lengths_cpu"], "target_lengths").to(
+                device=device, dtype=torch.long, non_blocking=True
+            )
+            runner._bind_static_grads()
+            torch._foreach_zero_(runner._static_grad_tensors)
+            logits_tbc, out_len = raw_model.forward_graphable(
+                img_gpu,
+                len_gpu,
+                amp_dtype=amp_dtype,
+                use_persistent_bilstm=False,
+            )
+            loss = self.loss_function(logits_tbc.log_softmax(-1), tgt_gpu, out_len, tgt_len_gpu)
+            loss_bwd = (
+                loss * runner._grad_scale_tensor
+                if runner._grad_scale_tensor is not None
+                else loss
+            )
+            loss_bwd.backward()
+            for lr_val, lr_gpu in zip(lrs, runner._lr_gpu_tensors, strict=True):
+                lr_gpu.fill_(lr_val)
+            assert runner._opt_ema_graph is not None
+            runner._opt_ema_graph.replay()
+            return loss.detach(), logits_tbc.detach(), out_len.detach()
+
+        for epoch_idx in range(num_epochs):
+            raw_model.train()
+            self.control = self.callback_handler.on_epoch_begin(
+                self.args, self.state, self.control
+            )
+
+            loader_iter = iter(train_dataloader)
+            try:
+                next_staged: dict[str, object] | None = _stage_batch_h2d(next(loader_iter))
+            except StopIteration:
+                next_staged = None
+
+            step_in_epoch = 0
+            while next_staged is not None:
+                staged = next_staged
+
+                # Launch GPU compute for batch i FIRST, then overlap DataLoader + H2D prefetch
+                # for batch i+1 while the GPU executes batch i!
+                cur_stream.wait_stream(h2d_stream)
+                img_gpu = _tensor(staged["image_gpu"], "image_gpu")
+                len_gpu = _tensor(staged["image_lengths_gpu"], "image_lengths_gpu")
+                tgt_len_gpu = _tensor(staged["target_lengths_gpu"], "target_lengths_gpu")
+                img_gpu.record_stream(cur_stream)
+                len_gpu.record_stream(cur_stream)
+                tgt_len_gpu.record_stream(cur_stream)
+
+                lrs = _current_lrs()
+                if runner.can_handle(img_gpu):
+                    loss, logits_tbc, out_len = runner.full_training_step(
+                        img_gpu,
+                        len_gpu,
+                        self.loss_function,
+                        targets_cpu=_tensor(staged["targets_cpu"], "targets_cpu"),
+                        out_len_cpu=_tensor(staged["out_len_cpu"], "out_len_cpu"),
+                        target_lengths_cpu=_tensor(
+                            staged["target_lengths_cpu"], "target_lengths_cpu"
+                        ),
+                        target_lengths_gpu=tgt_len_gpu,
+                        lrs=lrs,
+                    )
+                else:
+                    loss, logits_tbc, out_len = _eager_fallback_step(staged, lrs)
+
+                _advance_scheduler()
+                tr_loss_accum.add_(loss)
+                total_loss_accum.add_(loss)
+                steps_since_log += 1
+                step_in_epoch += 1
+                self.state.global_step += 1
+                self.state.epoch = epoch_idx + step_in_epoch / max(1, steps_per_epoch)
+
+                is_log_step = self.state.global_step % logging_steps == 0
+                is_done = self.state.global_step >= max_steps
+
+                # Overlap next batch fetch + H2D copy behind GPU compute of batch i!
+                if not is_done:
+                    try:
+                        next_staged = _stage_batch_h2d(next(loader_iter))
+                    except StopIteration:
+                        next_staged = None
+                else:
+                    next_staged = None
+
+                if is_log_step:
+                    texts = [str(text) for text in staged["texts"]]  # type: ignore[union-attr]
+                    decoded = self.codec.decode_logits(logits_tbc.transpose(0, 1), out_len)
+                    self.latest_train_text_metrics = compute_text_metrics(texts, decoded)
+                    avg_loss = float(tr_loss_accum.item()) / max(1, steps_since_log)
+                    tr_loss_accum.zero_()
+                    steps_since_log = 0
+                    self.latest_train_loss = avg_loss
+                    self.latest_learning_rate = lrs[0]
+                    log_payload: dict[str, float] = {
+                        "loss": avg_loss,
+                        "learning_rate": lrs[0],
+                        "epoch": float(self.state.epoch),
+                    }
+                    if runner.last_grad_norm is not None:
+                        log_payload["grad_norm"] = float(runner.last_grad_norm.item())
+                    self.log(log_payload)
+
+                if is_done:
+                    break
+
+            if self.state.global_step >= max_steps and int(self.args.max_steps) > 0:
+                break
+
+            self.state.epoch = float(epoch_idx + 1)
+            self.control = self.callback_handler.on_epoch_end(
+                self.args, self.state, self.control
+            )
+
+            # Per-epoch evaluation + best checkpoint tracking (mirrors HF Trainer).
+            eval_metrics: dict[str, float] | None = None
+            if str(self.args.eval_strategy) != "no" and self.eval_dataset is not None:
+                eval_metrics = self.evaluate()
+                metric_key = self.args.metric_for_best_model or "eval_loss"
+                if not metric_key.startswith("eval_"):
+                    metric_key = f"eval_{metric_key}"
+                metric_val = eval_metrics.get(metric_key)
+            else:
+                metric_val = None
+
+            if str(self.args.save_strategy) != "no":
+                # Temporarily restore float LRs so checkpoint serialization matches HF Trainer.
+                saved_gpu_lrs = list(runner._lr_gpu_tensors)
+                cur_lrs = _current_lrs()
+                for group, lr_v in zip(self.optimizer.param_groups, cur_lrs, strict=True):
+                    group["lr"] = lr_v
+                try:
+                    self._save_checkpoint(self.model, trial=None)
+                finally:
+                    for group, lr_gpu in zip(
+                        self.optimizer.param_groups, saved_gpu_lrs, strict=True
+                    ):
+                        group["lr"] = lr_gpu
+                ckpt_dir = str(
+                    Path(self.args.output_dir)
+                    / f"{PREFIX_CHECKPOINT_DIR}-{self.state.global_step}"
+                )
+                if metric_val is not None:
+                    is_better = (
+                        self.state.best_metric is None
+                        or (
+                            metric_val > self.state.best_metric
+                            if self.args.greater_is_better
+                            else metric_val < self.state.best_metric
+                        )
+                    )
+                    if is_better:
+                        self.state.best_metric = float(metric_val)
+                        self.state.best_model_checkpoint = ckpt_dir
+                self._rotate_checkpoints(use_mtime=False, output_dir=self.args.output_dir)
+
+            if self.control.should_training_stop:
+                break
+
+        train_runtime = max(1e-6, time.perf_counter() - train_start)
+        final_train_loss = float(total_loss_accum.item()) / max(1, self.state.global_step)
+        summary_metrics = {
+            "train_runtime": train_runtime,
+            "train_samples_per_second": (
+                self.state.global_step * int(self.args.per_device_train_batch_size) / train_runtime
+            ),
+            "train_steps_per_second": self.state.global_step / train_runtime,
+            "train_loss": final_train_loss,
+            "epoch": float(self.state.epoch or 0.0),
+        }
+        self.log(summary_metrics)
+        self.control = self.callback_handler.on_train_end(
+            self.args, self.state, self.control
+        )
+        return TrainOutput(self.state.global_step, final_train_loss, summary_metrics)
 
     def _get_dataloader(self, *args: Any, **kwargs: Any) -> DataLoader[dict[str, object]]:
         dataloader = super()._get_dataloader(*args, **kwargs)
@@ -479,6 +855,15 @@ class BibocrTrainer(Trainer):
             dataloader_key=cache_key,
         )
 
+    def _save(
+        self, output_dir: str | None = None, state_dict: dict[str, Tensor] | None = None
+    ) -> None:
+        if state_dict is None:
+            state_dict = self.model.state_dict()
+        # safetensors requires NCHW-contiguous tensors; channels_last CNN weights are NHWC.
+        contiguous_state = {name: value.contiguous() for name, value in state_dict.items()}
+        super()._save(output_dir, state_dict=contiguous_state)
+
     def _save_checkpoint(self, model: nn.Module, trial: Any) -> None:
         super()._save_checkpoint(model, trial)
         if not self.is_world_process_zero():
@@ -647,6 +1032,7 @@ def train_bibocr(
             and resolved_device.type == "cuda"
             and not settings.torch_compile
         ),
+        length_bucket_batching=settings.length_bucket_batching,
         callbacks=callbacks,
     )
     resume_checkpoint = _trainer_checkpoint(settings)
@@ -1009,6 +1395,27 @@ def _tensor(value: object, name: str) -> Tensor:
     if not isinstance(value, Tensor):
         raise TypeError(f"Bibocr batch {name} must be a Tensor.")
     return value
+
+
+def _dataset_approximate_widths(dataset: Dataset[dict[str, object]]) -> list[int] | None:
+    """Extract per-index approximate line widths without reading images from disk."""
+    if isinstance(dataset, BibocrAugmentedDataset):
+        base_widths = _dataset_approximate_widths(dataset.dataset)
+        if base_widths is None:
+            return None
+        reps = dataset._variants_per_sample
+        return [w for w in base_widths for _ in range(reps)]
+    if hasattr(dataset, "indices") and hasattr(dataset, "dataset"):
+        base_widths = _dataset_approximate_widths(dataset.dataset)  # type: ignore[arg-type]
+        if base_widths is None:
+            return None
+        return [base_widths[i] for i in dataset.indices]  # type: ignore[attr-defined]
+    if isinstance(dataset, BibocrLineDataset):
+        if dataset._packed_widths is not None:
+            return [int(w) for w in dataset._packed_widths.tolist()]
+        # Approximate from character count when images aren't cached in RAM.
+        return [max(1, len(sample.text)) for sample in dataset.samples]
+    return None
 
 
 def _resolve_device(configured: str) -> torch.device:

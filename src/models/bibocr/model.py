@@ -41,6 +41,7 @@ class BibocrTorchModel(nn.Module):
         )
         self._compiled_encoder: Callable[[Tensor], Tensor] | None = None
         self._bilstm_directions_flattened = False
+        self._encoder_channels_last = False
 
     def _encoder_forward(self, value: Tensor) -> Tensor:
         for index in range(self._encoder_layer_count):
@@ -64,6 +65,14 @@ class BibocrTorchModel(nn.Module):
             torch._inductor.config.force_layout_optimization = True
         self._compiled_encoder = torch.compile(self._encoder_forward, dynamic=True)
 
+    def to_channels_last_encoder(self) -> None:
+        """Convert CNN encoder parameters/buffers to NHWC channels_last in-place."""
+        if self._encoder_channels_last:
+            return
+        for index in range(self._encoder_layer_count):
+            self.layers[index].to(memory_format=torch.channels_last)
+        self._encoder_channels_last = True
+
     def flatten_bilstm_directions(self) -> None:
         """Compact each LazyBiLSTM's forward and reverse weights for CUDA Graph execution."""
         for layer in self.layers:
@@ -77,29 +86,68 @@ class BibocrTorchModel(nn.Module):
         image_lengths: Tensor,
         *,
         amp_dtype: torch.dtype | None = None,
+        use_persistent_bilstm: bool = True,
+        encoder_fn: Callable[[Tensor], Tensor] | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Zero-sync CUDA-graph-capturable forward returning ``(logits_tbc_fp32, out_len)``.
 
         Produces outputs and backward gradients mathematically identical to
         ``forward()`` (using exact-packed-equivalent bidirectional LSTM), while
         eliminating host-device syncs and returning time-major ``(T, B, C)``
-        float32 logits ready for ``log_softmax(-1)`` and ``CTCLoss``.
+        float32 logits ready for ``log_softmax(-1)`` / ``_cudnn_ctc_loss``.
         """
         use_amp = amp_dtype is not None and image.is_cuda
+        enc = encoder_fn if encoder_fn is not None else self._encoder_forward
+        in_dtype = amp_dtype if use_amp and amp_dtype is not None else torch.float32
         with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-            value = (image.to(dtype=torch.float32) * (1.0 / 255.0)).permute(0, 3, 1, 2)
-            value = self._encoder_forward(value)
+            value = (image.to(dtype=in_dtype) * (1.0 / 255.0)).permute(0, 3, 1, 2)
+            if self._encoder_channels_last:
+                value = value.contiguous(memory_format=torch.channels_last)
+            value = enc(value)
             batch, channels, time_steps, height = value.shape
             value = value.permute(2, 0, 3, 1).reshape(time_steps, batch, height * channels)
 
         output_lengths = self.config.downscaled_sequence_lengths(image_lengths)
+
+        # Fast path: persistent TensorCore BiLSTM supports both fp16 and bf16 natively!
+        if use_amp and use_persistent_bilstm and amp_dtype in (torch.float16, torch.bfloat16):
+            value_amp = value.to(dtype=amp_dtype)
+            first_bilstm = next(
+                (
+                    self.layers[i]
+                    for i in range(self._encoder_layer_count, len(self.layers))
+                    if isinstance(self.layers[i], LazyBiLSTM)
+                ),
+                None,
+            )
+            if first_bilstm is not None and first_bilstm.lstm is not None:
+                from .persistent_bilstm import can_use_persistent_bilstm
+
+                if can_use_persistent_bilstm(value_amp, first_bilstm.lstm.hidden_size):
+                    with torch.amp.autocast("cuda", dtype=amp_dtype):
+                        cur = value_amp
+                        for index in range(self._encoder_layer_count, len(self.layers)):
+                            layer = self.layers[index]
+                            if isinstance(layer, LazyBiLSTM):
+                                out_p = layer.forward_persistent(cur, output_lengths)
+                                assert out_p is not None
+                                cur = out_p
+                            else:
+                                cur = layer(cur)
+                        blank_last_logits = self.logits(cur)
+                        logits = torch.roll(blank_last_logits, shifts=1, dims=-1)
+                    logits = logits.float()
+                    if self.config.temperature > 0:
+                        logits = logits / self.config.temperature
+                    return logits, output_lengths
+
         t_idx = torch.arange(time_steps, device=value.device).unsqueeze(1)
         valid_tb = (t_idx < output_lengths.unsqueeze(0)).unsqueeze(-1)
         rev_idx = (output_lengths.unsqueeze(0) - 1 - t_idx).clamp_(min=0)
 
-        # Match LazyBiLSTM.forward precision: cuDNN packed/unpacked bf16 LSTM falls
-        # back slowly, so under bf16 autocast run the recurrent head in fp32 (TF32);
-        # under fp16 autocast run it in fp16.
+        # Fallback: cuDNN unpacked exact-packed-equiv BiLSTM.
+        # cuDNN does not support bf16 RNN well, so under bf16 autocast run in fp32 (TF32);
+        # under fp16 autocast run in fp16.
         if use_amp and amp_dtype == torch.float16:
             with torch.amp.autocast("cuda", dtype=torch.float16):
                 for index in range(self._encoder_layer_count, len(self.layers)):
@@ -150,7 +198,11 @@ class BibocrTorchModel(nn.Module):
             layer = self.layers[index]
             if isinstance(layer, LazyBiLSTM):
                 if value.ndim == 4:
-                    if self._bilstm_directions_flattened and value.is_cuda and layer.lstm is not None:
+                    if (
+                        self._bilstm_directions_flattened
+                        and value.is_cuda
+                        and layer.lstm is not None
+                    ):
                         batch, channels, time_steps, height = value.shape
                         value = value.permute(2, 0, 3, 1).reshape(
                             time_steps, batch, height * channels

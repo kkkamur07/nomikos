@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import random
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-import os
-import random
 from pathlib import Path
 
 import cv2
@@ -14,17 +14,20 @@ import numpy
 import torch
 from PIL import Image
 from torch import Tensor
-
-from .centernorm import load_line_image_centernorm
 from torch.utils.data import Dataset
 
-from ...metrics.languages import language_labels
 from ...augmentation.augmentation import (
     build_variant_plan,
     plan_for_augmented_variant,
     resolve_random_strength,
 )
-from .augmentation import augment_legacy_line_image, jitter_syriac_line_width
+from ...metrics.languages import language_labels
+from .augmentation import (
+    augment_legacy_line_image,
+    jitter_syriac_line_width,
+    seed_augmentation_rng,
+)
+from .centernorm import load_line_image_centernorm
 from .codec import CharacterCodec
 
 _SYRIAC_2024_PREFIX = "syriac_2024_"
@@ -109,7 +112,11 @@ class BibocrLineDataset(Dataset[dict[str, object]]):
         widths: list[int] = []
         offsets: list[int] = [0]
         for image in images:
-            if image.dtype != torch.uint8 or image.ndim != 3 or image.shape[1:] != (self.line_height, 1):
+            if (
+                image.dtype != torch.uint8
+                or image.ndim != 3
+                or image.shape[1:] != (self.line_height, 1)
+            ):
                 raise ValueError(
                     f"Expected uint8 (width, {self.line_height}, 1) line tensor, got "
                     f"{image.dtype} {tuple(image.shape)}."
@@ -340,6 +347,55 @@ def bibocr_worker_init_fn(worker_id: int) -> None:
     worker_seed = torch.initial_seed() % 2**32
     numpy.random.seed(worker_seed)
     random.seed(worker_seed)
+    seed_augmentation_rng(worker_seed)
+
+
+class LengthBucketBatchSampler(torch.utils.data.Sampler[list[int]]):
+    """Opt-in mega-batch length-bucketed sampler to reduce within-batch padding waste.
+
+    Groups indices into randomized mega-batches (``pool_mult * batch_size``),
+    sorts within each mega-batch by approximate line width, slices into
+    ``batch_size`` mini-batches, and shuffles mini-batch order every epoch.
+    Strictly opt-in (``training.length_bucket_batching=false`` by default).
+    """
+
+    def __init__(
+        self,
+        widths: list[int],
+        batch_size: int,
+        *,
+        pool_mult: int = 32,
+        seed: int = 1111,
+        drop_last: bool = False,
+    ) -> None:
+        self.widths = widths
+        self.batch_size = batch_size
+        self.pool_size = max(batch_size, batch_size * pool_mult)
+        self.seed = seed
+        self.drop_last = drop_last
+        self._epoch = 0
+
+    def __len__(self) -> int:
+        n = len(self.widths)
+        if self.drop_last:
+            return n // self.batch_size
+        return (n + self.batch_size - 1) // self.batch_size
+
+    def __iter__(self):
+        rng = random.Random(self.seed + self._epoch)
+        self._epoch += 1
+        indices = list(range(len(self.widths)))
+        rng.shuffle(indices)
+        batches: list[list[int]] = []
+        for start in range(0, len(indices), self.pool_size):
+            pool = indices[start : start + self.pool_size]
+            pool.sort(key=self.widths.__getitem__)
+            for b_start in range(0, len(pool), self.batch_size):
+                batch = pool[b_start : b_start + self.batch_size]
+                if len(batch) == self.batch_size or not self.drop_last:
+                    batches.append(batch)
+        rng.shuffle(batches)
+        yield from batches
 
 
 def to_ink_bright(pixels: numpy.ndarray) -> numpy.ndarray:

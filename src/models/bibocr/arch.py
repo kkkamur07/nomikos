@@ -54,8 +54,11 @@ class BasicBlock(nn.Module):
             )
 
     def forward(self, value: Tensor) -> Tensor:
-        out = self.bn2(self.conv2(torch.relu(self.bn1(self.conv1(value)))))
-        return torch.relu(out + self.skip(value))
+        out = self.bn1(self.conv1(value))
+        torch.relu_(out)
+        out = self.bn2(self.conv2(out))
+        out.add_(self.skip(value))
+        return torch.relu_(out)
 
 
 class _StemStage1(nn.Module):
@@ -68,7 +71,9 @@ class _StemStage1(nn.Module):
         self.block = BasicBlock(width, width, stride=1)
 
     def forward(self, value: Tensor) -> Tensor:
-        return self.block(torch.relu(self.bn(self.conv(value))))
+        out = self.bn(self.conv(value))
+        torch.relu_(out)
+        return self.block(out)
 
 
 class _Stage3Adapter(nn.Module):
@@ -81,7 +86,8 @@ class _Stage3Adapter(nn.Module):
         self.bn = nn.BatchNorm2d(out_channels)
 
     def forward(self, value: Tensor) -> Tensor:
-        return torch.relu(self.bn(self.conv(self.block(value))))
+        out = self.bn(self.conv(self.block(value)))
+        return torch.relu_(out)
 
 
 class Resnet60Model(BibocrTorchModel):
