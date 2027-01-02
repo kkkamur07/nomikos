@@ -31,9 +31,11 @@ from .checkpoint import load_bibocr_checkpoint, save_bibocr_checkpoint
 from .codec import CharacterCodec
 from .config import default_model_config
 from .ctc_steps import ctc_step_report, write_ctc_step_report
+from .cuda_graph import BibocrCUDAGraphRunner
 from .data import (
     BibocrAugmentedDataset,
     BibocrLineDataset,
+    bibocr_worker_init_fn,
     collate_ctc,
     collect_samples,
     repeat_syriac_2024_train,
@@ -97,6 +99,20 @@ class BibocrTrainingSettings:
     amp_bf16: bool = False
     torch_compile: bool = False
     cache_images_in_ram: bool = False
+    # Bucketed CUDA graphs for lossless Ampere+ training acceleration.
+    cuda_graphs: bool = True
+
+
+class _ChainedWorkerInit:
+    """Picklable DataLoader worker_init_fn capping OpenCV/PyTorch threads."""
+
+    def __init__(self, inner: Callable[[int], None] | None) -> None:
+        self.inner = inner
+
+    def __call__(self, worker_id: int) -> None:
+        bibocr_worker_init_fn(worker_id)
+        if self.inner is not None:
+            self.inner(worker_id)
 
 
 def _unwrap_bibocr_model(model: nn.Module) -> BibocrTorchModel:
@@ -119,22 +135,44 @@ class ExponentialMovingAverage:
         self.decay = decay
         self.model = copy.deepcopy(model).requires_grad_(False)
         self.model.eval()
+        self._cached_source_id: int | None = None
+        self._cached_device: torch.device | None = None
+        self._float_targets: list[Tensor] = []
+        self._float_sources: list[Tensor] = []
+        self._nonfloat_pairs: list[tuple[Tensor, Tensor]] = []
 
-    @torch.no_grad()
-    def update(self, model: nn.Module) -> None:
-        source = _unwrap_bibocr_model(model).state_dict()
+    def _rebuild_cache(self, raw_model: BibocrTorchModel, device: torch.device) -> None:
+        source = raw_model.state_dict()
         target = self.model.state_dict()
         float_targets: list[Tensor] = []
         float_sources: list[Tensor] = []
+        nonfloat_pairs: list[tuple[Tensor, Tensor]] = []
         for name, target_value in target.items():
             source_value = source[name].detach()
             if torch.is_floating_point(target_value):
                 float_targets.append(target_value)
                 float_sources.append(source_value)
             else:
-                target_value.copy_(source_value)
-        if float_targets:
-            torch._foreach_lerp_(float_targets, float_sources, 1.0 - self.decay)
+                nonfloat_pairs.append((target_value, source_value))
+        self._float_targets = float_targets
+        self._float_sources = float_sources
+        self._nonfloat_pairs = nonfloat_pairs
+        self._cached_source_id = id(raw_model)
+        self._cached_device = device
+
+    @torch.no_grad()
+    def update(self, model: nn.Module) -> None:
+        raw_model = _unwrap_bibocr_model(model)
+        target_device = next(self.model.parameters()).device
+        if (
+            self._cached_source_id != id(raw_model)
+            or self._cached_device != target_device
+        ):
+            self._rebuild_cache(raw_model, target_device)
+        if self._float_targets:
+            torch._foreach_lerp_(self._float_targets, self._float_sources, 1.0 - self.decay)
+        for target_value, source_value in self._nonfloat_pairs:
+            target_value.copy_(source_value)
 
 
 class _EMACallback(TrainerCallback):
@@ -152,10 +190,9 @@ class _EMACallback(TrainerCallback):
 
     def on_step_end(self, args, state, control, model=None, **kwargs):
         if model is not None:
-            device = next(model.parameters()).device
-            if self._device != device:
-                self._device = device
-                self.ema.model.to(device)
+            if self._device is None:
+                self._device = next(model.parameters()).device
+                self.ema.model.to(self._device)
             self.ema.update(model)
         return control
 
@@ -205,6 +242,7 @@ class BibocrTrainer(Trainer):
         language_eval_datasets: dict[str, Dataset[dict[str, object]]],
         amp_bf16: bool = False,
         torch_compile: bool = False,
+        cuda_graphs: bool = False,
         **kwargs: Any,
     ) -> None:
         model = kwargs.get("model")
@@ -221,12 +259,77 @@ class BibocrTrainer(Trainer):
         self.language_eval_datasets = language_eval_datasets
         self.amp_bf16 = amp_bf16
         self.torch_compile = torch_compile
+        self.cuda_graphs = cuda_graphs and not torch_compile
+        self._cuda_graph_runner: BibocrCUDAGraphRunner | None = None
         if torch_compile:
             _unwrap_bibocr_model(self.model).compile_encoder()
         self.loss_function = nn.CTCLoss(blank=0, zero_infinity=True)
         self.latest_train_text_metrics: dict[str, float] | None = None
         self.latest_train_loss: float | None = None
         self.latest_learning_rate: float | None = None
+
+    def _get_dataloader(self, *args: Any, **kwargs: Any) -> DataLoader[dict[str, object]]:
+        dataloader = super()._get_dataloader(*args, **kwargs)
+        if self.args.dataloader_num_workers > 0:
+            base = getattr(dataloader, "base_dataloader", dataloader)
+            existing = getattr(base, "worker_init_fn", None)
+            if not isinstance(existing, _ChainedWorkerInit):
+                base.worker_init_fn = _ChainedWorkerInit(existing)
+        return dataloader
+
+    def training_step(
+        self,
+        model: nn.Module,
+        inputs: dict[str, object],
+        num_items_in_batch: Tensor | int | None = None,
+    ) -> Tensor:
+        if (
+            self.cuda_graphs
+            and self.args.n_gpu <= 1
+            and self.current_gradient_accumulation_steps == 1
+        ):
+            model.train()
+            if hasattr(self.optimizer, "train") and callable(self.optimizer.train):
+                self.optimizer.train()
+            prepared = self._prepare_inputs(inputs)
+            image = _tensor(prepared["image"], "image")
+            if image.is_cuda:
+                if self._cuda_graph_runner is None:
+                    raw_model = _unwrap_bibocr_model(self.accelerator.unwrap_model(model))
+                    amp_dtype: torch.dtype | None = (
+                        torch.bfloat16
+                        if self.amp_bf16
+                        else (torch.float16 if self.args.fp16 else None)
+                    )
+                    self._cuda_graph_runner = BibocrCUDAGraphRunner(
+                        raw_model,
+                        batch_size=int(self.args.per_device_train_batch_size),
+                        line_height=self.line_height,
+                        amp_dtype=amp_dtype,
+                    )
+                if self._cuda_graph_runner.can_handle(image):
+                    grad_scaler = (
+                        getattr(self.accelerator, "scaler", None) if self.args.fp16 else None
+                    )
+                    loss, logits_tbc, out_len = self._cuda_graph_runner.forward_and_backward(
+                        image,
+                        _tensor(prepared["image_lengths"], "image_lengths"),
+                        self.loss_function,
+                        _tensor(prepared["targets"], "targets"),
+                        _tensor(prepared["target_lengths"], "target_lengths"),
+                        grad_scaler=grad_scaler,
+                    )
+                    logging_steps = max(1, int(self.args.logging_steps or 1))
+                    if (self.state.global_step + 1) % logging_steps == 0:
+                        texts = [str(text) for text in prepared["texts"]]
+                        decoded = self.codec.decode_logits(logits_tbc.transpose(0, 1), out_len)
+                        self.latest_train_text_metrics = compute_text_metrics(texts, decoded)
+                        self.latest_train_loss = float(loss.detach().cpu())
+                        if self.optimizer is not None:
+                            self.latest_learning_rate = float(self.optimizer.param_groups[0]["lr"])
+                    return loss
+            return super().training_step(model, prepared, num_items_in_batch=num_items_in_batch)
+        return super().training_step(model, inputs, num_items_in_batch=num_items_in_batch)
 
     def compute_loss(
         self,
@@ -477,13 +580,13 @@ def train_bibocr(
     if use_amp_bf16 and resolved_device.type == "cuda" and not torch.cuda.is_bf16_supported():
         LOGGER.warning("CUDA device does not support bfloat16; disabling amp_bf16.")
         use_amp_bf16 = False
-    if use_amp_bf16 and resolved_device.type == "cuda":
-        # Allow TF32 Tensor Cores for the fp32 cuDNN BiLSTM path under amp_bf16.
+    if resolved_device.type == "cuda":
+        # Allow TF32 Tensor Cores for fp32 cuDNN/matmul paths on Ampere+ GPUs.
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
     training_args_kwargs: dict[str, Any] = {}
-    if use_amp_bf16 and resolved_device.type == "cuda":
+    if resolved_device.type == "cuda":
         training_args_kwargs["optim"] = "adamw_torch_fused"
 
     training_args = TrainingArguments(
@@ -539,6 +642,11 @@ def train_bibocr(
         language_eval_datasets=language_eval_datasets,
         amp_bf16=use_amp_bf16,
         torch_compile=settings.torch_compile,
+        cuda_graphs=(
+            settings.cuda_graphs
+            and resolved_device.type == "cuda"
+            and not settings.torch_compile
+        ),
         callbacks=callbacks,
     )
     resume_checkpoint = _trainer_checkpoint(settings)

@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader
 
 from .checkpoint import load_bibocr_checkpoint
 from .codec import CharacterCodec
-from .data import BibocrLineDataset, collate_ctc
+from .data import BibocrLineDataset, bibocr_worker_init_fn, collate_ctc
 from .trainer import evaluate_model
 
 
@@ -38,14 +38,16 @@ def evaluate_checkpoint(
         strict_encoding=False,
         center_normalization=metadata.center_normalization,
     )
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    torch_device = torch.device(device)
     loader = DataLoader(
         dataset,
         batch_size=batch_size,
         shuffle=False,
         num_workers=workers,
         collate_fn=collate_ctc,
+        pin_memory=torch_device.type == "cuda",
+        worker_init_fn=bibocr_worker_init_fn if workers > 0 else None,
     )
-    if device == "auto":
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    torch_device = torch.device(device)
     return evaluate_model(model.to(torch_device), loader, codec, torch_device, nn.CTCLoss(blank=0))

@@ -318,3 +318,103 @@ def test_compile_encoder_preserves_state_dict_and_parity(tmp_path: Path) -> None
         eager(image, image_lengths=lengths)["logits"],
         atol=1e-6,
     )
+
+
+def test_forward_graphable_matches_packed_forward_and_gradients() -> None:
+    """forward_graphable (exact-packed-equiv BiLSTM) matches packed forward and backward grads."""
+    torch.manual_seed(17)
+    cfg = default_model_config(classes=19, lstm_layers=2, dropout_rate=0.0)
+    ref = Resnet60SlimModel(cfg)
+    fast = Resnet60SlimModel(cfg)
+    image = torch.randint(0, 256, (4, 64, 48, 1), dtype=torch.uint8)
+    lengths = torch.tensor([64, 52, 40, 28], dtype=torch.long)
+
+    ref(image, image_lengths=lengths)
+    fast(image, image_lengths=lengths)
+    fast.load_state_dict(ref.state_dict())
+
+    ref.train()
+    fast.train()
+    ctc = torch.nn.CTCLoss(blank=0, zero_infinity=True)
+    targets = torch.tensor([1, 2, 3, 4, 5, 6, 7, 8], dtype=torch.long)
+    target_lengths = torch.tensor([2, 2, 2, 2], dtype=torch.long)
+
+    out_ref = ref(image, image_lengths=lengths)
+    loss_ref = ctc(
+        out_ref["logits"].log_softmax(-1).transpose(0, 1), targets, out_ref["out_len"], target_lengths
+    )
+    loss_ref.backward()
+
+    logits_fast_tbc, out_len_fast = fast.forward_graphable(image, lengths, amp_dtype=None)
+    loss_fast = ctc(logits_fast_tbc.log_softmax(-1), targets, out_len_fast, target_lengths)
+    loss_fast.backward()
+
+    assert torch.equal(out_len_fast, out_ref["out_len"])
+    assert torch.allclose(loss_fast, loss_ref, atol=1e-5, rtol=1e-5)
+    # Check logits on valid timesteps (padded timesteps are masked identically).
+    for b in range(image.shape[0]):
+        n_valid = int(out_len_fast[b])
+        assert torch.allclose(
+            logits_fast_tbc[:n_valid, b], out_ref["logits"][b, :n_valid], atol=1e-5
+        )
+    for (name, p_ref), (_, p_fast) in zip(ref.named_parameters(), fast.named_parameters(), strict=True):
+        assert p_ref.grad is not None and p_fast.grad is not None, f"Missing grad for {name}"
+        assert torch.allclose(p_fast.grad, p_ref.grad, atol=1e-4, rtol=1e-4), f"Grad mismatch on {name}"
+
+
+def test_collate_ctc_preserves_uint8_and_worker_init_caps_threads() -> None:
+    """collate_ctc keeps uint8 batches compact and bibocr_worker_init_fn caps cv2/torch threads."""
+    import cv2
+
+    from src.models.bibocr.data import bibocr_worker_init_fn, collate_ctc
+
+    sample_a = {
+        "image": torch.randint(0, 256, (32, 48, 1), dtype=torch.uint8),
+        "targets": torch.tensor([1, 2], dtype=torch.long),
+        "labels": torch.tensor([1, 2], dtype=torch.long),
+        "text": "ab",
+        "language": "coptic",
+    }
+    sample_b = {
+        "image": torch.randint(0, 256, (20, 48, 1), dtype=torch.uint8),
+        "targets": torch.tensor([2], dtype=torch.long),
+        "labels": torch.tensor([2], dtype=torch.long),
+        "text": "b",
+        "language": "coptic",
+    }
+    batch = collate_ctc([sample_a, sample_b])
+    assert batch["image"].dtype == torch.uint8
+    assert batch["image"].shape == (2, 32, 48, 1)
+
+    prev_cv2 = cv2.getNumThreads()
+    prev_torch = torch.get_num_threads()
+    try:
+        bibocr_worker_init_fn(0)
+        assert cv2.getNumThreads() <= 1
+        assert torch.get_num_threads() == 1
+    finally:
+        cv2.setNumThreads(prev_cv2)
+        torch.set_num_threads(prev_torch)
+
+
+def test_fast_edit_distance_matches_reference_dp() -> None:
+    """rapidfuzz-accelerated edit_distance matches pure-Python DP for strings and token lists."""
+    from src.metrics.metrics import edit_distance
+
+    cases = [
+        ("", ""),
+        ("abc", ""),
+        ("", "xyz"),
+        ("kitten", "sitting"),
+        ("ܕܹܝܢ܃ ܝ̣ܕܲܥܬ̣ܵܐ", "ܕܹܝܢ ܝ̣ܕܲܥܬ̣ܵܐ"),
+        (["a", "b", "c"], ["a", "d", "c", "e"]),
+    ]
+    for ref, pred in cases:
+        # Independent DP check
+        prev = list(range(len(pred) + 1))
+        for i, r_item in enumerate(ref, start=1):
+            curr = [i]
+            for j, p_item in enumerate(pred, start=1):
+                curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + (r_item != p_item)))
+            prev = curr
+        assert edit_distance(ref, pred) == prev[-1]

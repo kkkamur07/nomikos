@@ -75,6 +75,7 @@ def _training_settings(
         amp_bf16=bool(cfg.training.get("amp_bf16", False)),
         torch_compile=bool(cfg.training.get("torch_compile", False)),
         cache_images_in_ram=bool(cfg.training.get("cache_images_in_ram", False)),
+        cuda_graphs=bool(cfg.training.get("cuda_graphs", True)),
     )
 
 

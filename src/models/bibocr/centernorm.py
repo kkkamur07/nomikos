@@ -70,8 +70,9 @@ def _dewarp(img: numpy.ndarray, cval: int) -> numpy.ndarray:
     padded = cv.copyMakeBorder(img, hpad, hpad, 0, 0, cv.BORDER_CONSTANT, value=cval)
     center = center + hpad - r
     new_h = 2 * r
-    dewarped = [padded[c : c + new_h, i] for i, c in enumerate(center)]
-    return numpy.swapaxes(numpy.array(dewarped, dtype=numpy.uint8), 1, 0)
+    rows = center[numpy.newaxis, :] + numpy.arange(new_h)[:, numpy.newaxis]
+    cols = numpy.arange(img.shape[1])[numpy.newaxis, :]
+    return numpy.ascontiguousarray(padded[rows, cols])
 
 
 def center_normalize(img: numpy.ndarray, target_height: int) -> numpy.ndarray:

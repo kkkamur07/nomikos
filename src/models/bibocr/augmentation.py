@@ -19,7 +19,22 @@ from collections.abc import Callable
 
 import cv2
 import numpy
+import torch
 from torch import Tensor
+
+_MORPH_ELLIPSE_3X3 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+_DISK_MASKS: dict[int, numpy.ndarray] = {}
+
+
+def _disk_mask(radius: int) -> numpy.ndarray:
+    mask = _DISK_MASKS.get(radius)
+    if mask is None:
+        size = 2 * radius + 1
+        canvas = numpy.zeros((size, size), dtype=numpy.uint8)
+        cv2.circle(canvas, (radius, radius), radius, 1, thickness=-1)
+        mask = canvas.astype(bool)
+        _DISK_MASKS[radius] = mask
+    return mask
 
 
 SYRIAC_CONDENSED_PX_PER_CHAR = 13.0
@@ -58,7 +73,7 @@ def scale_line_width(image: Tensor, scale: float) -> Tensor:
     if new_width == width:
         return image.clone()
     resized = cv2.resize(pixels, (height, new_width), interpolation=cv2.INTER_LINEAR)
-    return Tensor(resized).to(dtype=original_dtype).unsqueeze(-1)
+    return torch.from_numpy(numpy.ascontiguousarray(resized)).to(dtype=original_dtype).unsqueeze(-1)
 
 
 def augment_grayscale_line(
@@ -101,7 +116,8 @@ def augment_legacy_line_image(image: Tensor, strength: str, operation_count: int
         operation_count,
         ink_bright=True,
     )
-    return Tensor(augmented.astype(pixels.dtype, copy=False)).to(dtype=original_dtype).unsqueeze(-1)
+    out = numpy.ascontiguousarray(augmented.astype(pixels.dtype, copy=False))
+    return torch.from_numpy(out).to(dtype=original_dtype).unsqueeze(-1)
 
 
 def _augment_width_major(
@@ -313,20 +329,12 @@ def _posterize(image: numpy.ndarray) -> numpy.ndarray:
 
 def _stroke_thicken(image: numpy.ndarray) -> numpy.ndarray:
     """mild: thicken ink-bright strokes (3x3 dilate)."""
-    return cv2.dilate(
-        image,
-        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)),
-        iterations=1,
-    )
+    return cv2.dilate(image, _MORPH_ELLIPSE_3X3, iterations=1)
 
 
 def _stroke_thin(image: numpy.ndarray) -> numpy.ndarray:
     """heavy: thin ink-bright strokes (3x3 erode)."""
-    return cv2.erode(
-        image,
-        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)),
-        iterations=1,
-    )
+    return cv2.erode(image, _MORPH_ELLIPSE_3X3, iterations=1)
 
 
 def _stroke_holes(image: numpy.ndarray) -> numpy.ndarray:
@@ -336,16 +344,32 @@ def _stroke_holes(image: numpy.ndarray) -> numpy.ndarray:
     if ink_total == 0:
         return image
     ink_coords = numpy.argwhere(ink)
+    n_ink = len(ink_coords)
     radius = random.randint(2, 4)
-    target = random.uniform(0.05, 0.10)
-    mask = numpy.zeros(image.shape[:2], dtype=numpy.uint8)
-    for _ in range(2000):
-        x, y = ink_coords[random.randrange(len(ink_coords))]
-        cv2.circle(mask, (int(y), int(x)), radius, 1, thickness=-1)
-        if numpy.count_nonzero(mask[ink]) >= target * ink_total:
-            break
+    target_pixels = random.uniform(0.05, 0.10) * ink_total
+    disk = _disk_mask(radius)
+    width, height = image.shape[:2]
     transformed = image.copy()
-    transformed[mask.astype(bool)] = 0.0
+    remaining_ink = ink.copy()
+    removed = 0
+    for _ in range(2000):
+        x, y = ink_coords[random.randrange(n_ink)]
+        ix = int(x)
+        iy = int(y)
+        x0 = max(0, ix - radius)
+        x1 = min(width, ix + radius + 1)
+        y0 = max(0, iy - radius)
+        y1 = min(height, iy + radius + 1)
+        sub_disk = disk[x0 - (ix - radius) : x1 - (ix - radius), y0 - (iy - radius) : y1 - (iy - radius)]
+        sub_rem = remaining_ink[x0:x1, y0:y1]
+        newly_hit = sub_rem & sub_disk
+        hit_count = int(newly_hit.sum())
+        if hit_count:
+            removed += hit_count
+            sub_rem[newly_hit] = False
+        transformed[x0:x1, y0:y1][sub_disk] = 0.0
+        if removed >= target_pixels:
+            break
     return transformed
 
 
@@ -486,9 +510,9 @@ def _ruled_lines(image: numpy.ndarray) -> numpy.ndarray:
             wobble = numpy.sin(
                 numpy.linspace(0, random.uniform(6.0, 12.0), width)
             ) * random.uniform(0.4, 1.1)
-            for x, delta in enumerate(wobble):
-                yy = int(numpy.clip(y + delta, 0, height - 1))
-                result[x, yy] = max(result[x, yy], shade)
+            ys = numpy.clip(y + wobble, 0, height - 1).astype(numpy.intp)
+            xs = numpy.arange(width)
+            result[xs, ys] = numpy.maximum(result[xs, ys], shade)
     return result
 
 
@@ -542,27 +566,30 @@ def _salt_pepper(image: numpy.ndarray) -> numpy.ndarray:
 
 def _bounded_gaussian_noise(shape: tuple[int, ...], sigma: float, maxdelta: float) -> numpy.ndarray:
     width, height = shape[:2]
-    deltas = numpy.random.rand(2, width, height)
-    for axis, values in enumerate(deltas):
-        deltas[axis] = cv2.GaussianBlur(values, (0, 0), sigmaX=sigma, borderType=cv2.BORDER_REFLECT)
+    deltas = numpy.random.rand(2, width, height).astype(numpy.float32)
+    for axis in range(2):
+        deltas[axis] = cv2.GaussianBlur(
+            deltas[axis], (0, 0), sigmaX=sigma, borderType=cv2.BORDER_REFLECT
+        )
     deltas -= deltas.min()
     deltas /= deltas.max()
-    return (2 * deltas - 1) * maxdelta
+    return (2.0 * deltas - 1.0) * maxdelta
 
 
 def _distort_with_noise(image: numpy.ndarray, deltas: numpy.ndarray) -> numpy.ndarray:
     if deltas.shape != (2, *image.shape[:2]):
         raise ValueError("Bibocr distortion offsets must match image dimensions.")
     width, height = image.shape[:2]
-    coordinates = numpy.transpose(
-        numpy.array(numpy.meshgrid(range(width), range(height))),
-        axes=[0, 2, 1],
-    )
-    deltas = deltas + coordinates
+    map_y = deltas[0].astype(numpy.float32, copy=False) + numpy.arange(
+        width, dtype=numpy.float32
+    )[:, numpy.newaxis]
+    map_x = deltas[1].astype(numpy.float32, copy=False) + numpy.arange(
+        height, dtype=numpy.float32
+    )[numpy.newaxis, :]
     return cv2.remap(
         image,
-        deltas[1].astype(numpy.float32),
-        deltas[0].astype(numpy.float32),
+        map_x,
+        map_y,
         cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_REFLECT,
     )
@@ -577,18 +604,18 @@ def _random_blotches(image: numpy.ndarray, foreground: float, background: float)
 def _random_blobs(shape: tuple[int, int], density: float, size: int) -> numpy.ndarray:
     width, height = shape
     count = max(1, int(density * width * height))
-    mask = numpy.zeros((width, height), numpy.uint8)
+    mask = numpy.ones((width, height), numpy.uint8)
     for _ in range(count):
-        mask[random.randint(0, width - 1), random.randint(0, height - 1)] = 1
-    distance = cv2.distanceTransform(1 - mask, cv2.DIST_L2, 3)
-    mask = numpy.array(distance < size, dtype=numpy.float32)
-    mask = cv2.GaussianBlur(mask, (0, 0), sigmaX=size / 4, borderType=cv2.BORDER_REFLECT)
-    mask -= mask.min()
-    maximum = float(mask.max())
+        mask[random.randint(0, width - 1), random.randint(0, height - 1)] = 0
+    distance = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
+    blob = (distance < size).astype(numpy.float32)
+    blob = cv2.GaussianBlur(blob, (0, 0), sigmaX=size / 4, borderType=cv2.BORDER_REFLECT)
+    blob -= blob.min()
+    maximum = float(blob.max())
     if maximum:
-        mask /= maximum
+        blob /= maximum
     noise = cv2.GaussianBlur(
-        numpy.random.rand(width, height),
+        numpy.random.rand(width, height).astype(numpy.float32),
         (0, 0),
         sigmaX=size / 4,
         borderType=cv2.BORDER_REFLECT,
@@ -597,7 +624,7 @@ def _random_blobs(shape: tuple[int, int], density: float, size: int) -> numpy.nd
     maximum = float(noise.max())
     if maximum:
         noise /= maximum
-    return numpy.array(mask * noise > 0.5, dtype=numpy.float32)
+    return (blob * noise > 0.5).astype(numpy.float32)
 
 
 def _make_multiscale_noise_uniform(
@@ -610,9 +637,9 @@ def _make_multiscale_noise_uniform(
     scales /= scales.max()
     scales = 10 ** (scales * (maximum - minimum) + minimum)
     weights = 2.0 * numpy.random.uniform(size=4)
-    result = _make_noise_at_scale(shape, scales[0]) * weights[0]
+    result = _make_noise_at_scale(shape, scales[0]) * float(weights[0])
     for scale, weight in zip(scales, weights, strict=True):
-        result += _make_noise_at_scale(shape, scale) * weight
+        result += _make_noise_at_scale(shape, scale) * float(weight)
     result -= result.min()
     result /= result.max()
     return result
@@ -620,7 +647,9 @@ def _make_multiscale_noise_uniform(
 
 def _make_noise_at_scale(shape: tuple[int, int], scale: float) -> numpy.ndarray:
     width, height = shape
-    source = numpy.random.rand(int(width / scale + 1), int(height / scale + 1))
+    source = numpy.random.rand(int(width / scale + 1), int(height / scale + 1)).astype(
+        numpy.float32
+    )
     noise = cv2.resize(source, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     return noise[:width, :height]
 

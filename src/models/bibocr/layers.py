@@ -58,7 +58,81 @@ class LazyBiLSTM(nn.Module):
             raise ValueError(f"Unsupported BiLSTM merge mode: {config.merge_mode}")
         self.lstm: nn.LSTM | None = None
 
-    def forward(self, value: Tensor, sequence_lengths: Tensor | None = None) -> Tensor:
+    def flatten_direction_parameters(self) -> None:
+        """Compact forward and reverse weights into separate contiguous cuDNN buffers.
+
+        Preserves identical ``state_dict`` keys, parameter objects, and values,
+        while allowing unidirectional ``_VF.lstm`` calls in ``forward_exact_unpacked``
+        to run with zero cuDNN weight-compaction overhead.
+        """
+        if self.lstm is None:
+            return
+        lstm = self.lstm
+        if not lstm.weight_ih_l0.is_cuda:
+            return
+        fwd = [lstm.weight_ih_l0, lstm.weight_hh_l0, lstm.bias_ih_l0, lstm.bias_hh_l0]
+        bwd = [
+            lstm.weight_ih_l0_reverse,
+            lstm.weight_hh_l0_reverse,
+            lstm.bias_ih_l0_reverse,
+            lstm.bias_hh_l0_reverse,
+        ]
+        with torch.no_grad():
+            torch._cudnn_rnn_flatten_weight(
+                fwd, 4, lstm.input_size, 2, lstm.hidden_size, 0, 1, True, False
+            )
+            torch._cudnn_rnn_flatten_weight(
+                bwd, 4, lstm.input_size, 2, lstm.hidden_size, 0, 1, True, False
+            )
+
+    def forward_exact_unpacked(
+        self,
+        value_tb: Tensor,
+        rev_idx: Tensor,
+        valid_tb: Tensor,
+    ) -> Tensor:
+        """CUDA-graph-capturable BiLSTM mathematically identical to ``pack_padded_sequence``.
+
+        ``value_tb`` has shape ``(T, B, D)``, ``rev_idx`` has shape ``(T, B)``
+        mapping ``t -> clamp(L[b] - 1 - t, min=0)``, and ``valid_tb`` is a
+        ``(T, B, 1)`` boolean mask for ``t < L[b]``.
+
+        Forward runs unpacked on ``value_tb`` (right padding never affects
+        ``t < L[b]``). Reverse gathers valid frames in reversed order to the
+        left so the reverse direction starts at ``t = L[b] - 1`` with zero
+        state, runs unpacked, gathers back, and masks invalid positions to 0.
+        Both forward activations and backward parameter gradients match
+        ``pack_padded_sequence`` identically without host syncs.
+        """
+        assert self.lstm is not None
+        lstm = self.lstm
+        _, batch_size, feat_dim = value_tb.shape
+        h0 = value_tb.new_zeros((1, batch_size, lstm.hidden_size))
+        c0 = value_tb.new_zeros((1, batch_size, lstm.hidden_size))
+        fwd_params = (lstm.weight_ih_l0, lstm.weight_hh_l0, lstm.bias_ih_l0, lstm.bias_hh_l0)
+        bwd_params = (
+            lstm.weight_ih_l0_reverse,
+            lstm.weight_hh_l0_reverse,
+            lstm.bias_ih_l0_reverse,
+            lstm.bias_hh_l0_reverse,
+        )
+        x_rev = torch.gather(value_tb, 0, rev_idx.unsqueeze(-1).expand(-1, -1, feat_dim))
+        y_fwd, _, _ = torch._VF.lstm(
+            value_tb, (h0, c0), fwd_params, True, 1, 0.0, lstm.training, False, False
+        )
+        y_rev, _, _ = torch._VF.lstm(
+            x_rev, (h0, c0), bwd_params, True, 1, 0.0, lstm.training, False, False
+        )
+        y_bwd = torch.gather(y_rev, 0, rev_idx.unsqueeze(-1).expand(-1, -1, lstm.hidden_size))
+        return torch.cat([y_fwd, y_bwd], dim=-1) * valid_tb
+
+    def forward(
+        self,
+        value: Tensor,
+        sequence_lengths: Tensor | None = None,
+        *,
+        sequence_lengths_cpu: Tensor | None = None,
+    ) -> Tensor:
         if self.lstm is None:
             self.lstm = nn.LSTM(
                 input_size=value.shape[-1],
@@ -75,24 +149,37 @@ class LazyBiLSTM(nn.Module):
             and torch.get_autocast_dtype("cuda") == torch.bfloat16
         ):
             with torch.amp.autocast("cuda", enabled=False):
-                return self._run_lstm(value.float(), sequence_lengths)
-        return self._run_lstm(value, sequence_lengths)
+                return self._run_lstm(
+                    value.float(), sequence_lengths, sequence_lengths_cpu=sequence_lengths_cpu
+                )
+        return self._run_lstm(value, sequence_lengths, sequence_lengths_cpu=sequence_lengths_cpu)
 
-    def _run_lstm(self, value: Tensor, sequence_lengths: Tensor | None) -> Tensor:
+    def _run_lstm(
+        self,
+        value: Tensor,
+        sequence_lengths: Tensor | None,
+        *,
+        sequence_lengths_cpu: Tensor | None = None,
+    ) -> Tensor:
         assert self.lstm is not None
-        if sequence_lengths is None:
+        if sequence_lengths is None and sequence_lengths_cpu is None:
             return self.lstm(value)[0]
-        if sequence_lengths.ndim != 1 or sequence_lengths.shape[0] != value.shape[0]:
+        lengths_cpu = (
+            sequence_lengths_cpu
+            if sequence_lengths_cpu is not None
+            else sequence_lengths.detach().to(device="cpu", dtype=torch.long)  # type: ignore[union-attr]
+        )
+        if lengths_cpu.ndim != 1 or lengths_cpu.shape[0] != value.shape[0]:
             raise ValueError(
                 "BiLSTM sequence lengths must contain one positive length per batch item."
             )
-        if torch.any(sequence_lengths <= 0) or torch.any(sequence_lengths > value.shape[1]):
+        if bool((lengths_cpu <= 0).any()) or bool((lengths_cpu > value.shape[1]).any()):
             raise ValueError(
                 "BiLSTM sequence lengths must be positive and no greater than the time dimension."
             )
         packed = nn.utils.rnn.pack_padded_sequence(
             value,
-            sequence_lengths.detach().to(device="cpu", dtype=torch.long),
+            lengths_cpu,
             batch_first=True,
             enforce_sorted=False,
         )

@@ -18,3 +18,4 @@ training:
   amp_bf16: false
   torch_compile: false
   cache_images_in_ram: false
+  cuda_graphs: true

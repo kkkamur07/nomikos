@@ -8,8 +8,16 @@ from collections.abc import Sequence
 from typing import Any
 
 
+try:
+    from rapidfuzz.distance import Levenshtein as _rapidfuzz_levenshtein
+except ImportError:  # pragma: no cover - optional fast path
+    _rapidfuzz_levenshtein = None
+
+
 def edit_distance(reference: Sequence[Any], prediction: Sequence[Any]) -> int:
     """Return the Levenshtein distance between two sequences."""
+    if _rapidfuzz_levenshtein is not None:
+        return int(_rapidfuzz_levenshtein.distance(reference, prediction))
     previous_row = list(range(len(prediction) + 1))
     for reference_index, reference_item in enumerate(reference, start=1):
         current_row = [reference_index]

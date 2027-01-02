@@ -40,6 +40,7 @@ class BibocrTorchModel(nn.Module):
             len(self.layers),
         )
         self._compiled_encoder: Callable[[Tensor], Tensor] | None = None
+        self._bilstm_directions_flattened = False
 
     def _encoder_forward(self, value: Tensor) -> Tensor:
         for index in range(self._encoder_layer_count):
@@ -63,6 +64,68 @@ class BibocrTorchModel(nn.Module):
             torch._inductor.config.force_layout_optimization = True
         self._compiled_encoder = torch.compile(self._encoder_forward, dynamic=True)
 
+    def flatten_bilstm_directions(self) -> None:
+        """Compact each LazyBiLSTM's forward and reverse weights for CUDA Graph execution."""
+        for layer in self.layers:
+            if isinstance(layer, LazyBiLSTM):
+                layer.flatten_direction_parameters()
+        self._bilstm_directions_flattened = True
+
+    def forward_graphable(
+        self,
+        image: Tensor,
+        image_lengths: Tensor,
+        *,
+        amp_dtype: torch.dtype | None = None,
+    ) -> tuple[Tensor, Tensor]:
+        """Zero-sync CUDA-graph-capturable forward returning ``(logits_tbc_fp32, out_len)``.
+
+        Produces outputs and backward gradients mathematically identical to
+        ``forward()`` (using exact-packed-equivalent bidirectional LSTM), while
+        eliminating host-device syncs and returning time-major ``(T, B, C)``
+        float32 logits ready for ``log_softmax(-1)`` and ``CTCLoss``.
+        """
+        use_amp = amp_dtype is not None and image.is_cuda
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
+            value = (image.to(dtype=torch.float32) * (1.0 / 255.0)).permute(0, 3, 1, 2)
+            value = self._encoder_forward(value)
+            batch, channels, time_steps, height = value.shape
+            value = value.permute(2, 0, 3, 1).reshape(time_steps, batch, height * channels)
+
+        output_lengths = self.config.downscaled_sequence_lengths(image_lengths)
+        t_idx = torch.arange(time_steps, device=value.device).unsqueeze(1)
+        valid_tb = (t_idx < output_lengths.unsqueeze(0)).unsqueeze(-1)
+        rev_idx = (output_lengths.unsqueeze(0) - 1 - t_idx).clamp_(min=0)
+
+        # Match LazyBiLSTM.forward precision: cuDNN packed/unpacked bf16 LSTM falls
+        # back slowly, so under bf16 autocast run the recurrent head in fp32 (TF32);
+        # under fp16 autocast run it in fp16.
+        if use_amp and amp_dtype == torch.float16:
+            with torch.amp.autocast("cuda", dtype=torch.float16):
+                for index in range(self._encoder_layer_count, len(self.layers)):
+                    layer = self.layers[index]
+                    if isinstance(layer, LazyBiLSTM):
+                        value = layer.forward_exact_unpacked(value, rev_idx, valid_tb)
+                    else:
+                        value = layer(value)
+                blank_last_logits = self.logits(value)
+                logits = torch.roll(blank_last_logits, shifts=1, dims=-1)
+        else:
+            value = value.float()
+            for index in range(self._encoder_layer_count, len(self.layers)):
+                layer = self.layers[index]
+                if isinstance(layer, LazyBiLSTM):
+                    value = layer.forward_exact_unpacked(value, rev_idx, valid_tb)
+                else:
+                    value = layer(value)
+            blank_last_logits = self.logits(value)
+            logits = torch.roll(blank_last_logits, shifts=1, dims=-1)
+
+        logits = logits.float()
+        if self.config.temperature > 0:
+            logits = logits / self.config.temperature
+        return logits, output_lengths
+
     def forward(self, image: Tensor, image_lengths: Tensor | None = None) -> dict[str, Tensor]:
         if image.ndim != 4:
             raise ValueError("Bibocr images must have shape (batch, time, height, channels).")
@@ -72,6 +135,8 @@ class BibocrTorchModel(nn.Module):
                 (value.shape[0],), value.shape[1], dtype=torch.long, device=value.device
             )
         output_lengths = self.config.downscaled_sequence_lengths(image_lengths)
+        # Move lengths to CPU at most once across all BiLSTM layers (avoids 6x syncs/step).
+        output_lengths_cpu: Tensor | None = None
 
         value = value.permute(0, 3, 1, 2)
         if self._compiled_encoder is not None and self.training and self._encoder_layer_count > 0:
@@ -85,8 +150,43 @@ class BibocrTorchModel(nn.Module):
             layer = self.layers[index]
             if isinstance(layer, LazyBiLSTM):
                 if value.ndim == 4:
+                    if self._bilstm_directions_flattened and value.is_cuda and layer.lstm is not None:
+                        batch, channels, time_steps, height = value.shape
+                        value = value.permute(2, 0, 3, 1).reshape(
+                            time_steps, batch, height * channels
+                        )
+                        t_idx = torch.arange(time_steps, device=value.device).unsqueeze(1)
+                        valid_tb = (t_idx < output_lengths.unsqueeze(0)).unsqueeze(-1)
+                        rev_idx = (output_lengths.unsqueeze(0) - 1 - t_idx).clamp_(min=0)
+                        if (
+                            torch.is_autocast_enabled("cuda")
+                            and torch.get_autocast_dtype("cuda") == torch.bfloat16
+                        ):
+                            with torch.amp.autocast("cuda", enabled=False):
+                                value = value.float()
+                                for tail_index in range(index, len(self.layers)):
+                                    tail_layer = self.layers[tail_index]
+                                    if isinstance(tail_layer, LazyBiLSTM):
+                                        value = tail_layer.forward_exact_unpacked(
+                                            value, rev_idx, valid_tb
+                                        )
+                                    else:
+                                        value = tail_layer(value)
+                        else:
+                            for tail_index in range(index, len(self.layers)):
+                                tail_layer = self.layers[tail_index]
+                                if isinstance(tail_layer, LazyBiLSTM):
+                                    value = tail_layer.forward_exact_unpacked(
+                                        value, rev_idx, valid_tb
+                                    )
+                                else:
+                                    value = tail_layer(value)
+                        value = value.transpose(0, 1).contiguous()
+                        break
                     value = cnn_to_sequence(value)
-                value = layer(value, output_lengths)
+                if output_lengths_cpu is None:
+                    output_lengths_cpu = output_lengths.detach().to(device="cpu", dtype=torch.long)
+                value = layer(value, output_lengths, sequence_lengths_cpu=output_lengths_cpu)
             else:
                 value = layer(value)
         if value.ndim == 4:

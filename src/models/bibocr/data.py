@@ -6,8 +6,10 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
+import random
 from pathlib import Path
 
+import cv2
 import numpy
 import torch
 from PIL import Image
@@ -298,7 +300,14 @@ def collate_ctc(samples: list[dict[str, object]]) -> dict[str, object]:
     typed_references = [target for target in references if isinstance(target, Tensor)]
     widths = torch.tensor([image.shape[0] for image in typed_images], dtype=torch.long)
     height = typed_images[0].shape[1]
-    batch = torch.zeros((len(typed_images), int(widths.max()), height, 1), dtype=torch.float32)
+    # Keep uint8 images as uint8 through pin_memory & H2D transfer (4x less
+    # memory bandwidth); BibocrTorchModel.forward casts to float32 / 255 on GPU.
+    batch_dtype = (
+        torch.uint8
+        if all(image.dtype == torch.uint8 for image in typed_images)
+        else torch.float32
+    )
+    batch = torch.zeros((len(typed_images), int(widths.max()), height, 1), dtype=batch_dtype)
     labels = torch.zeros(
         (len(typed_references), max(target.numel() for target in typed_references)),
         dtype=torch.long,
@@ -321,6 +330,16 @@ def collate_ctc(samples: list[dict[str, object]]) -> dict[str, object]:
         "texts": [str(sample["text"]) for sample in samples],
         "languages": [str(sample["language"]) for sample in samples],
     }
+
+
+def bibocr_worker_init_fn(worker_id: int) -> None:
+    """Prevent OpenCV/PyTorch thread oversubscription inside DataLoader workers."""
+    del worker_id
+    cv2.setNumThreads(0)
+    torch.set_num_threads(1)
+    worker_seed = torch.initial_seed() % 2**32
+    numpy.random.seed(worker_seed)
+    random.seed(worker_seed)
 
 
 def to_ink_bright(pixels: numpy.ndarray) -> numpy.ndarray:
