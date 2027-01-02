@@ -17,8 +17,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED_ROOT = REPO_ROOT / "data" / "processed"
@@ -366,6 +364,8 @@ def normalize_split(value: object) -> str:
 
 def read_esteban_rows(root: Path) -> list[ImportRow]:
     """Read Esteban image names, transcriptions, and splits from its workbook."""
+    from openpyxl import load_workbook
+
     workbook_path = root / "gray_labels.xlsx"
     image_root = root / "all_bin"
     if not workbook_path.is_file() or not image_root.is_dir():

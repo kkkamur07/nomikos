@@ -1,0 +1,8 @@
+# per-framework virtual environments and downloaded weights
+*/.venv/
+*/models/
+*/runs/*/checkpoints/
+*/runs/*/*.mlmodel
+*/runs/*/*.safetensors
+*/runs/*/*.arrow
+*.log

@@ -3,7 +3,7 @@
 enabled: true
 entity: personal-space-astha
 
-project: OCR_Consulting_final
+project: BIBOCR
 group: final_models
 name: bibocr
 mode: online

@@ -1,0 +1,23 @@
+[project]
+name = "bench-paddleocr"
+version = "0.1.0"
+description = "PaddleOCR (SVTR-Small) benchmark environment for the BibOCR comparison"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "paddlepaddle-gpu==3.3.1",
+    "paddleocr==3.8.0",
+    "python-bidi",
+    "setuptools",
+    # requirements.txt of the PaddleOCR repository at tag v3.8.0
+    "shapely", "scikit-image", "pyclipper", "lmdb", "tqdm", "numpy", "rapidfuzz",
+    "opencv-python", "opencv-contrib-python", "cython", "Pillow", "pyyaml",
+    "requests", "albumentations", "packaging",
+]
+
+[[tool.uv.index]]
+name = "paddle"
+url = "https://www.paddlepaddle.org.cn/packages/stable/cu126/"
+explicit = true
+
+[tool.uv.sources]
+paddlepaddle-gpu = { index = "paddle" }

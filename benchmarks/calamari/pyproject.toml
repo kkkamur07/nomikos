@@ -1,0 +1,9 @@
+[project]
+name = "bench-calamari"
+version = "0.1.0"
+description = "Calamari OCR 2.x (GitHub master) benchmark environment for the BibOCR comparison"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "tensorflow[and-cuda]==2.15.1",
+    "calamari-ocr @ git+https://github.com/Calamari-OCR/calamari@master",
+]

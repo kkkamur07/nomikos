@@ -1,8 +1,9 @@
-"""Prepare Armenian PAGE XML exports for TrOCR training.
+"""Prepare Armenian PAGE XML exports for HTR fine-tuning.
 
-Each manuscript contributes 70% of its pages to pretraining and 30% to
-finetuning. Pages in each partition are further divided into train, validation,
-and test sets so line crops from one page never leak across splits.
+All three historian-transcribed manuscripts go exclusively into ``finetuning``
+(online corpora such as Calfa Dulaurier live separately in ``pretraining``).
+Each manuscript's pages are divided 80/10/10 into train, validation, and test
+sets so line crops from one page never leak across splits.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ RAW_ROOT = REPO_ROOT / "data" / "raw" / "armenian"
 PROCESSED_ROOT = REPO_ROOT / "data" / "processed"
 ARMENIAN_ROOT = PROCESSED_ROOT / "armenian"
 SEED = 1111
-PRETRAINING_RATIO = 0.7
+PARTITIONS = ("finetuning",)
 SPLIT_RATIOS = (0.8, 0.1, 0.1)
 PADDING = 12
 DROP_CROPS = frozenset(
@@ -237,28 +238,17 @@ def split_counts(total: int, ratios: tuple[float, float, float]) -> tuple[int, i
 
 
 def partition_pages(xml_files: list[Path], source_index: int) -> dict[str, dict[str, list[Path]]]:
-    """Split one manuscript into 70/30 partitions and train/val/test subsets."""
+    """Split one manuscript's pages 80/10/10 into finetuning train/val/test subsets."""
     shuffled = list(xml_files)
     random.Random(SEED + source_index).shuffle(shuffled)
-    pretraining_count = round(len(shuffled) * PRETRAINING_RATIO)
-    pretraining_count = min(max(1, pretraining_count), len(shuffled) - 1)
-    partitions = {
-        "pretraining": shuffled[:pretraining_count],
-        "finetuning": shuffled[pretraining_count:],
-    }
-
-    result: dict[str, dict[str, list[Path]]] = {}
-    for partition_name, partition_files in partitions.items():
-        train_count, val_count, test_count = split_counts(
-            len(partition_files),
-            SPLIT_RATIOS,
-        )
-        result[partition_name] = {
-            "train": partition_files[:train_count],
-            "val": partition_files[train_count : train_count + val_count],
-            "test": partition_files[train_count + val_count : train_count + val_count + test_count],
+    train_count, val_count, test_count = split_counts(len(shuffled), SPLIT_RATIOS)
+    return {
+        "finetuning": {
+            "train": shuffled[:train_count],
+            "val": shuffled[train_count : train_count + val_count],
+            "test": shuffled[train_count + val_count : train_count + val_count + test_count],
         }
-    return result
+    }
 
 
 def write_ground_truth(path: Path, rows: Iterable[tuple[str, str]]) -> None:
@@ -275,7 +265,7 @@ def build_armenian_dataset(raw_sources: dict[str, Path], staging_root: Path) -> 
     summary: dict[str, object] = {"manuscripts": {}, "partitions": {}}
     rows: dict[str, dict[str, list[tuple[str, str]]]] = {
         partition: {split: [] for split in ("train", "val", "test")}
-        for partition in ("pretraining", "finetuning")
+        for partition in PARTITIONS
     }
 
     for source_index, (source_name, source_root) in enumerate(raw_sources.items()):
@@ -369,7 +359,7 @@ def hardlink_or_copy(source: Path, destination: Path) -> None:
 def validate_dataset(root: Path) -> dict[str, dict[str, int]]:
     """Ensure every manifest row has an image and no split overlaps."""
     summary: dict[str, dict[str, int]] = {}
-    for partition in ("pretraining", "finetuning"):
+    for partition in PARTITIONS:
         partition_root = root / partition
         split_names: dict[str, set[str]] = {}
         summary[partition] = {}
@@ -419,7 +409,9 @@ def main() -> None:
     armenian_summary = build_armenian_dataset(raw_sources, armenian_staging)
     validate_dataset(armenian_staging)
 
-    replace_tree(armenian_staging, ARMENIAN_ROOT)
+    ARMENIAN_ROOT.mkdir(parents=True, exist_ok=True)
+    replace_tree(armenian_staging / "finetuning", ARMENIAN_ROOT / "finetuning")
+    shutil.rmtree(armenian_staging)
     final_armenian = validate_dataset(ARMENIAN_ROOT)
 
     for source_name in SOURCE_NAMES:

@@ -191,8 +191,10 @@ def test_log_test_metrics_row_without_summary(monkeypatch) -> None:
     assert "test/loss" not in payload
     assert payload["extra/test_loss"] == 2.0
     assert payload["extra/test_sroie_f1"] == 0.4
-    assert payload["step"] == 25.0
-    assert payload["epoch"] == 3.0
+    assert payload["test/step"] == 25.0
+    assert payload["test/epoch"] == 3.0
+    assert "step" not in payload
+    assert "epoch" not in payload
     assert payload["length/test_cer"] == "bar"
     assert payload["length/test_reference_length"] == "hist"
     assert not any("sequence_length" in key for key in payload)

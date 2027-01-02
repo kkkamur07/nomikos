@@ -1,9 +1,8 @@
 """Prepare Coptic PAGE XML exports for TrOCR / Bibocr training.
 
 Like Syriac gold, every transcribed page goes to finetuning. There is no
-pretraining partition. Line crops are split 80/10/10 per manuscript so
-validation and test stay the same size. The same page can contribute lines
-to more than one split.
+pretraining partition. Pages are split 80/10/10 per manuscript so validation
+and test stay balanced and no page contributes lines to more than one split.
 
 Empty Unicode lines, unlabelled pages, and unreadable polygons are dropped.
 Lookalike encodings of the same ink are unified (ASCII period, combining
@@ -260,7 +259,7 @@ def build_coptic_dataset(raw_sources: dict[str, Path], staging_root: Path) -> di
     for source_index, (source_name, source_root) in enumerate(raw_sources.items()):
         xml_files = sorted(source_root.glob("*.xml"))
         source_slug = slugify(source_name)
-        source_rows: list[tuple[str, str]] = []
+        page_groups: list[list[tuple[str, str]]] = []
         for xml_path in xml_files:
             summary["dropped_empty_lines"] = int(summary["dropped_empty_lines"]) + count_empty_lines(
                 xml_path
@@ -281,6 +280,7 @@ def build_coptic_dataset(raw_sources: dict[str, Path], staging_root: Path) -> di
                     f"Could not read page image: {source_root / page_image_name}"
                 )
 
+            page_rows: list[tuple[str, str]] = []
             for line_index, annotation in enumerate(annotations):
                 image_name = (
                     f"{source_slug}__{annotation.page_stem}__{line_index:03d}.jpg"
@@ -312,20 +312,27 @@ def build_coptic_dataset(raw_sources: dict[str, Path], staging_root: Path) -> di
                 if image_path.exists():
                     raise FileExistsError(f"Duplicate Coptic crop name: {image_name}")
                 save_crop(image_path, crop, keep_color=False)
-                source_rows.append((image_name, annotation.text))
+                page_rows.append((image_name, annotation.text))
+            if page_rows:
+                page_groups.append(page_rows)
 
-        if len(source_rows) < 3:
+        if len(page_groups) < 3:
             raise ValueError(
-                f"{source_name} has fewer than three labelled lines; cannot split "
-                "into train, validation, and test."
+                f"{source_name} has fewer than three labelled pages; cannot split "
+                "page-disjointly into train, validation, and test."
             )
 
-        assignments = split_items(source_rows, source_index)
+        page_assignments = split_items(page_groups, source_index)
         summary["manuscripts"][source_name] = {
-            split: len(split_rows) for split, split_rows in assignments.items()
+            split: {
+                "pages": len(split_pages),
+                "lines": sum(len(page) for page in split_pages),
+            }
+            for split, split_pages in page_assignments.items()
         }
-        for split, split_rows in assignments.items():
-            rows[split].extend(split_rows)
+        for split, split_pages in page_assignments.items():
+            for page in split_pages:
+                rows[split].extend(page)
 
     partition_root = staging_root / "finetuning"
     for split, manifest_rows in rows.items():
@@ -342,12 +349,14 @@ def validate_dataset(root: Path) -> dict[str, dict[str, int]]:
     for partition in PARTITIONS:
         partition_root = root / partition
         split_names: dict[str, set[str]] = {}
+        split_pages: dict[str, set[str]] = {}
         summary[partition] = {}
         for split in ("train", "val", "test"):
             rows = parse_ground_truth(partition_root / f"gt_{split}.txt")
             names = {image_name for image_name, _ in rows}
             if len(names) != len(rows):
                 raise ValueError(f"Duplicate rows in {partition_root}/gt_{split}.txt")
+            pages: set[str] = set()
             for image_name, text in rows:
                 if not text.strip():
                     raise ValueError(f"Empty transcription in {partition}/{split}/{image_name}")
@@ -355,7 +364,9 @@ def validate_dataset(root: Path) -> dict[str, dict[str, int]]:
                     raise FileNotFoundError(
                         f"Manifest references missing image: {partition}/{split}/{image_name}"
                     )
+                pages.add("__".join(image_name.split("__")[:2]))
             split_names[split] = names
+            split_pages[split] = pages
             summary[partition][split] = len(rows)
         if split_names["train"] & split_names["val"]:
             raise ValueError(f"Train/validation overlap under {partition_root}")
@@ -363,6 +374,12 @@ def validate_dataset(root: Path) -> dict[str, dict[str, int]]:
             raise ValueError(f"Train/test overlap under {partition_root}")
         if split_names["val"] & split_names["test"]:
             raise ValueError(f"Validation/test overlap under {partition_root}")
+        if split_pages["train"] & split_pages["val"]:
+            raise ValueError(f"Train/validation page overlap under {partition_root}")
+        if split_pages["train"] & split_pages["test"]:
+            raise ValueError(f"Train/test page overlap under {partition_root}")
+        if split_pages["val"] & split_pages["test"]:
+            raise ValueError(f"Validation/test page overlap under {partition_root}")
     return summary
 
 

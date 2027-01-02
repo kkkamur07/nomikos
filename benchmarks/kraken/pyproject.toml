@@ -1,0 +1,9 @@
+[project]
+name = "bench-kraken"
+version = "0.1.0"
+description = "kraken 7.x benchmark environment (PP-OCRv6 small) for the BibOCR comparison"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "kraken>=7.3",
+    "huggingface_hub>=0.30",
+]

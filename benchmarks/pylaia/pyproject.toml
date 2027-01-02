@@ -1,0 +1,11 @@
+[project]
+name = "bench-pylaia"
+version = "0.1.0"
+description = "PyLaia (Teklia) benchmark environment for the BibOCR comparison"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "pylaia==1.1.2",
+    "python-bidi",
+    "pip",  # PyLaia calls `pip freeze` at start
+    "setuptools<81",  # torchmetrics 0.7 imports pkg_resources, removed in newer releases
+]

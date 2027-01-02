@@ -4,7 +4,22 @@ Master index of verified test-set metrics corresponding to the BibOCR paper tabl
 
 ---
 
-## Table 5 — Systems With a Pretrained Starting Point (Test CER / Exact Match %, 1 Seed)
+## Finalized Page-Disjoint Splits — `BibOCR (slim)` From Scratch (15/15 Complete, 3 Seeds, 150 Epochs, No Early Stopping)
+
+*Evaluated on the finalized per-manuscript ~80/10/10 page-disjoint fine-tuning splits (`33,385` lines total across 9 manuscripts; [`docs/datasets/REGISTRY.md`](../docs/datasets/REGISTRY.md)), trained with `lr=0.001`, `epochs=150`, `early_stopping_patience=null`, seeds `1111, 1112, 1113` (`ddof=1`). Raw per-seed JSONs archived under [`clean_splits_scratch_3seed/`](clean_splits_scratch_3seed/).*
+
+| Dataset (`Train / Val / Test`) | Seed `1111` (CER / ACC) | Seed `1112` (CER / ACC) | Seed `1113` (CER / ACC) | **Mean ± Std CER (%)** | **Mean ± Std ACC (%)** | **Mean ± Std WER (%)** |
+|---|---:|---:|---:|---:|---:|---:|
+| **Armenian** (`1,777 / 212 / 243`) | 7.02 / 35.8 | 7.30 / 37.0 | 7.09 / 35.8 | **7.14 ± 0.15** | **36.2 ± 0.7** | 36.97 ± 0.87 |
+| **Byzantine Greek** (`8,263 / 942 / 842`) | 2.61 / 24.6 | 2.58 / 24.1 | 2.58 / 24.7 | **2.59 ± 0.02** | **24.5 ± 0.3** | 13.36 ± 0.04 |
+| **Coptic** (`2,281 / 281 / 233`) | 7.80 / 48.5 | 8.26 / 47.6 | 8.88 / 43.3 | **8.31 ± 0.54** | **46.5 ± 2.8** | 54.43 ± 2.64 |
+| **East Syriac** (`494 / 76 / 77`) | 7.63 / 36.4 | 7.90 / 31.2 | 7.60 / 29.9 | **7.71 ± 0.17** | **32.5 ± 3.4** | 24.48 ± 0.39 |
+| **West Syriac** (`14,226 / 1,719 / 1,719`) | 6.14 / 38.5 | 6.17 / 39.5 | 6.07 / 39.2 | **6.13 ± 0.05** | **39.1 ± 0.5** | 26.93 ± 0.22 |
+| **5-Dataset Macro Mean** | **6.24 / 36.8** | **6.44 / 35.9** | **6.44 / 34.6** | **6.38 ± 0.12** | **35.7 ± 1.1** | **31.23 ± 0.65** |
+
+---
+
+## Table 5 — Systems With a Pretrained Starting Point (Earlier Split except Byz. Greek; Test CER / Exact Match %, 1 Seed)
 
 | System | Train Params | Infer Params | Coptic CER / ACC | Armenian CER / ACC | Byz. Greek CER / ACC | East Syriac CER / ACC | West Syriac CER / ACC | Mean CER |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -33,7 +48,19 @@ Master index of verified test-set metrics corresponding to the BibOCR paper tabl
 
 ---
 
-## Table 4 — Augmentation Plan Study (BibOCR Slim, From Scratch, 45/45 Complete, 3-Seed Mean ± Std)
+## Table 4 — Augmentation Plan Study on Finalized Page-Disjoint Splits (BibOCR Slim, From Scratch, 150 Epochs, No Early Stopping, 3-Seed Mean ± Std)
+
+| Plan | Armenian (3/3) | Byz. Greek | Coptic | East Syriac | West Syriac |
+|---|---:|---:|---:|---:|---:|
+| **Tiered 2/2/1 (11 ops)** | **7.14 ± 0.15** | **2.59 ± 0.02** *(3/3)* | **8.31 ± 0.54** *(3/3)* | **7.71 ± 0.17** *(3/3)* | **6.13 ± 0.05** *(3/3)* |
+| **Flat random (3 ops/copy, 15 ops)** | 7.64 ± 0.11 *(3/3)* | *queued* | 9.04 ± 0.35 *(3/3)* | *running* | *running* |
+| Relative reduction vs. 3-op (%) | **6.5%** | — | **8.1%** | — | — |
+| Seed `1111` paired permutation *p* (10k) | **0.014** (`[+0.17, +1.23]` pp) | — | **0.035** (`[+0.14, +1.77]` pp) | — | — |
+| 3-seed line-averaged paired perm. *p* (10k) | **0.0028** (`[+0.15, +0.82]` pp) | — | **0.0064** (`[+0.22, +1.32]` pp) | — | — |
+
+---
+
+## Table 4 (Earlier Split Archive) — Augmentation Plan Study (BibOCR Slim, From Scratch, 45/45 Complete, 3-Seed Mean ± Std)
 
 | Plan | Armenian (3/3) | Byz. Greek (3/3) | Coptic (3/3) | East Syriac (3/3) | West Syriac (3/3) | 5-Script Mean |
 |---|---:|---:|---:|---:|---:|---:|
@@ -90,7 +117,19 @@ Master index of verified test-set metrics corresponding to the BibOCR paper tabl
 
 ---
 
-## Shipped Slim Model Error Analysis (§5.5, Exact Test Predictions)
+## Finalized Page-Disjoint 3-Seed Slim Error Analysis (§5.5 / Table 5, `ddof=1`)
+
+| Script | Test Lines | CER (%) | Marks/Punct (%) | Diacritic-Only Sub (%) | Space (%) | Edge vs. Interior Error Rate |
+|---|---:|---:|---:|---:|---:|---:|
+| Armenian | 243 | 7.14 ± 0.15 | 33.7 ± 0.3 | 0.0 ± 0.0 | 27.6 ± 1.0 | **2.3 ± 0.1×** (13.1% vs. 5.6%) |
+| Byzantine Greek | 842 | 2.59 ± 0.02 | 19.1 ± 1.4 | 30.7 ± 0.5 | 13.2 ± 0.4 | **2.4 ± 0.1×** (5.7% vs. 2.4%) |
+| Coptic | 233 | 8.31 ± 0.54 | 46.9 ± 0.5 | 0.0 ± 0.0 | 1.8 ± 0.3 | **1.9 ± 0.1×** (12.1% vs. 6.5%) |
+| East Syriac | 77 | 7.71 ± 0.17 | 67.5 ± 1.7 | 0.0 ± 0.0 | 7.7 ± 1.1 | **1.7 ± 0.1×** (12.3% vs. 7.3%) |
+| West Syriac | 1,719 | 6.13 ± 0.05 | 60.9 ± 0.8 | 0.0 ± 0.0 | 9.0 ± 0.1 | **1.2 ± 0.0×** (7.1% vs. 5.8%) |
+
+---
+
+## Earlier Shipped Slim Model Error Analysis Archive (1 Seed, Pre-Rebalance Split)
 
 | Script | Test Lines | CER (%) | Marks/Punct (%) | Diacritic-Only Sub (%) | Space (%) | Edge vs. Interior Error Rate |
 |---|---:|---:|---:|---:|---:|---:|

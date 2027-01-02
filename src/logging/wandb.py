@@ -11,7 +11,7 @@ _SEQUENCE_LENGTH_METRIC = re.compile(
 )
 # Headline metrics per section; anything else for that phase falls through to ``extra/``.
 _HEADLINE_METRICS = frozenset({"cer", "char_cer", "wer", "exact_match", "loss"})
-_TEST_HEADLINE_METRICS = frozenset({"cer", "char_cer", "wer", "exact_match"})
+_TEST_HEADLINE_METRICS = frozenset({"cer", "char_cer", "wer", "exact_match", "epoch", "step"})
 _SYSTEM_SUFFIXES = ("_runtime", "_samples_per_second", "_steps_per_second")
 _SYSTEM_KEYS = frozenset({"total_flos"})
 _AXIS_KEYS = frozenset({"epoch", "step"})
@@ -239,11 +239,16 @@ class WandbLogger:
             reinit=True,
         )
         # Keep trainer step as W&B `_step`, and register epoch so charts can
-        # use either axis (Step dropdown, or epoch).
+        # use either axis (Step dropdown, or epoch). Use a separate `test/epoch`
+        # axis for post-training test records so evaluating an earlier `best.pt`
+        # checkpoint does not draw a backward jump on the training `epoch` curve.
         self._run.define_metric("epoch")
         self._run.define_metric("step")
+        self._run.define_metric("test/epoch")
+        self._run.define_metric("test/step")
         for section in (*_SECTIONS, *_LANGUAGES):
-            self._run.define_metric(f"{section}/*", step_metric="epoch")
+            axis = "test/epoch" if section == "test" else "epoch"
+            self._run.define_metric(f"{section}/*", step_metric=axis)
 
     @property
     def run(self) -> Any | None:
@@ -283,12 +288,12 @@ class WandbLogger:
         if not self._run:
             return
         payload = {f"test_{key}": float(value) for key, value in metrics.items()}
-        payload["step"] = float(step)
-        payload["epoch"] = float(epoch)
+        payload["test_step"] = float(step)
+        payload["test_epoch"] = float(epoch)
         # W&B drops rows whose step is below the run's current step, and the best
         # checkpoint usually predates the last logged step. Write a fresh row after
-        # the last one (so the final eval row keeps its own epoch); ``test/*``
-        # charts use ``epoch`` as their x-axis, and ``step`` keeps the best step.
+        # the last one using `test/epoch` and `test/step` so top-level `epoch` and
+        # `step` stay monotonic across training.
         next_step = int(getattr(self._run, "step", 0) or 0) + 1
         self.log_metrics(payload, step=max(int(step), next_step))
 

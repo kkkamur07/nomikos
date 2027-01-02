@@ -167,13 +167,15 @@ def fuzzy_text(text: str) -> str:
 
 
 def source_group(language: str, partition: str, image_name: str) -> str:
-    """Keep imported Greek corpora independently balanced."""
+    """Keep multi-manuscript / imported corpora independently balanced."""
     if language == "greek" and partition == "pretraining":
         if image_name.startswith("esteban__"):
             return "esteban"
         if image_name.startswith("labelled__"):
             return "labelled"
         return "greek_base"
+    if language in ("armenian", "coptic") and partition == "finetuning":
+        return page_key(image_name)[0]
     return language
 
 
@@ -770,7 +772,10 @@ def main() -> None:
                     for split in SPLITS
                     for image_name, _ in parse_manifest(dataset_root / f"gt_{split}.txt")
                 }
-                if any(name.startswith(("esteban__", "labelled__")) for name in names):
+                if any(
+                    name.startswith(("esteban__", "labelled__", "armenian_datalab_dulaurier"))
+                    for name in names
+                ):
                     raise ValueError(f"External pretraining data leaked into {dataset_root}")
 
     print(json.dumps(summary, indent=2))
